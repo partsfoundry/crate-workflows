@@ -24,6 +24,7 @@ call that sits more than one release behind, or behind a release older than 7 da
   `apply-settings` and `check-settings` merge it over the shared ones.
 - Descriptions never name nife; `descriptions` holds a repository's own; `check-settings`
   reads it back.
+- `release` moves the template checkout out of the crate's tree before cargo packages it.
 
 ## v10 (2026-11-23)
 
@@ -139,7 +140,6 @@ call that sits more than one release behind, or behind a release older than 7 da
   `#[kani::proof]` in `#[cfg(kani)] mod verification { ... }` is `verification::<name>` after the
   file's own module path, so the replay no longer reports "no Kani verdict line" for it. Braces,
   comments, strings and `mod x;` declarations are read so that only an enclosing `mod name {` counts.
-  Which records pass or fail is otherwise unchanged.
 - `crc` is an accepted word in `helpers/naming_words.toml`: nobody says cyclic redundancy check
   (CRC) in a name, so `abbreviations.py` passes `has_crc` and `CRC_BYTES`. Prose still expands CRC
   at its first use.
@@ -183,7 +183,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 - `label / label` rule 2 no longer dies on `An object with id ... could not be found` when it clones
   the baseline tag from a blobless checkout. `helpers/semver-run.sh` now reads the tag's files
   first, which fetches them in one batch.
-- `.gitignore` ignores `__pycache__/` and `*.pyc`, and the tree drops its compiled Python files.
+- `.gitignore` ignores compiled Python files.
 - `weekly / mutation` runs in shards, so a crate with thousands of mutants finishes inside the
   60-minute job timeout. `mutation-plan` makes ceil(mutants / `mutants-per-shard`) shards (default
   200), and `mutation-verdict`, named `mutation`, judges them against `.github/mutants-exempts`. A
