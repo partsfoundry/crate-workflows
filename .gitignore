@@ -2,7 +2,9 @@
 /target
 sample/target
 mutants.out
+mutants.out.old
 sample/mutants.out
+sample/mutants.out.old
 semver-report.json
 semver.err
 findings.txt
@@ -16,3 +18,4 @@ __pycache__/
 *.pyc
 sample-workspace/target
 sample-workspace/*/mutants.out
+sample-workspace/*/mutants.out.old
