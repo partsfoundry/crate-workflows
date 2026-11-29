@@ -380,6 +380,10 @@ jobs:
   # opens it, or rewrites the open one and comments with the run's link; a green full run comments
   # and closes it. Scheduled and dispatched runs only: this workflow is not a pull request gate.
   #
+  # A cancelled run (`gh run cancel`) leaves the plan or the shards `cancelled`, which turns the
+  # verdict red although nothing was found; helpers/mutation_issue.py then leaves the issue as it
+  # is, neither opening, rewriting nor closing it. A plan or shard that failed still files.
+  #
   # Filing never sets the run's conclusion. Every API refusal is a warning and exit 0, and
   # continue-on-error keeps any other fault here off the run's conclusion, so the verdict job alone
   # decides red or green.
@@ -390,7 +394,7 @@ jobs:
   # issue of its own, told apart by its manifest path, since the calls run at the same time.
   mutation-issue:
     name: mutation issue
-    needs: [mutation-plan, mutation-verdict]
+    needs: [mutation-plan, mutation, mutation-verdict]
     # The default branch only: a run dispatched on a pull request's branch (check / mutation-diff
     # names that command) must neither open the issue nor close it.
     if: >-
@@ -422,10 +426,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERDICT: ${{ needs.mutation-verdict.result }}
+          PLAN: ${{ needs.mutation-plan.result }}
+          SHARDS: ${{ needs.mutation.result }}
           MODE: ${{ needs.mutation-plan.outputs.mode }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           python3 .crate-workflows/helpers/mutation_issue.py file --verdict "$VERDICT" --mode "$MODE" \
+            --plan-result "$PLAN" --shards-result "$SHARDS" \
             --manifest-path "$MANIFEST" --findings "$RUNNER_TEMP/mutation-findings/mutation-findings.json" \
             --repository "$GITHUB_REPOSITORY" --run-url "$RUN_URL" --branch "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
       - name: budget
