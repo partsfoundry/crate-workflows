@@ -199,6 +199,11 @@ echo "==> the lag check's grace and refusals"
 sh helpers/lag-check-selftest.sh
 echo "ok"
 
+echo "==> the Held on line's form, and only a merge releases a target"
+# Runs helpers/held-on-check.sh against a stand-in gh: no network.
+sh helpers/held-on-selftest.sh
+echo "ok"
+
 echo "==> mutation-diff exempts only the caller's own app on its own branch"
 sh helpers/mutation-diff-exempt-selftest.sh
 echo "ok"

@@ -1,5 +1,8 @@
 # The reusable hold workflow: the required check that stays red while `needs-architect` (or
-# `held-by-lane`) is on the pull request, and turns green on `architect-ruled`.
+# `held-by-lane`) is on the pull request, and turns green on `architect-ruled`. It also stays red
+# while a `Held on` line in the body names a pull request that has not merged
+# (nifeos/record:notes/held-on-line.md). Its scheduled job is what turns that red green once the
+# target merges, since a crate repository has no merge queue to rerun it.
 
 # calef ruled to keep the hold on the crates ("We should keep the needs-architect hold on the
 # crates"): a semver-breaking API change, or a new dependency, waits for him, and a hold nobody can
@@ -10,14 +13,16 @@ name: architect hold
 on:
   workflow_call: {}
 
-permissions:
-  pull-requests: read
+# No top-level block: `rerun` takes the caller's grant (helpers/workflow_shape.py says why).
 
 jobs:
   hold:
     name: architect hold
+    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      pull-requests: read
     steps:
       - name: read the labels and decide
         run: |
@@ -41,5 +46,41 @@ jobs:
             exit 1
           fi
           echo "no hold label is on"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: always() && github.event.pull_request.number
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: helpers
+          persist-credentials: false
+      - name: read the Held on lines and check each target merged
+        # always(): a hold label already failed the job, and the failure still names every target.
+        if: always() && github.event.pull_request.number
+        # The body is read live, not from the event, so a rerun sees the body as it is now.
+        run: .crate-workflows/helpers/held-on-check.sh "$GITHUB_REPOSITORY" "${{ github.event.pull_request.number }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  rerun:
+    name: rerun released Held on holds
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: helpers
+          persist-credentials: false
+      - name: rerun each open pull request whose targets have all merged
+        # github.workflow_ref names the caller's file, whose runs hold the required check.
+        run: |
+          file="${GITHUB_WORKFLOW_REF%@*}"
+          .crate-workflows/helpers/held-on-rerun.sh "$GITHUB_REPOSITORY" "${file##*/}"
         env:
           GH_TOKEN: ${{ github.token }}

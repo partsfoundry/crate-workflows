@@ -10,7 +10,8 @@
 #
 # Exit 0: done (reran something, or nothing needed it). 1: a hold label is still on, so nothing was
 # rerun. 2: the API could not be read. Caller: the ruled.yml workflow, on `architect-ruled` added
-# or `needs-architect` / `held-by-lane` removed.
+# or `needs-architect` / `held-by-lane` removed; and helpers/held-on-rerun.sh, once every `Held on`
+# target of a pull request has merged.
 #
 # "Released" is hold.yml's own test, copied because the required check runs with no checkout:
 # `held-by-lane` holds; else `architect-ruled` releases; else `needs-architect` holds; else
