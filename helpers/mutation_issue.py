@@ -24,6 +24,10 @@ survivors wait for the release gate to read the run.
   says how each is resolved. Over BODY_LIMIT characters, the rows that do not fit are counted
   instead; the run's log names every one. No findings file means the judge never ran: the plan or
   a shard failed first, and the body says so.
+- A cancelled run touches nothing: when the plan or the shards ended `cancelled` (a person or a
+  script ran `gh run cancel`), the verdict job is red only because the shards never finished, and
+  nothing was found. The issue is neither opened, rewritten nor closed; a plan or shard that
+  genuinely failed still files.
 - A green verdict on a full run comments with the run's link and closes the open issue. A run that
   tested nothing (deferred, repeat, unchanged) leaves the issue as it is.
 - Filing never changes the run's conclusion. Every refusal of the API (a caller whose token lacks
@@ -207,6 +211,9 @@ def ensure_label(api, repository):
 def act(api, args, findings):
     """What the run's verdict asks of the issue. Returns a line saying what was done."""
     repository, manifest = args.repository, args.manifest_path
+    if 'cancelled' in (args.plan_result, args.shards_result):
+        return (f'plan {args.plan_result}, shards {args.shards_result}: the run was cancelled, '
+                'so the issue is left as it is')
     if args.verdict == 'failure':
         body = render(findings, manifest, args.run_url, args.branch, args.sha)
         issue = find_issue(api, repository, manifest)
@@ -238,8 +245,8 @@ def act(api, args, findings):
 def parser():
     p = argparse.ArgumentParser(prog='mutation_issue.py')
     p.add_argument('command', choices=('file', 'render'))
-    for name in ('verdict', 'mode', 'manifest-path', 'findings', 'repository', 'run-url',
-                 'branch', 'sha'):
+    for name in ('verdict', 'mode', 'plan-result', 'shards-result', 'manifest-path', 'findings',
+                 'repository', 'run-url', 'branch', 'sha'):
         p.add_argument(f'--{name}', default='')
     return p
 
@@ -349,12 +356,13 @@ def selftest():
 
     def go(fake, **kw):
         a = dict(verdict='failure', mode='full', manifest_path='Cargo.toml',
-                 findings_file=None, repository='o/r', run_url=url, branch='main', sha='e' * 40)
+                 findings_file=None, plan_result='success', shards_result='success', repository='o/r', run_url=url, branch='main', sha='e' * 40)
         a.update(kw)
         tmp_findings = Path(tempfile.mkdtemp()) / 'findings.json'
         tmp_findings.write_text(json.dumps(findings))
         argv = ['mutation_issue.py', 'file']
-        for k in ('verdict', 'mode', 'manifest_path', 'repository', 'run_url', 'branch', 'sha'):
+        for k in ('verdict', 'mode', 'plan_result', 'shards_result', 'manifest_path', 'repository',
+                  'run_url', 'branch', 'sha'):
             argv += [f'--{k.replace("_", "-")}', a[k]]
         argv += ['--findings', str(tmp_findings)]
         out = io.StringIO()
@@ -386,6 +394,19 @@ def selftest():
     expect('green, none open: nothing', 'no issue is open' in out, True)
     rc, out = go(fake, verdict='cancelled')
     expect('cancelled: left alone', 'left as it is' in out, True)
+    # A cancelled run is red in the verdict job (the shards never finished) but found nothing.
+    cut = Fake()
+    rc, out = go(cut, shards_result='cancelled')
+    expect('cancelled shards: no issue opened', (len(cut.issues), 'cancelled' in out), (0, True))
+    rc, out = go(cut, shards_result='failure')
+    expect('failed shards: still opened', ('opened issue #1' in out, len(cut.issues)), (True, 1))
+    rc, out = go(cut, shards_result='cancelled', sha='f' * 40)
+    expect('cancelled shards: open issue not rewritten',
+           (len(cut.issues[1]['comments']), 'ffffffffffff' in cut.issues[1]['body']), (0, False))
+    rc, out = go(cut, plan_result='cancelled', verdict='success')
+    expect('cancelled plan: open issue not closed', cut.issues[1]['state'], 'open')
+    rc, out = go(cut, shards_result='cancelled', verdict='success')
+    expect('cancelled shards: open issue not closed', cut.issues[1]['state'], 'open')
     fake.issues[9] = {'number': 9, 'state': 'open', 'labels': [LABEL], 'pull_request': {},
                       'body': marker('Cargo.toml')}
     rc, out = go(fake)
