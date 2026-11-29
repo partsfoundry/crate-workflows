@@ -24,7 +24,7 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 | `.github/workflows/release.yml` | a dispatch naming a version | `gate`, `tag`, `publish` |
 | `.github/workflows/release-weekly.yml` | this repository only: a weekly schedule and a dispatch | `release` |
 | `.github/workflows/label.yml` | every pull request push | `label` |
-| `.github/workflows/hold.yml` | pull request and label events | `hold` |
+| `.github/workflows/hold.yml` | pull request, body and label events; every 15 minutes | `hold`, `rerun` |
 | `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
 
 Inputs every workflow takes (all optional unless named): `manifest-path` (default `Cargo.toml`),
@@ -187,7 +187,7 @@ no credential: `cargo publish --dry-run`, then the door. It publishes nothing.
 | `Co-Authored-By` commit hook | documented in the scaffold's `.githooks`; a crate repository copies nife's hook file | scaffold |
 | empty diff | a merge that changes no file is refused | `check / supply-chain` |
 | architect label | the dependency rule, plus a semver rule: a major break against the previous release tag that the merge base did not already carry, run only when the diff touches a `.rs` file or a `Cargo.toml` (`helpers/semver-rule.sh`) | `label / label` |
-| architect hold | red while `needs-architect` or `held-by-lane` is on, green on `architect-ruled`; a required check | `hold / architect hold` |
+| architect hold | red while `needs-architect` or `held-by-lane` is on, green on `architect-ruled`; red while a `Held on` line names an unmerged pull request (nifeos/record:notes/held-on-line.md); a required check | `hold / architect hold` |
 | `script/record-ruling` | a ruling swaps `needs-architect` for `architect-ruled` | `script/record-ruling` |
 | spelled-out words, unit symbols | every name the crate defines spells out the ruled words (`receive`, not `rx`) and its unit (`_MILLISECONDS`, not `_MS`); the words are `helpers/naming_words.toml`, ceiling 0, no baseline. A name kept from a datasheet, a specification or the standard library opens its doc comment with `(<name>, <source>)` and carries `#[doc(alias)]`; an integer constant (a register, bit, field or command) is never kept and takes the spelled-out name, with the source spelling as its alias; a package or program keeps its name by opening the crate root docs with `(<name>, <source>)` | `check / standalone` |
 | register names | a register offset ends `_REGISTER`, in an inline `mod registers` or a file such as `src/registers.rs`; a mask of several bits ends `_MASK`; a register, field or bit constant is spelled out, with the source's spelling in `#[doc(alias)]`; an address in memory is `_VIRTUAL_ADDRESS` or `_PHYSICAL_ADDRESS` (a relative, logical or block address is not one); a size, length or limit carries its unit, except an integer constant that is an operation code, listed one per line as `<module path>::<NAME> <reason>` in the caller's `.github/opcode-names` (`block::SIZE the command that asks the device for its size`), which exempts the unit rule on that constant only (`helpers/register_names.py`); ceiling 0, no baseline | `check / standalone` |

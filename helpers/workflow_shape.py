@@ -25,6 +25,11 @@ REUSABLE = LAG_FIRST + ('release.yml', 'label.yml', 'hold.yml', 'ruled.yml')
 
 # {workflow: {job: reason}}: the jobs that take the caller's token as granted.
 INHERITS_CALLER = {
+    'hold.yml': {
+        'rerun': 'reruns hold runs with actions: write on the scheduled event only; a caller on an '
+                 'older scaffold grants no such scope and never schedules it, so asking by name would '
+                 'fail its required check at startup',
+    },
     'mutation.yml': {
         'mutation-issue': 'files the crate\'s issue with issues: write when the caller grants it, '
                           'and warns when it does not, without failing the run',
