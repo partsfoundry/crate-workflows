@@ -262,6 +262,13 @@ endings = ["re", "res"]
 words = ["virtual", "physical", "bus", "mac", "ip", "ipv4", "ipv6", "i2c", "email", "socket", "network",
          "ethernet", "peer", "relative", "block", "logical"]
 
+# The views of an address: which side of a translation sees it. A view may stand between `virtual`
+# or `physical` and `address`, so a type that names one kind of address per view keeps the kind in
+# its name (`VirtualCpuAddress`, `VirtualDeviceAddress`, `PhysicalMemoryAddress`). Any other word
+# there still fails: a physical frame address is a `FRAME_PHYSICAL_ADDRESS`.
+[address_views]
+words = ["cpu", "device", "memory"]
+
 # The words that, straight after `address`, make a compound that is not an address: an address
 # space is a space, and an address wait or wake is a synchronization queue keyed by an address.
 # `Key::address_space`, `AddressWaitTable` and `address_wake` are not read by the address rule. A

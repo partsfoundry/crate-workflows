@@ -7,6 +7,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 ## Unreleased
 
 - `canary adopt` keeps the canary's own inputs.
+- `register_names` accepts a view between `virtual` and `address` (`VirtualCpuAddress`).
 
 ## v11 (2026-11-30)
 
@@ -57,7 +58,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 ## v8 (2026-11-18)
 
 - `check / standalone` refuses a README sentence that states a count of tests (`118 unit tests`) and
-  says to state the test command instead. The fix is to delete the count.
+  says to state the test command instead.
 - `register_names` accepts `IPV4_ADDRESS`: the `ipv4` qualifier now matches. A bare `ADDRESS` is refused.
 - `helpers/scaffold_fill.py` fills a copied scaffold's `@PINS@` and `@MUTATION_CRON@` and fails on
   any other `@NAME@` left. An existing repository needs nothing.
