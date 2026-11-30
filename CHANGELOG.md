@@ -6,6 +6,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+Nothing yet.
+
+## v12 (2026-11-30)
+
 - `canary adopt` keeps the canary's own inputs.
 - `register_names` accepts a view between `virtual` and `address` (`VirtualCpuAddress`).
 - The Kani lint shim gains `Arbitrary`.
