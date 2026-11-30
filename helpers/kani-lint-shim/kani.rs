@@ -13,8 +13,9 @@
 //!
 //! # What this is not
 //!
-//! **It is not Kani, and a clean lint pass is not a proof.** The surface below is the eight things
-//! the harnesses use ([`any`], [`assume`], `cover!`, `proof`, `should_panic`, `solver`, `stub`, `unwind`), with the semantics deleted:
+//! **It is not Kani, and a clean lint pass is not a proof.** The surface below is the nine things
+//! the harnesses use ([`any`], [`Arbitrary`], [`assume`], `cover!`, `proof`, `should_panic`,
+//! `solver`, `stub`, `unwind`), with the semantics deleted:
 //! [`any`] returns nothing, [`assume`] constrains nothing.
 //!
 //! **It is deliberately looser than the real thing in one place.** Kani's `any` requires
@@ -26,8 +27,9 @@
 //!
 //! **A harness that reaches for Kani API this does not have breaks the lint pass, not the proof.**
 //! `kani::proof_for_contract`, `#[derive(kani::Arbitrary)]` and `kani::any_where` are all real and
-//! all absent here. The failure is a compile error naming the missing item, which is a fine way to
-//! find out; the fix is to add the item below rather than to drop the pass. The surface was five
+//! all absent here; the `Arbitrary` trait is here, for a hand-written impl, and its derive is not.
+//! The failure is a compile error naming the missing item, which is a fine way to find out; the fix
+//! is to add the item below rather than to drop the pass. The surface was five
 //! items across 21 crates and 108 harnesses when this was written, so growth is expected to be rare
 //! and cheap.
 //!
@@ -43,6 +45,14 @@ pub use kani_attributes::{proof, should_panic, solver, stub, unwind};
 /// Unbounded in `T` on purpose: see the module's "looser than the real thing" note.
 pub fn any<T>() -> T {
     unimplemented!("the lint shim's `kani::any` is never executed")
+}
+
+/// `kani::Arbitrary`, which a crate implements for its own types under `cfg(kani)` so that a
+/// harness can write `kani::any::<Type>()`. Here only the trait is needed, so the impl type-checks;
+/// [`any`] does not require it.
+pub trait Arbitrary {
+    /// Any value of the type.
+    fn any() -> Self;
 }
 
 /// A constraint on the symbolic state. Under Kani it prunes the search; here it does nothing.

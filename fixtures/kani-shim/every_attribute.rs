@@ -1,4 +1,4 @@
-//! Uses every attribute the lint shim supplies, in the forms real harnesses write them.
+//! Uses every attribute and item the lint shim supplies, in the forms real harnesses write them.
 //! `script/lint` compiles this against the shim, so an attribute the shim lacks fails there.
 
 #![allow(dead_code)]
@@ -33,4 +33,17 @@ fn replacement() -> u8 {
 #[kani::stub(real, replacement)]
 fn stubbed() {
     let _ = real();
+}
+
+struct Wrapped(u64);
+
+impl kani::Arbitrary for Wrapped {
+    fn any() -> Self {
+        Wrapped(kani::any())
+    }
+}
+
+#[kani::proof]
+fn arbitrary() {
+    let _ = kani::any::<Wrapped>();
 }

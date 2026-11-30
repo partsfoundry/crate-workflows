@@ -8,6 +8,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 - `canary adopt` keeps the canary's own inputs.
 - `register_names` accepts a view between `virtual` and `address` (`VirtualCpuAddress`).
+- The Kani lint shim gains `Arbitrary`.
 
 ## v11 (2026-11-30)
 
@@ -70,7 +71,7 @@ call that sits more than one release behind, or behind a release older than 7 da
   (`[sources.allow-org]`). Other git sources stay refused. A crate pins a sibling by `rev`, with the
   version beside it.
 - A repository of several crates is supported (`scaffold-workspace/README.md`); its releases are
-  tagged `<crate>-v<version>`. One crate per repository is unchanged.
+  tagged `<crate>-v<version>`.
 - The spelled-out check asks for `management_data_io` in place of `mdio` and `sd_io` in place of
   `sdio`. A crate that wrote `management_data_input_output` passes as before.
 
