@@ -6,6 +6,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+Nothing yet.
+
+## v11 (2026-11-30)
+
 - `mutation-diff-exempt-author` (and `-branch-prefix`).
 - `mutation-issue`: an issue for each red crate.
 - `mutation`: `max-parallel`, `test-tool`; baseline timeout, memory cap.
