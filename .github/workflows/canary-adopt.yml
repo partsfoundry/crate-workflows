@@ -1,7 +1,8 @@
 # The canary's release ritual, opened by machine: after each template release, one pull request on
 # partsfoundry/crate-workflows-test moves every caller to the release's commit, copied from that
 # release's scaffold/caller-workflows with the pin filled in, so the canary runs exactly what a
-# crate would adopt. A person still reads the eleven required checks and merges; nothing here merges.
+# crate would adopt. The inputs the canary sets itself carry over (helpers/adopt_callers.py). A
+# person still reads the eleven required checks and merges; nothing here merges.
 #
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
@@ -72,6 +73,13 @@ jobs:
         with:
           ref: ${{ env.TAG }}
           path: template
+      # The merge helper comes from this workflow's own commit, so a release that predates it can
+      # still be adopted.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: tools
+          sparse-checkout: helpers
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ github.repository_owner }}/${{ env.CANARY }}
@@ -88,9 +96,19 @@ jobs:
           if [ -f template/helpers/mutation_plan.py ]; then
             cron="$(python3 template/helpers/mutation_plan.py schedule "$CANARY")"
           fi
+          # The canary's own inputs (allow-unpublished on this fixture) survive the copy; an input
+          # the release no longer declares is dropped. Each kept or dropped input goes in the body.
+          notes="$RUNNER_TEMP/adopt-notes"
+          : > "$notes"
           for f in template/scaffold/caller-workflows/*.yml; do
-            sed -e "s/@PINS@/@$sha/" -e "s/@MUTATION_CRON@/$cron/" "$f" > "canary/.github/workflows/$(basename "$f")"
+            dest="canary/.github/workflows/$(basename "$f")"
+            sed -e "s/@PINS@/@$sha/" -e "s/@MUTATION_CRON@/$cron/" "$f" > "$RUNNER_TEMP/template.yml"
+            python3 tools/helpers/adopt_callers.py "$RUNNER_TEMP/template.yml" "$dest" \
+              template/.github/workflows > "$RUNNER_TEMP/merged.yml" 2>> "$notes" ||
+              { cat "$notes"; exit 1; }
+            mv "$RUNNER_TEMP/merged.yml" "$dest"
           done
+          cat "$notes"
           if git -C canary diff --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "$CANARY's callers already match $TAG ($sha); nothing to open."
@@ -116,6 +134,7 @@ jobs:
             "" \
             "Release notes: $RELEASE_URL" \
             "" \
+            "$(if [ -s "$RUNNER_TEMP/adopt-notes" ]; then echo "Inputs the canary sets itself, kept or dropped:"; echo; sed 's/^/- /' "$RUNNER_TEMP/adopt-notes"; echo; fi)" \
             "Merge when the eleven required checks are green. A release whose notes rename a required check also needs \`script/apply-settings\` from that release before this can merge.")"
           git config user.name 'nife-smelter[bot]'
           git config user.email 'nife-smelter[bot]@users.noreply.github.com'
