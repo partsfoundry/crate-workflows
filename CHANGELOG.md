@@ -7,6 +7,8 @@ call that sits more than one release behind, or behind a release older than 7 da
 ## Unreleased
 
 - `canary adopt` keeps the canary's own inputs.
+- `register_names` accepts a view between `virtual` and `address` (`VirtualCpuAddress`).
+- The Kani lint shim gains `Arbitrary`.
 
 ## v11 (2026-11-30)
 
@@ -57,7 +59,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 ## v8 (2026-11-18)
 
 - `check / standalone` refuses a README sentence that states a count of tests (`118 unit tests`) and
-  says to state the test command instead. The fix is to delete the count.
+  says to state the test command instead.
 - `register_names` accepts `IPV4_ADDRESS`: the `ipv4` qualifier now matches. A bare `ADDRESS` is refused.
 - `helpers/scaffold_fill.py` fills a copied scaffold's `@PINS@` and `@MUTATION_CRON@` and fails on
   any other `@NAME@` left. An existing repository needs nothing.
@@ -69,7 +71,7 @@ call that sits more than one release behind, or behind a release older than 7 da
   (`[sources.allow-org]`). Other git sources stay refused. A crate pins a sibling by `rev`, with the
   version beside it.
 - A repository of several crates is supported (`scaffold-workspace/README.md`); its releases are
-  tagged `<crate>-v<version>`. One crate per repository is unchanged.
+  tagged `<crate>-v<version>`.
 - The spelled-out check asks for `management_data_io` in place of `mdio` and `sd_io` in place of
   `sdio`. A crate that wrote `management_data_input_output` passes as before.
 

@@ -99,7 +99,7 @@ rustc --edition 2024 --crate-type lib --crate-name kani helpers/kani-lint-shim/k
 	--extern kani_attributes="$shim_out/$shim_attrs" --out-dir "$shim_out"
 rustc --edition 2024 --crate-type lib --cfg kani --extern "kani=$shim_out/libkani.rlib" -L "$shim_out" \
 	fixtures/kani-shim/every_attribute.rs --out-dir "$shim_out" ||
-	fail "the Kani lint shim cannot compile a harness using proof, unwind, should_panic, solver and stub"
+	fail "the Kani lint shim cannot compile a harness using proof, unwind, should_panic, solver, stub and Arbitrary"
 echo "ok"
 
 echo "==> a repository of several crates"
