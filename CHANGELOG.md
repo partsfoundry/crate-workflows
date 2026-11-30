@@ -6,7 +6,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
-Nothing yet.
+- `canary adopt` keeps the canary's own inputs.
 
 ## v11 (2026-11-30)
 
@@ -266,5 +266,4 @@ Nothing yet.
 
 ## BUGS
 
-- Nothing here is on crates.io yet, so no release row exists. The first release line lands with
-  the `v1` tag.
+- Nothing here is on crates.io yet, so no release row exists.
