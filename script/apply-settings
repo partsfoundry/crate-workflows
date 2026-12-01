@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Apply settings/repository-settings.json to a crate repository, with gh api.
 
-    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--dry-run]
+    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--dry-run]
 
-`--crate` fills the metadata (the crate name in the description and the docs.rs homepage); `--topic`
-appends the crate's domain topic. The description is the file's template, or the repository's own
-entry in its `descriptions` table (helpers/settings_description.py). A repository of several crates passes each crate with `--member`, which
+`--crate` fills the docs.rs homepage; `--topic` appends the crate's domain topic. The description is
+the `description` of the repository's Cargo.toml `[package]` on its default branch, read through the
+API, or the repository's own entry in the file's `descriptions` table (helpers/settings_description.py);
+a crate with neither is refused. `--cargo-toml PATH` reads a local Cargo.toml instead, for a new
+repository that has no default branch yet. A repository of several crates passes each crate with `--member`, which
 names the required checks and the tag patterns for each (helpers/settings_members.py). The values
 that differ by organization come from the file's `owners` entry for the repository's owner
 (helpers/settings_owner.py).
@@ -89,6 +91,7 @@ def main(argv):
     ap.add_argument('--crate')
     ap.add_argument('--member', action='append', default=[])
     ap.add_argument('--topic', action='append', default=[])
+    ap.add_argument('--cargo-toml')
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--settings', default=str(SETTINGS))
     args = ap.parse_args(argv[1:])
@@ -110,7 +113,13 @@ def main(argv):
     repo = args.repo
     crate = args.crate or repo.split('/')[-1]
     body = dict(s['metadata'])
-    body['description'] = settings_description.description(s, repo, crate)
+    try:
+        body['description'] = settings_description.description(
+            s, repo, (lambda: open(args.cargo_toml).read()) if args.cargo_toml
+            else (lambda: settings_description.fetch_cargo_toml(repo)))
+    except (ValueError, OSError) as e:
+        print(f'apply-settings: {e}', file=sys.stderr)
+        return 1
     body['homepage'] = f'https://docs.rs/{crate}'
     body.update(s['features'])
     body.update(s['merging'])
