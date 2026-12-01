@@ -78,7 +78,7 @@ fi
 # The helpers that carry their own tests, named here so a helper without a selftest is a visible
 # gap in this list rather than an invisible gap in a grep.
 for f in rust_names spelled_out unit_symbols abbreviations register_names british_spelling service_model contract_names question_shape standalone prose_caps passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length exemptions_file orphan_modules check_links falsify architect-label-rules \
-	mutants_gate mutation_issue adopt_callers mutation_plan job_budget workflow_shape kani_bump publish_mode existing_tag semver_baseline semver_major crate_info settings_members settings_owner settings_description scaffold_fill changelog_fold naming_exempt_paths feature_args; do
+	mutants_gate mutation_issue compared_crates adopt_callers mutation_plan job_budget workflow_shape kani_bump publish_mode existing_tag semver_baseline semver_major crate_info settings_members settings_owner settings_description scaffold_fill changelog_fold naming_exempt_paths feature_args; do
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest
@@ -472,6 +472,22 @@ if "$py" helpers/readme_test_counts.py "$scratch/bad.md" 2>"$scratch/err"; then
 fi
 grep -q 'state the test command instead' "$scratch/err" || fail "readme_test_counts did not name the fix"
 "$py" helpers/readme_test_counts.py "$scratch/good.md" >/dev/null || fail "readme_test_counts refused a README that states none"
+rm -rf "$scratch"
+echo "ok"
+
+echo "==> README comparisons name the versions read (the fixtures, and a README without its file)"
+# check / standalone runs this over every crate; the sample carries a comparison and its file, so the
+# selftest's live standalone and weekly jobs read a real one. The helper's selftest holds the rules.
+for dir in sample sample-workspace/*/; do
+	"$py" helpers/compared_crates.py check --crate-dir "$dir" >/dev/null ||
+		fail "compared_crates refused $dir"
+done
+scratch="$(mktemp -d)"
+cp sample/README.md "$scratch/README.md"
+if "$py" helpers/compared_crates.py check --crate-dir "$scratch" 2>"$scratch/err"; then
+	fail "compared_crates passed a README comparison without docs/compared-crates.toml"
+fi
+grep -q 'docs/compared-crates.toml is missing' "$scratch/err" || fail "compared_crates did not name the missing file"
 rm -rf "$scratch"
 echo "ok"
 

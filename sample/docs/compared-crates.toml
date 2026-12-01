@@ -1,0 +1,9 @@
+# The crates the README's "How it differs from" section makes claims about, each at the version
+# the claims were read from and the date (UTC) it was read. check / standalone holds this file and
+# the section together; weekly / compared crates asks crates.io when one has released since.
+# helpers/compared_crates.py in the template states the format.
+
+[[crate]]
+name = "num-traits"
+version = "0.2.19"
+read = 2026-12-01
