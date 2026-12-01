@@ -265,12 +265,11 @@ write here) and fails naming the secret when one is missing.
 ## Repository configuration
 
 `settings/repository-settings.json` is the one description of what a crate repository is
-configured to be. It covers features (issues on with forms, everything else off) and merge behavior
-(merge commits, strict branches, auto-merge, delete on merge). It also covers the two
+configured to be. It covers features and merge behavior. It also covers the two
 rulesets, the `crates-io` environment with a person as required reviewer, security features, Actions
 permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`; a setting the API refuses
 is reported and failed, never skipped. `script/check-settings` reads the live settings
-back and fails on any difference. The weekly `settings-drift` job runs it, so a hand edit is a red run.
+back and fails on any difference. A repository's description is its Cargo.toml `description`; a crate without one fails. The weekly `settings-drift` job runs it, so a hand edit is a red run.
 
 The architect rules a crate repository keeps: a dependency new to the crate's graph, and a
 breaking change cargo-semver-checks reports against the previous release tag. The semver rule holds
@@ -315,7 +314,7 @@ Adopt the template for a crate called `example_thing`:
 
 ```sh
 gh repo create partsfoundry/example_thing --public --clone
-script/apply-settings partsfoundry/example_thing   # before the first push
+script/apply-settings partsfoundry/example_thing --cargo-toml /path/to/Cargo.toml   # before the first push
 cd example_thing
 cp -R ../crate-workflows/scaffold/. .
 sed -i 's/@PINS@/@<release SHA>/g' .github/workflows/*.yml
