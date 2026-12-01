@@ -6,6 +6,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- A repository's description is its Cargo.toml `description`, read through the API; the boilerplate
+  template is gone and a crate without one fails. A `descriptions` entry overrides it and serves a
+  virtual workspace. `apply-settings --cargo-toml PATH` serves a repository with no default branch
+  yet. Run `apply-settings` once per repository; until then `settings drift` is red.
 - `release` declares `CRATES_IO_FIRST_PUBLISH_TOKEN` and callers pass it; a first publish had no
   token.
 - `release / tag` keeps a tag an earlier run made at this commit and publishes a version crates.io
@@ -255,13 +259,9 @@ call that sits more than one release behind, or behind a release older than 7 da
   (`unrecogn` and `plural`). The doubled-`l` forms stay refused, a stricter reading than typos takes.
 
 - `check / standalone` gains the register naming rules (`helpers/register_names.py`), with a
-  selftest and no baseline file. A register offset ends `_REGISTER`. A mask of several bits ends
-  `_MASK`. An integer constant that states its own name as its datasheet source is renamed, with the
-  source spelling in `#[doc(alias)]`. Those three take no kept form. An address is
-  `_VIRTUAL_ADDRESS` or `_PHYSICAL_ADDRESS`, and a size, length or limit carries its unit; those
-  two take the kept form. The word lists are `[address_qualifiers]` and `[size_units]` in
-  `helpers/naming_words.toml`. `rust_names.py` now gives each definition its enclosing modules and,
-  for a `const` or `static`, its type and initializer.
+  selftest and no baseline file: `_REGISTER` offsets, `_MASK` masks, renamed integer constants with
+  the source spelling in `#[doc(alias)]`, and virtual or physical addresses and sized values with
+  units. The word lists are in `helpers/naming_words.toml`.
 - The orphan-module check no longer reports files rustc reaches. A child of a file that is not
   `mod.rs` is read from a directory named for that file. A `src/bin/<name>/main.rs` target is a
   root. Two `mod` lines on one line, and stacked attributes above a `#[path]` module, are read. A
