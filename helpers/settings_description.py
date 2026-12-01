@@ -127,6 +127,7 @@ def selftest():
         refused(f'an own entry naming {word}', {'descriptions': {'x': f'from {word}'}}, 'org/x', '',
                 'names nife')
     expect('knife is not nife', refusal('a knife'), None)
+    expect('manifest is not nife', refusal('the manifest that pins each component'), None)
     refused('over the limit', settings, 'org/x', pkg('x' * (GITHUB_LIMIT + 1)), 'over GitHub')
     refused('empty own entry', {'descriptions': {'x': ' '}}, 'org/x', '', 'is empty')
     expect('a bad own entry is a finding', file_findings({'descriptions': {'_readme': 'nife', 'x': 'nife'}}),

@@ -8,10 +8,7 @@
 
   "descriptions": {
     "_readme": "A repository's description is its Cargo.toml `description` on the default branch (helpers/settings_description.py reads it through the GitHub API), the same line crates.io shows. An entry here is used instead: it is the only source for a repository whose root is a virtual workspace, and it overrides a root package's own text. helpers/settings_description.py refuses an entry that names nife or runs past 350 characters; apply-settings writes it and check-settings reads it back.",
-    "block_roster_contract": "The block-device roster page: which drives are attached, written once by the kernel and read by a program that was granted the mapping. no_std, proven with Kani",
-    "file_system_contract": "The wire protocols of a filesystem stack, the block protocol and the file-service protocol, and the test data both sides of them read, which is never published",
-    "designware_mobile_storage": "SD and eMMC driver logic for the Synopsys DesignWare Mobile Storage Host Controller: no_std, no unsafe, proven with Kani",
-    "extensible_host_controller_interface": "xHCI (USB 3) host controller logic as pure computation: register offsets and decode, TRBs, rings, contexts and port status, proven with Kani"
+    "file_system_contract": "The wire protocols of a filesystem stack, the block protocol and the file-service protocol, and the test data both sides of them read, which is never published"
   },
 
   "features": {
