@@ -399,10 +399,10 @@ echo "==> workflow shape and budgets"
 "$py" helpers/job_budget.py lint
 echo "ok"
 
-echo "==> release rehearsal and tag-only runs hold no environment"
+echo "==> release rehearsal and tag-only runs hold no environment; only publish reads the token"
 # A dry run must never ask a person to approve a deployment: only the publish job may name an
 # environment, and the rehearse job must exist and run only in a dry run.
-"$py" - <<'PY' || fail "release.yml: the rehearsal must run in no environment"
+"$py" - <<'PY' || fail "release.yml: an environment, the tag-only path or the first-publish token is wired wrong"
 import sys
 try:
     import yaml
@@ -420,6 +420,21 @@ for k, v in jobs.items():
     needs = v.get("needs", [])
     needs = [needs] if isinstance(needs, str) else needs
     assert "publish" not in needs, k
+# The first-publish token is read only in publish, the one job in the crates-io environment.
+for k, v in jobs.items():
+    if k != "publish":
+        assert "CRATES_IO_FIRST_PUBLISH_TOKEN" not in repr(v), f"{k} reads the first-publish token"
+# A called workflow sees only the secrets its caller passes, environment secrets included, so
+# every caller the scaffold ships passes every secret release.yml declares.
+release = yaml.safe_load(open(".github/workflows/release.yml"))
+declared = set(release[True]["workflow_call"]["secrets"])
+for path in ("scaffold/caller-workflows/release.yml", "scaffold-workspace/release.yml"):
+    for k, v in yaml.safe_load(open(path))["jobs"].items():
+        if "/release.yml@" in v.get("uses", ""):
+            passed = v.get("secrets", {})
+            assert set(passed) == declared, (path, k, sorted(passed), sorted(declared))
+            for name, value in passed.items():
+                assert value == "${{ secrets.%s }}" % name, (path, k, name, value)
 PY
 echo "ok"
 
@@ -494,12 +509,7 @@ done
 # the lag check and helper checkout depend on. The two -ignore patterns name exactly those
 # properties and nothing else; the selftest's own runs are the proof the properties resolve on
 # github.com. A newer actionlint that knows them makes the ignores dead and harmless.
-# EXCEPTION, marked: CRATES_IO_FIRST_PUBLISH_TOKEN is an environment secret of the caller's
-# crates-io environment, read by release.yml's publish job (which names that environment). It
-# cannot be a declared workflow_call secret: a caller job has no environment to pass it from.
-# The ignore names that one secret only.
 set -- \
-	-ignore 'property "crates_io_first_publish_token" is not defined' \
 	-ignore 'property "workflow_sha" is not defined' \
 	-ignore 'property "workflow_repository" is not defined'
 actionlint "$@"

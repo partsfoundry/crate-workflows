@@ -36,6 +36,7 @@ jobs:
     secrets:
       NIFE_SMELTER_APP_ID: ${{ secrets.NIFE_SMELTER_APP_ID }}
       NIFE_SMELTER_PRIVATE_KEY: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
+      CRATES_IO_FIRST_PUBLISH_TOKEN: ${{ secrets.CRATES_IO_FIRST_PUBLISH_TOKEN }}
   # A crate carrying publish = false can be tagged and never published: the gate refuses publish.
   release-second_crate:
     if: ${{ inputs.crate == 'second_crate' }}
@@ -51,3 +52,4 @@ jobs:
     secrets:
       NIFE_SMELTER_APP_ID: ${{ secrets.NIFE_SMELTER_APP_ID }}
       NIFE_SMELTER_PRIVATE_KEY: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
+      CRATES_IO_FIRST_PUBLISH_TOKEN: ${{ secrets.CRATES_IO_FIRST_PUBLISH_TOKEN }}

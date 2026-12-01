@@ -72,7 +72,7 @@ artifact, and both are readable by any signed-in GitHub user.
 Why only safe-Rust crates opt in: without `unsafe` code a crash is a panic or a hang, a denial of
 service at worst. With it, a crash may be a memory-safety flaw whose input would be published
 before anyone could fix it. So an opt-in is refused, and the job red, when the crate's shipped source (`src/**/*.rs`, outside `#[cfg(test)]`) contains
-an `unsafe` block, fn, impl, trait or attribute. The message names the file and line. The check
+an `unsafe` block, fn, impl, trait or attribute. The check
 (`helpers/unsafe_scan.py`) ignores comments, strings and character literals, and passes a crate whose
 every root carries `#![forbid(unsafe_code)]`. It does not look at fuzz targets or dependencies.
 
@@ -89,15 +89,13 @@ they hold inputs that should not stay public.
 A crate with a `fuzz/Cargo.toml` that has opted in runs every target it lists for a bounded time
 each, on a hosted runner, on a Tuesday cron and on dispatch. A crate without one passes with a note.
 Each target runs for the smaller of `seconds-per-target` and an even share of `total-seconds`, and
-never under 10 seconds, so a crate with many targets still ends inside the job's budget.
+never under 10 seconds.
 
 The run files nothing: no issue, advisory or comment. A crash, timeout, out-of-memory or leak turns
 it red, and it uploads `fuzz/artifacts` for 14 days. A person reads the run.
 
-The job never runs on a pull request, a fork or a self-hosted runner. `script/lint` holds those rules
-and proves the script and the unsafe scan (`helpers/fuzz-ci-selftest.sh`); the selftest workflow
-runs `fixtures/fuzz-clean` through the live workflow, which must pass, and `fixtures/fuzz-crash`
-without the opt-in, which must pass having run nothing.
+The job never runs on a pull request, a fork or a self-hosted runner; `script/lint` holds those
+rules.
 
 ## The lag check
 
@@ -107,7 +105,6 @@ behind by more than one release, and on a pin behind once the newest release is 
 old (`LAG_GRACE_DAYS`). A pin one release behind passes with a notice inside that week, so a release
 does not turn every crate red before Dependabot's pull request can merge. The weekly schedule runs
 the same check, so an untouched repository still finds out. With no release yet it fails closed.
-`helpers/lag-check-selftest.sh` proves each verdict.
 
 ## The weekly release
 
@@ -135,11 +132,13 @@ crates.io binds a trusted publisher only to a crate that already exists, so a cr
 uses a token instead. `helpers/publish_mode.py` picks the door by whether the crate is on crates.io:
 absent means the `crates-io` environment secret `CRATES_IO_FIRST_PUBLISH_TOKEN`. Its name is
 provisional. The maintainer creates it as a `publish-new` token limited to the crate name, with a
-short expiry. Present means trusted publishing only, even if the secret is still set. A failed lookup or a
-missing secret is a red job; nothing falls back. The first publish passes the same gate and the
-same environment approval as every later one, and a dry run reports which door it would use.
-`helpers/publish-rehearsal.sh <manifest> [--token-present]` runs the same two steps by hand, with
-no credential: `cargo publish --dry-run`, then the door. It publishes nothing.
+short expiry. The caller passes it by name (`scaffold/caller-workflows/release.yml` does), since a
+called workflow sees only the secrets passed to it, environment secrets included. Present
+means trusted publishing only, even if the secret is still set. A failed lookup or a missing secret
+is a red job; nothing falls back. The first publish passes the same gate and the same environment
+approval as every later one, and a dry run reports which door it would use.
+`helpers/publish-rehearsal.sh <manifest> [--token-present]` runs the package build and the door by
+hand, with no credential, and publishes nothing.
 
 ## What each nife gate became
 

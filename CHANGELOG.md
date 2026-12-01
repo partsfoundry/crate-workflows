@@ -6,7 +6,8 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
-Nothing yet.
+- `release` declares `CRATES_IO_FIRST_PUBLISH_TOKEN` and callers pass it; a first publish had no
+  token.
 
 ## v12 (2026-11-30)
 
@@ -57,7 +58,7 @@ Nothing yet.
   request that folds the `## Unreleased` entries under `## v<N>` (`helpers/changelog_fold.py`).
 - A lag grace. A pin behind the newest release passes with a notice when it is at the previous
   release or later and the newest release is at most 7 days old (`LAG_GRACE_DAYS`); otherwise it
-  fails. A diverged pin still fails. `helpers/lag-check-selftest.sh` proves each verdict.
+  fails. A diverged pin still fails.
 - The acronym gates accept `Request for Comments (RFC)`, which takes a letter from a small word.
 
 ## v8 (2026-11-18)
@@ -107,14 +108,13 @@ Nothing yet.
 - `release / gate` also needs a green full mutation run at the released commit:
   `helpers/release-gate.sh` calls `mutation_plan.py verify`. A green `mutation.yml` run there counts
   when it recorded `full`, or `unchanged <fingerprint> since run N` where run N is a green full run
-  of the same workflow and fingerprint. A deferred or repeat run never counts. The cases are in
-  `fixtures/mutation/release/`. Dispatch `mutation.yml` on main before a release.
+  of the same workflow and fingerprint. A deferred or repeat run never counts. Dispatch
+  `mutation.yml` on main before a release.
 - `check / mutation-diff` mutates each pull request's changed lines (`cargo mutants --in-diff`, the
   diff against the merge's first parent) through `helpers/mutation-diff.sh`. A survivor or timeout
   that `.github/mutants-exempts` does not list fails, through `mutants_gate.py --diff`. The run has
   a 20-minute cap, and reaching it fails. A diff with no Rust passes, saying so. Its budget is 30
-  minutes in both budget files. `helpers/mutation-diff-selftest.sh` runs it on the three diffs in
-  `fixtures/mutation-diff/`.
+  minutes in both budget files.
 - The full mutation run runs weekly on each repository's own weekday and tests nothing when nothing
   changed. `helpers/mutation_plan.py` derives the weekday and minute from the repository's name, and
   the new caller `scaffold/caller-workflows/mutation.yml` tries at 08, 10 and 12 UTC (its
@@ -135,8 +135,7 @@ Nothing yet.
 - The step of `mutation / mutation` that runs `mutants_gate.py` is named "judge the survivors
   against the exemptions" and adds an error annotation when the gate refuses.
 - `bus` joins `[address_qualifiers]`, so a bus address (`SYSTEM_MANAGEMENT_BUS_ADDRESS`) passes the
-  address rule of `register_names.py`. Its selftest checks that such a name passes and fails when
-  the word is removed.
+  address rule of `register_names.py`.
 - A crate README opens with a badge row under its title: check and proofs status, license and
   minimum Rust version. `scaffold/README-crate.md` carries it. The new `helpers/readme_badges.py`
   holds the row in `check / standalone`, and a finding fails it. Each badge takes its one form, with
@@ -183,7 +182,7 @@ Nothing yet.
   lists a README whose sections leave the shared order: title and summary, `What it does`,
   `EXAMPLES`, `What is proven`, the crate's own sections, `BUGS`, `How it differs from`,
   `Minimum Rust version`, `License`. Each reads its own ceiling file under `.github/` and reports
-  against it without enforcing it. `scaffold/README-crate.md` and `sample/README.md` follow the order.
+  against it without enforcing it.
 - `helpers/abbreviations.py`, a report-only check. It lists every component of a name the crate
   defines that is not a word. A word is an English word (Spell Checker Oriented Word Lists (SCOWL),
   bundled as `helpers/english_words.txt`), a technical word (`helpers/technical_words.txt`), an

@@ -7,7 +7,8 @@
 # only thing in the crate repository that may. `publish` runs last, in the `crates-io`
 # environment (a person approves), holding `id-token: write` and nothing else, and exchanges the
 # OIDC token for a temporary crates.io token through trusted publishing (Fork 6); a crate's first
-# publish, before any trusted publisher can exist, uses the environment's scoped token instead.
+# publish, before any trusted publisher can exist, uses the environment's scoped token instead,
+# which the caller passes by name as CRATES_IO_FIRST_PUBLISH_TOKEN.
 # `dry-run` defaults to true: a rehearsal runs the gate, then `rehearse` (a package build, in no
 # environment and with no secret, so nothing waits for approval) and creates no tag. `publish: false`
 # with `dry-run: false` is tag-only: gate and tag, no publish job.
@@ -40,6 +41,16 @@ on:
         required: false
       NIFE_SMELTER_PRIVATE_KEY:
         description: The release app's private key (the whole PEM), an organization secret.
+        required: false
+      # A called workflow sees only the secrets its caller passes, environment secrets included: an
+      # environment secret the caller does not pass resolves to an empty string here, even in a job
+      # that names the environment. The caller passes it by name although its own job has no
+      # environment; the value is the crates-io environment's, and only `publish`, the one job in
+      # that environment, reads it.
+      CRATES_IO_FIRST_PUBLISH_TOKEN:
+        description: The crates-io environment's scoped token for a crate's first publish
+          (provisional name). Read only by `publish`, and only while the crate is absent from
+          crates.io.
         required: false
 
 permissions:
