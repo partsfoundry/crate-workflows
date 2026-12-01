@@ -14,7 +14,13 @@ on stdin is enough to say WHICH manifests changed; the graphs themselves are rea
 worktree (head) and from `git show <base>:<path>` (base), because a dependency "new to the graph"
 means new against every manifest at the base, not just the ones this diff touches: adding a
 dependency to one crate is new even when another crate already had it. `Cargo.lock` is not a
-manifest and is skipped. A path dependency on another member of the same workspace is how one
+manifest and is skipped.
+
+A dependency is new when its package is absent from the base's graph. The package is the name
+cargo resolves: the `package =` of a renamed dependency, else its key. A change of version
+requirement, git rev, tag, branch or source on a package the base already depends on is not new,
+and neither is a new key that renames a package already there. A package the base only reaches
+under a renamed key counts as present. A path dependency on another member of the same workspace is how one
 crate of a repository of several uses another, so it is not a dependency new to the graph (the
 member is read as a manifest of its own). Any other path, a vendored third-party crate included,
 is a dependency like the rest.
@@ -34,6 +40,7 @@ the calling workflow's own step, merged into the same findings list.
 """
 
 import argparse
+import collections
 import os
 import re
 import subprocess
@@ -41,6 +48,10 @@ import sys
 import tomllib
 
 TABLES = ('dependencies', 'dev-dependencies', 'build-dependencies', 'workspace.dependencies')
+
+# One dependency as a manifest declares it: its key, its version requirement, and the package cargo
+# resolves it to (the `package =` of a renamed dependency, else the key).
+Dependency = collections.namedtuple('Dependency', 'name req package')
 
 
 def workspace_member_dirs(path):
@@ -98,7 +109,7 @@ def fuzz_approved(table, name, spec, path, crate_name):
 
 
 def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None):
-    """{(name, version-req)} from one manifest's dependency tables, or () when it parses to nothing.
+    """{Dependency} from one manifest's dependency tables, or () when it parses to nothing.
 
     A path dependency that resolves to a directory in `member_dirs` is left out, and so is one a
     standing approval covers in an unpublished fuzz crate, whose crate under test is `crate_name`."""
@@ -122,8 +133,24 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None):
             if fuzz and fuzz_approved(table, name, spec, path, crate_name):
                 continue
             req = spec if isinstance(spec, str) else (spec or {}).get('version', '*')
-            out.add((name, req))
+            package = spec.get('package') if isinstance(spec, dict) else None
+            out.add(Dependency(name, req, package if isinstance(package, str) else name))
     return out
+
+
+def new_dependencies(base, head):
+    """The members of `head` whose package `base` does not depend on, sorted.
+
+    Packages are compared, not (key, requirement) pairs: a moved requirement or rev on a package the
+    base already has adds nothing to the graph."""
+    present = {d.package for d in base}
+    return sorted(d for d in head if d.package not in present)
+
+
+def finding(path, dep):
+    """One report line; a renamed dependency also names its package."""
+    renamed = f' (package {dep.package})' if dep.package != dep.name else ''
+    return f'dependency: {path}: {dep.name}{renamed} {dep.req}'
 
 
 def changed_tomls(diff_text):
@@ -163,8 +190,8 @@ def run(base_rev, diff_text):
         except FileNotFoundError:
             continue  # deleted in this diff; a deletion adds nothing to the graph
         crate_name = package_name(os.path.join(os.path.dirname(os.path.dirname(path)), 'Cargo.toml'))
-        for name, req in sorted(manifest_deps(head, path, workspace_member_dirs(path), crate_name) - base):
-            found.append(f'dependency: {path}: {name} {req}')
+        head_deps = manifest_deps(head, path, workspace_member_dirs(path), crate_name)
+        found.extend(finding(path, d) for d in new_dependencies(base, head_deps))
     return found
 
 
@@ -188,6 +215,8 @@ def selftest():
 
     def expect(label, got, want):
         nonlocal ok
+        if isinstance(got, set) and all(isinstance(d, Dependency) for d in got):
+            got = {(d.name, d.req) for d in got}  # the fixtures below name (key, requirement)
         if got != want:
             ok = False
             print(f'FAIL {label}: got {got!r} want {want!r}', file=sys.stderr)
@@ -273,6 +302,44 @@ trybuild = "1"
     expect('an unpublished crate outside fuzz/ gets no approval', manifest_deps(
         fuzz_head + fuzz_deps, 'tools/Cargo.toml', crate_name='c'),
         {('libfuzzer-sys', '0.4'), ('c', '*')})
+
+    def new(base_text, head_text, path='Cargo.toml'):
+        """The findings of `head_text` against a base graph of `base_text`, at one path."""
+        head = manifest_deps(head_text, path)
+        return [finding(path, d) for d in new_dependencies(manifest_deps(base_text, path), head)]
+
+    # partsfoundry/grant_plan#13: an existing git dependency moves to its pre-release tag, with a
+    # new rev and a new requirement. Nothing joins the graph.
+    url = 'https://github.com/partsfoundry/byte_glob'
+    expect('a moved git rev and requirement on a present package is not new', new(
+        f'[dependencies]\nbyte_glob = {{ version = "0.1.0", git = "{url}", '
+        'rev = "a095cd860ae8b6aa678913bdd7b2b32db24cc596" }\n',
+        f'[dependencies]\nbyte_glob = {{ version = "0.1.0-pre.1", git = "{url}", '
+        'rev = "0df47609df2715101925de7d14537960e5fe1965" }\n'), [])
+    expect('a moved version requirement on a present package is not new',
+           new('[dependencies]\nlog = "0.4"\n', '[dependencies]\nlog = "0.4.22"\n'), [])
+    expect('a git dependency that moves to crates.io is not new',
+           new(f'[dependencies]\nlog = {{ git = "{url}", rev = "a" }}\n',
+               '[dependencies]\nlog = "0.4"\n'), [])
+    expect('a present package moving between tables is not new',
+           new('[dev-dependencies]\nlog = "0.4"\n', '[dependencies]\nlog = "0.4"\n'), [])
+    expect('a new key renaming a present package is not new',
+           new('[dependencies]\nbyte_glob = "0.1"\n',
+               '[dependencies]\nglob = { package = "byte_glob", version = "0.1.1" }\n'), [])
+    expect('a package the base reaches under a renamed key is present',
+           new('[dependencies]\nglob = { package = "byte_glob", version = "0.1" }\n',
+               '[dependencies]\nbyte_glob = "0.1"\n'), [])
+    expect('a package absent from the base is new',
+           new('[dependencies]\nlog = "0.4"\n', '[dependencies]\nlog = "0.4"\nbyte_glob = "0.1"\n'),
+           ['dependency: Cargo.toml: byte_glob 0.1'])
+    expect('a present key renamed to an absent package is new',
+           new('[dependencies]\nglob = "0.3"\n',
+               '[dependencies]\nglob = { package = "byte_glob", version = "0.1" }\n'),
+           ['dependency: Cargo.toml: glob (package byte_glob) 0.1'])
+    expect('a package present only in another manifest of the base is not new',
+           new_dependencies(manifest_deps('[dependencies]\nlog = "0.4"\n', 'a/Cargo.toml'),
+                            manifest_deps('[dependencies]\nlog = "0.4.1"\n', 'b/Cargo.toml')), [])
+
     report = 'dependency: Cargo.toml: log 0.4'
     expect('ask names the rule', asks(report).startswith('- A dependency is a decision'), True)
     print('architect-label-rules selftest: %s' % ('ok' if ok else 'FAILED'))

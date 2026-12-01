@@ -5,9 +5,18 @@
 #      standing approval covers in an unpublished fuzz crate (that helper's header names them);
 #   2. a major break cargo-semver-checks reports against the last release that the pull request
 #      introduces (helpers/semver-rule.sh); a break already on the base branch does not count.
-# The labeler only ever adds `needs-architect`; a recorded ruling swaps it, through
+# The labeler adds `needs-architect` when a rule fires. When no rule fires, it removes a
+# `needs-architect` that it added itself (the newest `labeled` event for it is by
+# github-actions[bot]), so a later push or a corrected rule releases a hold the rules no longer
+# support; a label a person added stays. A recorded ruling swaps the label through
 # script/record-ruling or the ruled workflow. The hold check (hold.yml) is the required gate that
 # keeps the pull request red until then.
+#
+# A label removed with this job's token starts no workflow, so ruled.yml never sees the removal;
+# the job reruns the failed hold runs itself (helpers/hold-rerun.sh), which needs `actions: write`.
+# The job takes the caller's grant as is (helpers/workflow_shape.py, INHERITS_CALLER): a caller
+# that grants no `actions: write` gets the label removed and a logged warning, and its hold turns
+# green on the next push.
 
 # Each rule step re-resolves the merge base itself, because steps do not share shell state. The
 # base is the base branch's real current tip through origin, never the payload's cached sha
@@ -23,9 +32,7 @@ on:
         type: string
         default: Cargo.toml
 
-permissions:
-  contents: read
-  pull-requests: write
+# No top-level block: `label` takes the caller's grant (see above).
 
 concurrency:
   group: architect-label-${{ github.event.pull_request.number }}
@@ -136,10 +143,11 @@ jobs:
           set -e
           if [ -s findings.txt ]; then
             cat findings.txt
-            gh api "repos/$GITHUB_REPOSITORY/issues/$PR" -f 'labels[]=needs-architect' >/dev/null
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=needs-architect' >/dev/null
             .crate-workflows/helpers/label-comment.sh "$PR" "$GITHUB_REPOSITORY" "$(cat findings.txt)"
           else
             echo "no rule fired"
+            .crate-workflows/helpers/label-release.sh "$PR" "$GITHUB_REPOSITORY" "${{ github.event.pull_request.head.sha }}"
           fi
         env:
           GH_TOKEN: ${{ github.token }}

@@ -23,7 +23,7 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 | `.github/workflows/fuzz.yml` | a weekly schedule, no pull request open | `lag`, `fuzz` |
 | `.github/workflows/release.yml` | a dispatch naming a version | `gate`, `tag`, `publish` |
 | `.github/workflows/release-weekly.yml` | this repository only: a weekly schedule and a dispatch | `release` |
-| `.github/workflows/label.yml` | every pull request push | `label` |
+| `.github/workflows/label.yml` | every pull request push; adds `needs-architect` when a rule fires and removes its own when none does | `label` |
 | `.github/workflows/hold.yml` | pull request, body and label events; every 15 minutes | `hold`, `rerun` |
 | `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
 
