@@ -13,8 +13,8 @@
 //!
 //! # What this is not
 //!
-//! **It is not Kani, and a clean lint pass is not a proof.** The surface below is the nine things
-//! the harnesses use ([`any`], [`Arbitrary`], [`assume`], `cover!`, `proof`, `should_panic`,
+//! **It is not Kani, and a clean lint pass is not a proof.** The surface below is the ten things
+//! the harnesses use ([`any`], [`Arbitrary`], [`assert`], [`assume`], `cover!`, `proof`, `should_panic`,
 //! `solver`, `stub`, `unwind`), with the semantics deleted:
 //! [`any`] returns nothing, [`assume`] constrains nothing.
 //!
@@ -53,6 +53,14 @@ pub fn any<T>() -> T {
 pub trait Arbitrary {
     /// Any value of the type.
     fn any() -> Self;
+}
+
+/// `kani::assert(cond, msg)`: an assertion with a named failure. In a `no_std` crate Kani prints a
+/// placeholder for the message of `assert!`, so harnesses call this to get the name. Same signature
+/// as Kani's (`const fn`, `msg: &'static str`); the condition is evaluated and discarded here.
+pub const fn assert(condition: bool, message: &'static str) {
+    let _ = condition;
+    let _ = message;
 }
 
 /// A constraint on the symbolic state. Under Kani it prunes the search; here it does nothing.

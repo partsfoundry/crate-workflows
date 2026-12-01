@@ -8,6 +8,7 @@
 fn unwound() {
     let a: u8 = kani::any();
     kani::assume(a < 4);
+    kani::assert(a < 4, "a stays below the bound");
 }
 
 #[kani::proof]
