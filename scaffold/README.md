@@ -56,5 +56,6 @@ and the minimum Rust version. `check / standalone` holds the row (`helpers/readm
 template), and fails on a badge that links another repository or a minimum Rust version that
 disagrees with `rust-version`. The crates.io and docs.rs badges come after the first publish, since
 both answer "not found" before it: run `python3 <template checkout>/helpers/readme_badges.py
---add-published` in the crate's root and commit the two lines it adds. `weekly / crates.io badges`
-is red until they are there, and red if they arrive before the publish.
+--add-published` in the crate's root and commit the two lines it adds. `check / standalone` and `weekly / crates.io badges`
+are red until they are there, and red if they arrive before the publish; `check` skips that one
+judgment with a notice when crates.io cannot be reached.

@@ -409,12 +409,20 @@ jobs:
       # proofs status of this repository's own caller workflows on main, the license and the
       # minimum Rust version, each in the one form the helper's header states, so a badge that
       # links another repository or a minimum Rust version that disagrees with `rust-version` is a
-      # finding, and a finding fails this job, a required check. Offline: the crates.io and docs.rs
-      # pair is judged by weekly / crates.io badges, which may use the network.
+      # finding, and a finding fails this job, a required check. The crates.io and docs.rs pair
+      # belongs to a crate that is on crates.io and to no other, so the step asks crates.io; trouble
+      # reaching it prints a notice and leaves the pair unjudged for the run, never a red job
+      # (weekly / crates.io badges judges the pair again and does fail). A crate that may not be
+      # published is not asked about, and a fork (.github/fork-upstream.toml) is judged unpublished.
       - name: README badge row
         run: |
+          mode=lookup
+          if [ "$(python3 .crate-workflows/helpers/crate_info.py published "$MANIFEST" || true)" = no ]; then
+            mode=no
+          fi
           python3 .crate-workflows/helpers/readme_badges.py --crate-dir "$(dirname "$MANIFEST")" \
-            --repository "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY"
+            --repository "$GITHUB_REPOSITORY" --published "$mode" --on-lookup-failure skip \
+            --fork-file "$GITHUB_WORKSPACE/.github/fork-upstream.toml" --summary "$GITHUB_STEP_SUMMARY"
       # Three README checks, over the README and the crate root's doc comment: an acronym used before
       # the text defines it (helpers/readme_acronyms.py), rhetorical or inflated wording from
       # helpers/inflated_wording.toml (helpers/inflated_wording.py), and the README's sections in
