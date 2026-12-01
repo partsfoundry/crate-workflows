@@ -34,7 +34,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .github/pull_request_template.md | the disclosure line first, then what changed |
 | .github/ISSUE_TEMPLATE/ | bug report and feature request forms, blank issues off |
 | `CODEOWNERS` | the crate-maintainers team owns every path |
-| caller `weekly.yml` | forwards the `SETTINGS_TOKEN` secret to the template's weekly workflow |
+| caller `weekly.yml` | forwards the `SETTINGS_TOKEN` secret to the template's weekly workflow, and grants `issues: write` for the compared-crates issue |
 | `CONTRIBUTING.md` | disclosure of agent-written work, and how outside contributions are reviewed |
 | `SECURITY.md` | what a security report means here, and private reporting |
 | CHANGELOG.md | one line per release; the release gate reads nothing from it, people do |
@@ -44,6 +44,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | rustfmt.toml | the stable subset; the two unstable options are refused |
 | .githooks/commit-msg | the Co-Authored-By trailer, required of every agent's commit |
 | docs/stranger-test.md | the stranger cadence record; starts at `Last run: none`, which the release gate refuses |
+| docs/compared-crates.toml | not copied: a crate whose README gains a `## How it differs from` section adds it, listing each crate compared at the version read and the date (`helpers/compared_crates.py` states the format) |
 
 The caller workflow files fix the job ids (`check`, `proofs`, `weekly`, `mutation`, `release`, `label`, `hold`),
 which is what makes the required-check names in the settings file stable: GitHub shows a called

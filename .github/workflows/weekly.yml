@@ -1,5 +1,6 @@
-# The reusable weekly workflow: drift, MSRV, semver, Miri, and the two checks that need no pull
-# request (settings drift, stranger cadence). The full mutation run is mutation.yml's.
+# The reusable weekly workflow: drift, MSRV, semver, Miri, the checks that need no pull request
+# (settings drift, crates.io badges, stranger cadence), and whether a crate the README compares with
+# has released since it was read (compared crates). The full mutation run is mutation.yml's.
 
 # The caller's thin workflow carries the schedule (a weekly cron and workflow_dispatch); everything
 # here runs the same on a dispatch, so a person can trigger a pass at any time.
@@ -16,7 +17,8 @@ on:
         type: string
         default: ''
       caller-checks:
-        description: Run the settings-drift and stranger jobs (off for the template's selftest).
+        description: Run the settings-drift and stranger jobs, and let compared-crates file its issue
+          (off for the template's selftest).
         type: boolean
         default: true
       settings-drift:
@@ -37,8 +39,10 @@ on:
           secret named SETTINGS_TOKEN covers every crate repository at once.
         required: false
 
-permissions:
-  contents: read
+# No top-level permissions: every job below names its own, contents: read, except compared-crates,
+# which takes what the caller grants (see that job). A top-level block would bind compared-crates
+# too, and a job here that asked for issues: write by name would fail the caller's whole run at
+# startup whenever the caller had not granted it (helpers/workflow_shape.py, INHERITS_CALLER).
 
 concurrency:
   group: weekly-${{ github.workflow }}-${{ github.ref }}${{ (inputs.manifest-path != 'Cargo.toml' && inputs.manifest-path != './Cargo.toml') && format('-{0}', inputs.manifest-path) || '' }}
@@ -56,6 +60,8 @@ jobs:
   lag:
     name: lag (template release)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 5
     steps:
       - name: clock
@@ -79,6 +85,8 @@ jobs:
   drift:
     name: drift (newest stable and beta)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -113,6 +121,8 @@ jobs:
   msrv:
     name: msrv (rust-version builds)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 30
     steps:
       - name: clock
@@ -145,6 +155,8 @@ jobs:
   semver:
     name: semver (report against the last release)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 30
     steps:
       - name: clock
@@ -187,6 +199,8 @@ jobs:
   miri:
     name: miri
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 60
     steps:
       - name: clock
@@ -217,6 +231,8 @@ jobs:
   settings-drift:
     name: settings drift
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 10
     if: ${{ inputs.caller-checks && inputs.settings-drift }}
     steps:
@@ -254,6 +270,8 @@ jobs:
   crates-io-badges:
     name: crates.io badges
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 5
     steps:
       - name: clock
@@ -288,6 +306,8 @@ jobs:
   stranger:
     name: stranger cadence
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     timeout-minutes: 5
     if: ${{ inputs.caller-checks && inputs.stranger-cadence }}
     steps:
@@ -307,6 +327,48 @@ jobs:
             exit 0
           fi
           .crate-workflows/script/stranger-due "$(dirname "$MANIFEST")/docs/stranger-test.md"
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
+  # A README's `## How it differs from` section makes claims about other crates at the versions its
+  # docs/compared-crates.toml records (check / standalone holds the two together). This job asks
+  # crates.io whether any of them has released since, and keeps one `compared-crates` issue in the
+  # caller's repository listing what to re-read: opened when one is behind, rewritten with one
+  # comment when the list changes, closed when none is (helpers/compared_crates.py). A network
+  # failure is a notice and touches no issue. The issue is filed only on the caller's scheduled or
+  # dispatched run on its default branch, with caller-checks on; elsewhere the job reports in its
+  # summary. It takes the caller's token as granted: the caller's weekly job grants `issues: write`,
+  # and without it the filing ends in a warning. Filing never turns the run red.
+  compared-crates:
+    name: compared crates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      - name: ask crates.io, and open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE_ISSUE: ${{ inputs.caller-checks && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -e
+          file_issue=()
+          [ "$FILE_ISSUE" != true ] || file_issue=(--file-issue)
+          python3 .crate-workflows/helpers/compared_crates.py weekly --crate-dir "$(dirname "$MANIFEST")" \
+            --manifest-path "$MANIFEST" --repository "$GITHUB_REPOSITORY" --branch "$GITHUB_REF_NAME" \
+            --run-url "$RUN_URL" --summary "$GITHUB_STEP_SUMMARY" "${file_issue[@]}"
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

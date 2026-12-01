@@ -18,7 +18,7 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 |---|---|---|
 | `.github/workflows/check.yml` | every pull request | `lag`, `fmt`, `clippy`, `tests`, `coverage`, `standalone`, `supply-chain`, `mutation-diff` |
 | `.github/workflows/proofs.yml` | every pull request | `lag`, `kani`, `falsify-plan`, `falsify` (one per shard), `falsify-verdict` (named `falsify`), `loom-plan` (named `loom plan`), `loom` |
-| `.github/workflows/weekly.yml` | a weekly schedule, no pull request open | `lag`, `drift`, `msrv`, `semver`, `miri`, `settings-drift`, `stranger` |
+| `.github/workflows/weekly.yml` | a weekly schedule, no pull request open | `lag`, `drift`, `msrv`, `semver`, `miri`, `settings-drift`, `crates-io-badges`, `stranger`, `compared-crates` |
 | `.github/workflows/mutation.yml` | a schedule and a dispatch, no pull request open | `lag`, `mutation-plan`, `mutation` (one per shard), `mutation-verdict` (named `mutation`), `mutation-record`, `mutation-issue` |
 | `.github/workflows/fuzz.yml` | a weekly schedule, no pull request open | `lag`, `fuzz` |
 | `.github/workflows/release.yml` | a dispatch naming a version | `gate`, `tag`, `publish` |
@@ -27,11 +27,11 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 | `.github/workflows/hold.yml` | pull request, body and label events; every 15 minutes | `hold`, `rerun` |
 | `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
 
-Inputs every workflow takes (all optional unless named): `manifest-path` (default `Cargo.toml`),
+Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
 `targets` (space-separated bare-metal targets, default none), `toolchain`
 (`stable`), `coverage-floor` (85). `check.yml` takes `exclude-features` (features the all-features clippy pass skips; default none) and `allow-unpublished` for
 fixture crates with `publish = false`. `proofs.yml` takes `kani-args`, `loom-max-preemptions` and `harnesses-per-shard` (3).
-`weekly.yml` takes `caller-checks` (the settings-drift and stranger jobs, off in the selftest). `mutation.yml` takes `mutants-per-shard` (default 200), `max-parallel` (default 2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (opt-in, default false), `seconds-per-target` (default 300) and `total-seconds` (default
+`weekly.yml` takes `caller-checks` (settings drift, stranger, the compared-crates issue; off in the selftest). `mutation.yml` takes `mutants-per-shard` (default 200), `max-parallel` (default 2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (opt-in, default false), `seconds-per-target` (default 300) and `total-seconds` (default
 1,200). `release.yml` takes `version` (required, e.g. `0.1.0`) and `dry-run`
 (default true).
 
@@ -41,8 +41,7 @@ fixture crates with `publish = false`. `proofs.yml` takes `kani-args`, `loom-max
 mutants inside its 60-minute timeout. `mutation-plan` counts the mutants with `cargo mutants --list`
 and makes ceil(mutants / `mutants-per-shard`) shards, at least one. Each `mutation` job tests one
 shard (`--shard k/n --sharding round-robin`) and uploads its `mutants.out` as `mutants-shard-k`.
-`mutation-verdict`, named `mutation`, judges every shard's outcomes together against
-`.github/mutants-exempts`.
+`mutation-verdict`, named `mutation`, judges all shards against `.github/mutants-exempts`.
 
 A shard holds at most `mutants-per-shard` mutants (200 is about 25 minutes), in at most 256 shards.
 The plan first decides whether to test: a scheduled run outside 08:00-13:00 UTC is deferred,
@@ -59,6 +58,16 @@ A scheduled or dispatched run on the default branch keeps one `mutation-survivor
 | tested nothing (deferred, repeat, unchanged) | left as it is |
 
 Callers grant `issues: write`; without it, filing only warns. It never changes the run's conclusion.
+
+## Comparisons with other crates
+
+| part | does |
+|---|---|
+| a README's `## How it differs from` section | names each crate it compares at the version read (`fatfs 0.3.6`), and links the file below |
+| `docs/compared-crates.toml` (provisional) | one `[[crate]]` per compared crate: `name`, `version`, `read` (the UTC date); `helpers/compared_crates.py` states the format, its gaps and the designs rejected |
+| `[[project]]` in the same file | a compared project that is not on crates.io (a driver inside an operating system, a manual page): `name`, `repository`, `revision` (a release tag for a large repository, a full commit for a small one, with an optional `path`), `read`; the section names it and cites the revision, and the weekly run asks the repository by git whether a newer tag of the same shape exists or the path has changed |
+| `check / standalone` | fails, offline, when the section and the file disagree: a crate named without its entry, an entry the section never names at its version, a version changed in one place only, a section or file without the other |
+| `weekly / compared crates` | asks crates.io (User-Agent `crate-demand-check`) whether a crate has released past the version read, pre-releases included; on the caller's scheduled or dispatched default-branch run it keeps one `compared-crates` issue (provisional): opened when one is behind, rewritten with one comment when the list changes, left alone when it does not, closed when none is behind; a network failure is a notice and leaves the issue alone; filing never fails the run, and needs the caller's `issues: write` |
 
 ## The weekly fuzz run
 
