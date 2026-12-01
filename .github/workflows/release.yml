@@ -10,7 +10,8 @@
 # environment (a person approves), holding `id-token: write` and nothing else, and exchanges the
 # OIDC token for a temporary crates.io token through trusted publishing (Fork 6); a crate's first
 # publish, before any trusted publisher can exist, uses the environment's scoped token instead,
-# which the caller passes by name as CRATES_IO_FIRST_PUBLISH_TOKEN.
+# which the caller passes by name as CRATES_IO_FIRST_PUBLISH_TOKEN. The same token then binds the
+# crate's trusted publisher and sets it to trusted publishing only (helpers/trusted_publishing.py).
 # `dry-run` defaults to true: a rehearsal runs the gate, then `rehearse` (a package build, in no
 # environment and with no secret, so nothing waits for approval) and creates no tag. `publish: false`
 # with `dry-run: false` is tag-only: gate and tag, no publish job.
@@ -254,6 +255,14 @@ jobs:
       # crate exists on crates.io; the real release reads the token from the environment.
       - name: which door a real release would use
         run: python3 "$RUNNER_TEMP"/crate-workflows/helpers/publish_mode.py plan "$MANIFEST" || true
+      # What a first publish would then send to bind the trusted publisher; nothing is sent here.
+      - name: what a first publish would bind afterward
+        run: |
+          python3 "$RUNNER_TEMP"/crate-workflows/helpers/trusted_publishing.py bind \
+            "$CRATE" "$GITHUB_REPOSITORY" "$WORKFLOW_REF" crates-io --dry-run
+        env:
+          CRATE: ${{ needs.gate.outputs.crate }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
       - name: budget
         if: always()
         run: python3 "$RUNNER_TEMP"/crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
@@ -318,6 +327,27 @@ jobs:
         run: cargo publish --manifest-path "$MANIFEST"
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_FIRST_PUBLISH_TOKEN }}
+      # Right after the first publish, the same token binds the crate's trusted publisher (this
+      # repository, the caller's release workflow file from github.workflow_ref, the crates-io
+      # environment) and sets the crate to trusted publishing only, so no person binds it by hand
+      # and the token can publish the crate no more. The token needs the trusted-publishing scope
+      # beside publish-new. A failure here is a red job on a crate that is published but not
+      # bound: a rerun takes the trusted door and fails, so the step says how to finish by hand.
+      - name: bind the trusted publisher and set the crate to trusted publishing only
+        if: ${{ steps.mode.outputs.mode == 'token' }}
+        run: |
+          if ! python3 "$RUNNER_TEMP"/crate-workflows/helpers/trusted_publishing.py bind \
+              "$CRATE" "$GITHUB_REPOSITORY" "$WORKFLOW_REF" crates-io; then
+            echo "$CRATE is published but its trusted publisher is not bound. With a token that has the"
+            echo "trusted-publishing scope for $CRATE, run from a crate-workflows checkout:"
+            echo "  python3 helpers/trusted_publishing.py bind $CRATE $GITHUB_REPOSITORY $WORKFLOW_REF crates-io"
+            echo "(it asks for the token without echoing it), or bind it on the crate's settings page."
+            exit 1
+          fi
+        env:
+          CRATES_IO_TOKEN: ${{ secrets.CRATES_IO_FIRST_PUBLISH_TOKEN }}
+          CRATE: ${{ needs.gate.outputs.crate }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
       - name: budget
         if: always()
         run: python3 "$RUNNER_TEMP"/crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

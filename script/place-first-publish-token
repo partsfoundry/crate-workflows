@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""Place one crates.io token for a batch of first publishes in each crate's repository.
+
+    script/place-first-publish-token --crate NAME[=REPOSITORY] [--crate ...] [--owner OWNER] [--dry-run]
+    script/place-first-publish-token --selftest
+
+The script's name is provisional. Each `--crate` names a crate that has never been published; its
+repository is OWNER/NAME (OWNER defaults to partsfoundry), or OWNER/REPOSITORY when the crate lives in
+a repository of another name. The token is read once: from the terminal without echo, or from
+standard input when that is not a terminal. It is then set as the `crates-io` environment secret
+CRATES_IO_FIRST_PUBLISH_TOKEN in every named repository, with `gh secret set --env crates-io`, which
+reads the value from its standard input, so the token never appears on a command line or in the
+output.
+
+Before it sets anything, the script asks crates.io (anonymously) whether each crate exists, and stops
+without setting any secret when one does, or when it cannot tell: the first-publish token publishes
+a new crate only, and `release / publish` takes trusted publishing for a crate that exists.
+
+`--dry-run` makes the same checks and lists what it would set, reading no token.
+
+The batch token is created on crates.io with the `publish-new` and `trusted-publishing` endpoint
+scopes, crate scopes naming exactly the crates passed here (no wildcard), and a 7-day expiry.
+"""
+
+import argparse
+import getpass
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
+import publish_mode  # noqa: E402
+
+SECRET = publish_mode.SECRET
+ENVIRONMENT = 'crates-io'
+
+
+def parse(argv):
+    p = argparse.ArgumentParser(prog='place-first-publish-token', description=__doc__.split('\n\n')[0])
+    p.add_argument('--crate', action='append', default=[], metavar='NAME[=REPOSITORY]', required=True)
+    p.add_argument('--owner', default='partsfoundry')
+    p.add_argument('--dry-run', action='store_true')
+    return p.parse_args(argv)
+
+
+def targets(crates, owner):
+    """[(crate, owner/repository)], refusing a malformed or repeated name."""
+    out, seen = [], set()
+    for item in crates:
+        name, separator, repository = item.partition('=')
+        if not separator:
+            repository = name
+        if not name or '/' in name or '/' in repository or not repository:
+            raise SystemExit(f'place-first-publish-token: {item!r} is not NAME or NAME=REPOSITORY')
+        if name in seen:
+            raise SystemExit(f'place-first-publish-token: {name} is named twice')
+        seen.add(name)
+        out.append((name, f'{owner}/{repository}'))
+    return out
+
+
+def refusals(pairs, exists):
+    """One sentence per crate that the batch token cannot serve."""
+    problems = []
+    for name, repository in pairs:
+        try:
+            if exists(name):
+                problems.append(f'{name} is already on crates.io, so {repository} publishes it through '
+                                'trusted publishing; a publish-new token cannot serve it')
+        except Exception as e:  # noqa: BLE001 (any failure to look is one failure to report)
+            problems.append(f'could not tell whether {name} is on crates.io ({e}); not guessing')
+    return problems
+
+
+def read_token(stdin=sys.stdin, ask=getpass.getpass):
+    if stdin.isatty():
+        token = ask(f'{SECRET} (crates.io token, not echoed): ')
+    else:
+        token = stdin.read()
+    token = token.strip()
+    if not token:
+        raise SystemExit('place-first-publish-token: no token was given')
+    return token
+
+
+def set_secret(repository, token, run=subprocess.run):
+    """True when gh set it. The value goes to gh's standard input, never to its arguments."""
+    done = run(['gh', 'secret', 'set', SECRET, '--env', ENVIRONMENT, '--repo', repository],
+               input=token, text=True, capture_output=True)
+    if done.returncode != 0:
+        # gh's message names the repository or the environment; it never holds the value.
+        print(f'place-first-publish-token: {repository}: {done.stderr.strip()}', file=sys.stderr)
+    return done.returncode == 0
+
+
+def main(argv, exists=publish_mode.crate_exists, token_reader=read_token, run=subprocess.run, say=print):
+    args = parse(argv)
+    pairs = targets(args.crate, args.owner)
+    problems = refusals(pairs, exists)
+    if problems:
+        for p in problems:
+            print(f'place-first-publish-token: {p}', file=sys.stderr)
+        print('place-first-publish-token: nothing was set', file=sys.stderr)
+        return 1
+    if args.dry_run:
+        for name, repository in pairs:
+            say(f'would set {SECRET} in the {ENVIRONMENT} environment of {repository} (crate {name}, not on crates.io)')
+        return 0
+    token = token_reader()
+    failed = [repository for _, repository in pairs if not set_secret(repository, token, run)]
+    for name, repository in pairs:
+        if repository not in failed:
+            say(f'set {SECRET} in the {ENVIRONMENT} environment of {repository} (crate {name})')
+    if failed:
+        print(f'place-first-publish-token: not set in {", ".join(failed)}', file=sys.stderr)
+        return 1
+    return 0
+
+
+def selftest():
+    ok = True
+
+    def check(label, got, want):
+        nonlocal ok
+        if got != want:
+            ok = False
+            print(f'FAIL {label}: expected {want!r}, got {got!r}')
+
+    token = 'TOKEN-VALUE-2'
+    calls = []
+
+    class Done:
+        def __init__(self, code):
+            self.returncode, self.stderr = code, 'HTTP 404: environment not found'
+
+    def run(cmd, input, text, capture_output):
+        calls.append((cmd, input))
+        return Done(1 if 'partsfoundry/broken' in cmd else 0)
+    printed = []
+
+    def absent(_):
+        return False
+    check('pairs: name, name=repository, other owner',
+          targets(['a', 'b=shared'], 'org'), [('a', 'org/a'), ('b', 'org/shared')])
+    for bad in [['a/b'], ['a='], ['=r'], ['a', 'a']]:
+        try:
+            targets(bad, 'org')
+            check(f'refuses {bad}', 'accepted', 'refused')
+        except SystemExit:
+            pass
+
+    code = main(['--crate', 'one', '--crate', 'two=pair'], exists=absent, token_reader=lambda: token, run=run,
+                say=printed.append)
+    check('sets every repository', code, 0)
+    check('one gh call per repository, in the environment',
+          [c for c, _ in calls], [
+              ['gh', 'secret', 'set', SECRET, '--env', 'crates-io', '--repo', 'partsfoundry/one'],
+              ['gh', 'secret', 'set', SECRET, '--env', 'crates-io', '--repo', 'partsfoundry/pair']])
+    check('the token goes to standard input', [i for _, i in calls], [token, token])
+    check('the token is in no argument', any(token in ' '.join(c) for c, _ in calls), False)
+    check('the token is never printed', any(token in line for line in printed), False)
+
+    calls.clear()
+    code = main(['--crate', 'one', '--crate', 'old'], exists=lambda n: n == 'old', token_reader=lambda: token,
+                run=run, say=printed.append)
+    check('a crate on crates.io refuses the whole batch', (code, calls), (1, []))
+
+    def broken(_):
+        raise OSError('timed out')
+    code = main(['--crate', 'one'], exists=broken, token_reader=lambda: token, run=run, say=printed.append)
+    check('a failed lookup refuses the batch', (code, calls), (1, []))
+
+    asked = []
+    printed.clear()
+    code = main(['--crate', 'one', '--dry-run'], exists=absent, token_reader=lambda: asked.append(1), run=run,
+                say=printed.append)
+    check('a dry run sets nothing and reads no token', (code, calls, asked), (0, [], []))
+    check('a dry run lists the repository', 'partsfoundry/one' in printed[0], True)
+
+    code = main(['--crate', 'one', '--crate', 'broken'], exists=absent, token_reader=lambda: token, run=run,
+                say=printed.append)
+    check('a gh failure is a failure', code, 1)
+
+    class Stream:
+        def __init__(self, tty, text):
+            self.tty, self.text = tty, text
+
+        def isatty(self):
+            return self.tty
+
+        def read(self):
+            return self.text
+    check('token from standard input', read_token(Stream(False, ' t\n'), lambda _: 'x'), 't')
+    check('token from the terminal prompt', read_token(Stream(True, ''), lambda _: 'p'), 'p')
+    try:
+        read_token(Stream(False, '\n'), lambda _: '')
+        check('an empty token', 'accepted', 'refused')
+    except SystemExit:
+        pass
+    print('place-first-publish-token selftest: %s' % ('ok' if ok else 'FAILED'))
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--selftest']:
+        sys.exit(selftest())
+    sys.exit(main(sys.argv[1:]))
