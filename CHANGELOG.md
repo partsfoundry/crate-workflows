@@ -6,6 +6,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+Nothing yet.
+
+## v13 (2026-12-01)
+
 - `docs/compared-crates.toml` and its weekly issue; callers grant `issues: write`.
 - The semver rule follows a package renamed since its baseline tag.
 - `check` holds the badge pair to the publish state.
