@@ -33,9 +33,9 @@ a system call's manual page) is a `[[project]]`, pinned to its source by git:
 
     [[project]]
     name = "nvmed"                       # as the section spells it
-    repository = "https://gitlab.redox-os.org/redox-os/drivers.git"
+    repository = "https://gitlab.redox-os.org/redox-os/base.git"
     revision = "0123456789abcdef0123456789abcdef01234567"   # a full commit, or a release tag
-    path = "storage/nvmed"               # optional, with a commit only: the part the claims read
+    path = "drivers/storage/nvmed"       # optional, with a commit only: the part the claims read
     read = 2026-12-01
 
 A commit suits a small repository that does not tag what the claims read; a release tag (`v6.18`)
@@ -152,6 +152,8 @@ VERSION = r'\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-
 SEMVER = re.compile(rf'^{VERSION}$')
 LINK = re.compile(r'\[([^\]]*)\]\(([^)\s]*)\)')
 BARE_URL = re.compile(r'<https?://[^>\s]*>|https?://\S+')
+# A release tag cited in prose (`v7.3`, `v26.09`, `v6.19-rc1`), so `v7` is not taken for a crate.
+RELEASE_TAG = r'(?<![\w.-])v\d+(?:\.\d+)*(?:-rc\d+)?(?![\w.-]*\w)'
 # A name, in backticks or bare, then whitespace and a version. The version ends where a word would
 # not, so a sentence's closing period is not part of it.
 PAIR = re.compile(r'(?:`([^`\s]+)`|(?<![\w.`/-])([A-Za-z][A-Za-z0-9_-]*))\s+v?(' + VERSION + r')(?![\w-])')
@@ -167,7 +169,7 @@ RUST_WORDS = frozenset('''
 # prose trips on it and no crate the README could mean goes by it.
 PROSE_WORDS = frozenset('''
     accessor admin allocator changelog codec deque filesystem formatter generational growable
-    timeout untrusted
+    pre timeout untrusted
 '''.split())
 
 
@@ -256,6 +258,7 @@ def read_section(heading, lines, english):
     # Versions out of the way, so `-rc` is not a word; code spans kept only when they are a bare
     # name without an underscore (a snake-case span is code: a function, a feature).
     bare = re.sub(VERSION, ' ', prose)
+    bare = re.sub(RELEASE_TAG, ' ', bare)
     candidates = set()
 
     def code(m):
@@ -761,6 +764,8 @@ def selftest():
 
     today = datetime.date(2026, 12, 1)
     english = load_english()
+    for token in ('pre-release', 'pre-releases', 'fixed-capacity'):
+        expect(f'is_word {token}', is_word(token, english), True)
 
     good_readme = '''# demo
 
@@ -891,6 +896,8 @@ revision = "v6.18"
 read = 2026-12-01
 '''
     expect('projects: no finding', run(project_readme, project_file), [])
+    expect('a project cited by a short release tag: no finding',
+           run(project_readme.replace('Linux 6.18', 'Linux v6.18'), project_file), [])
     one(project_readme.replace('`0123456`', '`0123457`'), project_file, 'never cites the revision read, 0123456',
         'a project whose commit the section does not cite')
     one(project_readme.replace('Linux 6.18', 'Linux 6.17'), project_file, 'never cites the revision read, v6.18',
