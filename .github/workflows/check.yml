@@ -341,6 +341,13 @@ jobs:
           readme=$(ls "$crate_dir"/README* 2>/dev/null || true)
           # shellcheck disable=SC2086
           [ -z "$readme" ] || python3 .crate-workflows/helpers/readme_test_counts.py $readme
+      # A README's `## How it differs from` section names each crate it makes claims about at the
+      # version read, and docs/compared-crates.toml beside it records that version and the date
+      # (helpers/compared_crates.py): every crate the section names is listed, every listed crate is
+      # named at its version, and a version changed in one place fails until the other agrees.
+      # Ceiling 0, no baseline. weekly / compared crates asks crates.io when one has moved on.
+      - name: README comparison names the versions read
+        run: python3 .crate-workflows/helpers/compared_crates.py check --crate-dir "$(dirname "$MANIFEST")"
       - name: file and comment ratchets
         run: |
           set -e

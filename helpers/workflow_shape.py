@@ -30,6 +30,10 @@ INHERITS_CALLER = {
                  'older scaffold grants no such scope and never schedules it, so asking by name would '
                  'fail its required check at startup',
     },
+    'weekly.yml': {
+        'compared-crates': 'files the crate\'s compared-crates issue with issues: write when the caller '
+                           'grants it, and warns when it does not, without failing the run',
+    },
     'mutation.yml': {
         'mutation-issue': 'files the crate\'s issue with issues: write when the caller grants it, '
                           'and warns when it does not, without failing the run',

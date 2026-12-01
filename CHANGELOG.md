@@ -6,6 +6,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `docs/compared-crates.toml` and its weekly issue; callers grant `issues: write`.
 - The semver rule follows a package renamed since its baseline tag.
 - `check` holds the badge pair to the publish state.
 - A repository's description is its Cargo.toml `description`; a crate without one fails. A
