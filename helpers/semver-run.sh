@@ -9,7 +9,9 @@
 # in a repository of one crate, `<crate>-v<x>.<y>.<z>` in a repository of several
 # (helpers/crate_info.py tag-prefix), named by helpers/semver_baseline.py and passed as --baseline-rev, so a crate that has never been
 # published has a baseline too. With no such tag the tool is left to its default, the last version
-# on crates.io; a crate with neither has no baseline and the report says so.
+# on crates.io; a crate with neither has no baseline and the report says so. A package renamed
+# since its tag is compared under its new name against the tag's files (helpers/semver_renamed.py),
+# so a rename alone is no break and a rename that also drops an item is that break.
 #
 # The report is the text the tool prints, progress and findings together (it has no JSON output),
 # also copied to semver.err for the callers' failure paths; the exit status of the tool is swallowed here on purpose,
@@ -39,7 +41,22 @@ if tag="$(python3 "$here/semver_baseline.py" --ref "$ref" --tag-prefix "$prefix"
 		echo "semver-run: could not read the files of $tag" >&2
 		exit 1
 	}
-	cargo semver-checks --manifest-path "$manifest" --baseline-rev "$tag" --color never >"$report" 2>&1
+	# A package renamed since the tag is followed to it (helpers/semver_renamed.py): the tag's
+	# files under the new name are the baseline, so the tool compares the same items.
+	scratch="$(mktemp -d)"
+	renamed="$(python3 "$here/semver_renamed.py" "$manifest" "$tag" "$scratch")"
+	case "$?" in
+	0) cargo semver-checks --manifest-path "$manifest" --baseline-root "$renamed" --color never >"$report" 2>&1 ;;
+	1) cargo semver-checks --manifest-path "$manifest" --baseline-rev "$tag" --color never >"$report" 2>&1 ;;
+	*)
+		rm -rf "$scratch"
+		echo "semver-run: could not follow a renamed package to $tag" >&2
+		exit 1
+		;;
+	esac
+	rc=$?
+	rm -rf "$scratch"
+	(exit "$rc")
 else
 	rc=$?
 	if [ "$rc" -ne 1 ]; then
