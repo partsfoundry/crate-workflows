@@ -246,17 +246,32 @@ def gh_json(path, run=subprocess.run, sleep=time.sleep):
         sleep(2 ** attempt)
 
 
-JOBS_PER_PAGE = 50
+JOBS_PAGE_SIZES = (50, 20, 10)
 
 
 def run_job_names(repository, run_id, fetch=gh_json):
-    """Every job name of a run, page by page: one page of 100 missed the jobs past the hundredth."""
+    """Every job name of a run, page by page: one page of 100 missed the jobs past the hundredth.
+    GitHub answers some runs with an HTTP 5xx at a large page size every time (a run of 119 jobs
+    fails at 50 and reads at 10), so a listing that fails with a 5xx starts over at the next
+    smaller size in JOBS_PAGE_SIZES, which keeps every page number and offset consistent: no job
+    is skipped or counted twice. Any other failure, and a 5xx at the smallest size, raises."""
+    for size in JOBS_PAGE_SIZES:
+        try:
+            return run_job_names_at(repository, run_id, size, fetch)
+        except subprocess.CalledProcessError as e:
+            if size == JOBS_PAGE_SIZES[-1] or not re.search(r'HTTP 5[0-9][0-9]', e.stderr or ''):
+                raise
+            print('mutation_plan: jobs of run %d failed at page size %d, trying a smaller one'
+                  % (run_id, size), file=sys.stderr)
+
+
+def run_job_names_at(repository, run_id, size, fetch):
     names, page = [], 1
     while True:
         jobs = fetch('repos/%s/actions/runs/%d/jobs?per_page=%d&page=%d'
-                     % (repository, run_id, JOBS_PER_PAGE, page)).get('jobs', [])
+                     % (repository, run_id, size, page)).get('jobs', [])
         names.extend(j.get('name', '') for j in jobs)
-        if len(jobs) < JOBS_PER_PAGE:
+        if len(jobs) < size:
             return names
         page += 1
 
@@ -497,9 +512,27 @@ def selftest():
             expect(label, 'returned', 'raised')
         except subprocess.CalledProcessError as e:
             expect(label, e.stderr, replies[-1][1])
-    pages = [{'jobs': [{'name': 'j%d' % i} for i in range(JOBS_PER_PAGE)]}, {'jobs': [{'name': 'last'}]}]
-    names = run_job_names('o/r', 1, lambda path: pages[int(path.rsplit('=', 1)[1]) - 1])
-    expect('every page of jobs read', (len(names), names[-1]), (JOBS_PER_PAGE + 1, 'last'))
+    jobs = ['j%d' % i for i in range(119)]
+
+    def listing(fail_above):
+        """A fake API: a page size above fail_above answers 502, any other size pages the jobs."""
+        def fetch(path):
+            size, page = (int(x.rsplit('=', 1)[1]) for x in path.split('?')[1].split('&'))
+            if size > fail_above:
+                raise subprocess.CalledProcessError(1, 'gh', '', 'gh: Server Error (HTTP 502)')
+            return {'jobs': [{'name': n} for n in jobs[(page - 1) * size:page * size]]}
+        return fetch
+    for label, fail_above in [('every page of jobs read', 50), ('a 502 at 50 falls back to 20', 49),
+                              ('a 502 above 10 falls back to 10', 10)]:
+        expect(label, run_job_names('o/r', 1, listing(fail_above)), jobs)
+    for label, fetch in [('a 502 at every size raises', listing(0)),
+                         ('a 404 is not retried smaller', lambda _: (_ for _ in ()).throw(
+                             subprocess.CalledProcessError(1, 'gh', '', 'gh: Not Found (HTTP 404)')))]:
+        try:
+            run_job_names('o/r', 1, fetch)
+            expect(label, 'returned', 'raised')
+        except subprocess.CalledProcessError:
+            pass
     print('mutation_plan selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
