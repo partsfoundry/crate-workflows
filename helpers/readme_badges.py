@@ -3,7 +3,7 @@
 
     python3 readme_badges.py [--crate-dir DIR] [--repository OWNER/NAME]
                              [--workflows-dir .github/workflows] [--published unknown|yes|no|lookup]
-                             [--published-only] [--report-only] [--summary FILE]
+                             [--on-lookup-failure fail|skip] [--published-only] [--report-only] [--summary FILE]
                              [--fork-file .github/fork-upstream.toml]
     python3 readme_badges.py --add-published [--crate-dir DIR] [--repository OWNER/NAME]
     python3 readme_badges.py --selftest
@@ -37,8 +37,11 @@ README; and the two crates.io badges alone without each other.
 **Published or not.** crates.io and docs.rs answer "not found" for a crate that was never
 published, so their badges wait for the first publish. `--published unknown` (the default, which
 `check` uses, offline) accepts the pair or neither. `yes` requires the pair and `no` refuses it;
-`lookup` asks the crates.io API and is `yes` on 200, `no` on 404, and a failure otherwise. The
-weekly workflow runs `--published lookup --published-only`, which judges only the pair. After the
+`lookup` asks the crates.io API and is `yes` on 200, `no` on 404, and a failure otherwise. With
+`--on-lookup-failure skip` a failed lookup (network trouble, a 5xx, a 429) prints a `::notice::` and
+judges the pair as `unknown`, so `check` never goes red on crates.io's availability; the default
+`fail` is exit 2. `check` runs `--published lookup --on-lookup-failure skip`; the weekly workflow
+runs `--published lookup --published-only`, which judges only the pair and fails on a lookup failure. After the
 first publish, `--add-published` writes the pair at the head of the row, once.
 
 **A fork.** A repository that declares its upstream in `.github/fork-upstream.toml` keeps
@@ -259,6 +262,7 @@ def run(argv, lookup=None):
     parser.add_argument('--repository')
     parser.add_argument('--workflows-dir', default='.github/workflows')
     parser.add_argument('--published', choices=('unknown', 'yes', 'no', 'lookup'), default='unknown')
+    parser.add_argument('--on-lookup-failure', choices=('fail', 'skip'), default='fail')
     parser.add_argument('--published-only', action='store_true')
     parser.add_argument('--report-only', action='store_true')
     parser.add_argument('--add-published', action='store_true')
@@ -296,9 +300,13 @@ def run(argv, lookup=None):
         try:
             published = 'yes' if lookup(manifest.get('name', '')) else 'no'
         except Exception as error:  # noqa: BLE001 (any failure to look is one failure to report)
-            print(f'{LABEL}: could not tell whether {manifest.get("name")} is on crates.io ({error})',
-                  file=sys.stderr)
-            return 2
+            if args.on_lookup_failure != 'skip':
+                print(f'{LABEL}: could not tell whether {manifest.get("name")} is on crates.io ({error})',
+                      file=sys.stderr)
+                return 2
+            print(f'::notice::{LABEL}: could not tell whether {manifest.get("name")} is on crates.io '
+                  f'({error}); the crates.io and docs.rs pair is not judged this run')
+            published = 'unknown'
     found = findings(text, manifest, repository_of(args.repository, manifest),
                      callers(args.workflows_dir, 'check.yml'), callers(args.workflows_dir, 'proofs.yml'),
                      published, args.published_only, manifest_link(args.crate_dir))
@@ -407,6 +415,15 @@ def selftest():
             raise OSError('offline')
         if run(base + ['--published', 'lookup'], lookup=broken) != 2:
             failed.append('a failed lookup is not exit 2')
+        skipping = base + ['--published', 'lookup', '--on-lookup-failure', 'skip']
+        if run(skipping, lookup=broken) != 0 or '::notice::' not in out.getvalue():
+            failed.append('a failed lookup under skip does not pass with a notice')
+        (crate / 'README.md').write_text(GOOD.replace(ROW, PAIR + ROW))
+        if run(skipping, lookup=broken) != 0:
+            failed.append('a failed lookup under skip refuses the pair')
+        (crate / 'README.md').write_text(GOOD)
+        if run(skipping, lookup=lambda name: True) != 1:
+            failed.append('a successful lookup under skip does not judge the pair')
         fork = Path(scratch, 'fork-upstream.toml')
         forked = base + ['--published', 'lookup', '--fork-file', str(fork)]
         if run(forked, lookup=lambda name: True) != 1:
