@@ -6,6 +6,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `check` holds the badge pair to the publish state.
 - A repository's description is its Cargo.toml `description`, read through the API; the boilerplate
   template is gone and a crate without one fails. A `descriptions` entry overrides it and serves a
   virtual workspace. `apply-settings --cargo-toml PATH` serves a repository with no default branch
