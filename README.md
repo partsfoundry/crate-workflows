@@ -7,10 +7,9 @@ every action it runs.
 A repository of several crates calls each workflow once for each crate; see
 `scaffold-workspace/README.md`.
 
-The ruling behind it: 857's Fork 1 put one repository per crate under the organization and said every one
-of them uses one shared CI template (Kani, lint, release) through reusable workflows. Fork 4 ruled
-the proof job and that a release refuses to publish while it is red. Fork 6 ruled trusted
-publishing from a `partsfoundry` workflow. This repository is where all three land.
+857's Fork 1 ruled one repository per crate, all sharing one CI template (Kani, lint, release)
+through reusable workflows; Fork 4, a proof job whose red refuses a release; Fork 6, trusted
+publishing from a `partsfoundry` workflow. All three land here.
 
 ## The reusable workflows
 
@@ -82,9 +81,9 @@ the unpublished `fuzz/` crate of any crate repository, and nowhere else.
 A suspected security flaw goes to the private channel in the repository's `SECURITY.md`, never to
 an issue or a comment. Whoever suspects one deletes the run and its artifact.
 
-To opt in, set `public-crash-inputs: true` in the repository's `.github/workflows/fuzz.yml`. To opt
-out again, set it back to `false` (or remove the line), and delete earlier runs and artifacts if
-they hold inputs that should not stay public.
+To opt in, set `public-crash-inputs: true` in the repository's `.github/workflows/fuzz.yml`; to opt
+out, set it back to `false` and delete earlier runs and artifacts holding inputs that should not
+stay public.
 
 A crate with a `fuzz/Cargo.toml` that has opted in runs every target it lists for a bounded time
 each, on a hosted runner, on a Tuesday cron and on dispatch. A crate without one passes with a note.
@@ -104,7 +103,7 @@ Every reusable workflow's first job is `lag`. It compares the commit the caller 
 behind by more than one release, and on a pin behind once the newest release is more than 7 days
 old (`LAG_GRACE_DAYS`). A pin one release behind passes with a notice inside that week, so a release
 does not turn every crate red before Dependabot's pull request can merge. The weekly schedule runs
-the same check, so an untouched repository still finds out. With no release yet it fails closed.
+the same check. With no release yet it fails closed.
 
 ## The weekly release
 
@@ -131,15 +130,21 @@ No tag is moved or deleted (`helpers/existing_tag.py`).
 through trusted publishing. `dry-run` defaults to true, so a rehearsal publishes nothing and needs
 no approval. With `publish=false` a real run tags and stops.
 
-crates.io binds a trusted publisher only to a crate that already exists, so a crate's first publish
-uses a token instead. `helpers/publish_mode.py` picks the door by whether the crate is on crates.io:
-absent means the `crates-io` environment secret `CRATES_IO_FIRST_PUBLISH_TOKEN`. Its name is
-provisional. The maintainer creates it as a `publish-new` token limited to the crate name, with a
-short expiry. The caller passes it by name (`scaffold/caller-workflows/release.yml` does), since a
-called workflow sees only the secrets passed to it, environment secrets included. Present
-means trusted publishing only, even if the secret is still set. A failed lookup or a missing secret
-is a red job; nothing falls back. The first publish passes the same gate and the same environment
-approval as every later one, and a dry run reports which door it would use.
+crates.io binds a trusted publisher only to a crate that exists, so a first publish uses a token.
+`helpers/publish_mode.py` picks the door: a crate absent from crates.io takes the `crates-io`
+environment secret `CRATES_IO_FIRST_PUBLISH_TOKEN` (provisional name), which the caller passes by
+name; a crate on crates.io takes trusted publishing only, even with the secret set. A failed lookup or a missing secret is a red job; nothing
+falls back. After a first publish, the same token binds the crate (`helpers/trusted_publishing.py`):
+it creates the GitHub trusted-publishing configuration (this repository, the caller's release
+workflow, the `crates-io` environment) unless one matches, and sets the crate to trusted publishing
+only. A failure prints the command to finish by hand; a dry run prints the requests.
+
+One token serves a batch of first publishes. The maintainer creates it with the endpoint scopes
+`publish-new` and `trusted-publishing`, crate scopes naming exactly the batch's crates (no
+wildcard) and a 7-day expiry, then runs `script/place-first-publish-token --crate <name>...`
+(provisional name) once. It reads the token without echo, sets the secret in each repository, and
+refuses a crate already on crates.io. A leaked token reaches only the named crates, until it
+expires. Per crate, a person dispatches the release and approves the environment.
 `helpers/publish-rehearsal.sh <manifest> [--token-present]` runs the package build and the door by
 hand, with no credential, and publishes nothing.
 
@@ -223,9 +228,8 @@ the form `helpers/rust_names.py` describes; it never skips an integer constant, 
 `file:line: name: component 'val' is not a word (did you mean 'value'?)`, followed by a count per
 file and a total.
 
-The check is report only: `check / standalone` writes its findings to the job summary and never
-fails on one. It fails only on a malformed configuration, such as an
-accepted word without a reason. The check reads `.github/abbreviations-ceiling`, one number, and
+The check is report only: `check / standalone` writes its findings to the job summary, and fails
+only on a malformed configuration, such as an accepted word without a reason. The check reads `.github/abbreviations-ceiling`, one number, and
 compares the total with it; nothing enforces it yet.
 
 ## The README reports
@@ -275,9 +279,8 @@ tree) lives in nife and stays there.
 
 ## Required checks
 
-The ruleset on `main` requires eleven checks, with branches up to date: the seven `check /` jobs
-(fmt, clippy, tests, coverage, standalone, supply-chain, mutation-diff), the three `proofs /` jobs
-(kani, falsify, loom; a skipped loom passes), and the hold. The names are the caller's job id, a
+The ruleset on `main` requires the eleven checks below, with branches up to date; a skipped loom
+passes. The names are the caller's job id, a
 slash, and the reusable workflow's job name; `scaffold/` fixes the caller job ids so the two ends
 cannot drift.
 

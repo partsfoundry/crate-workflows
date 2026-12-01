@@ -10,6 +10,9 @@ call that sits more than one release behind, or behind a release older than 7 da
   token.
 - `release / tag` keeps a tag an earlier run made at this commit and publishes a version crates.io
   lacks.
+- `release / publish` binds the trusted publisher after a first publish, then sets trusted publishing
+  only.
+- `script/place-first-publish-token` (provisional name) places one batch token.
 
 ## v12 (2026-11-30)
 
@@ -100,8 +103,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 - `actionlint` 1.7.12 is a required gate of `script/lint` and so of the selftest's lint job, no
   longer an optional one: a missing or different binary fails with the install command. It lints
   `.github/workflows/` and `scaffold/caller-workflows/` (placeholders filled in a scratch copy).
-  The version and its SHA-256 are pinned in `helpers/install_actionlint.sh`, which the selftest
-  runs.
+  The version and its SHA-256 are pinned in `helpers/install_actionlint.sh`.
 - The `mutation` verdict reads a one-shard run, whose lone artifact `actions/download-artifact`
   extracts without a subdirectory. `mutants_gate.py --shards N` counts both layouts and refuses any
   count other than N, zero included.
@@ -115,8 +117,7 @@ call that sits more than one release behind, or behind a release older than 7 da
 - `check / mutation-diff` mutates each pull request's changed lines (`cargo mutants --in-diff`, the
   diff against the merge's first parent) through `helpers/mutation-diff.sh`. A survivor or timeout
   that `.github/mutants-exempts` does not list fails, through `mutants_gate.py --diff`. The run has
-  a 20-minute cap, and reaching it fails. A diff with no Rust passes, saying so. Its budget is 30
-  minutes in both budget files.
+  a 20-minute cap, and reaching it fails. A diff with no Rust passes, saying so.
 - The full mutation run runs weekly on each repository's own weekday and tests nothing when nothing
   changed. `helpers/mutation_plan.py` derives the weekday and minute from the repository's name, and
   the new caller `scaffold/caller-workflows/mutation.yml` tries at 08, 10 and 12 UTC (its
@@ -124,7 +125,7 @@ call that sits more than one release behind, or behind a release older than 7 da
   outside 08:00-13:00 UTC is deferred, and one on another weekday fails naming the right line. A
   later try the same day is a repeat. A tree matching the newest green full run records `unchanged
   since run N` and passes in seconds. Each run's `mutation-record` job keeps the record the next run
-  reads. The `skip-unchanged` and `stagger` inputs (both on) turn the rules off for the selftest.
+  reads. The `skip-unchanged` and `stagger` inputs (both on) can turn the rules off.
 - The full mutation run moves out of `weekly.yml` into its own reusable workflow,
   `.github/workflows/mutation.yml`, with the `mutants-per-shard` input. `mutation-plan`, the
   `mutation` shards and `mutation-verdict` (named `mutation`) are unchanged, except that at most two

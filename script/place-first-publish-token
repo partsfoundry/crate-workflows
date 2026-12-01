@@ -203,5 +203,9 @@ def selftest():
 
 if __name__ == '__main__':
     if sys.argv[1:] == ['--selftest']:
-        sys.exit(selftest())
+        import contextlib
+        import io
+        # The refusals the cases provoke go to standard error by design; the verdict is on stdout.
+        with contextlib.redirect_stderr(io.StringIO()):
+            sys.exit(selftest())
     sys.exit(main(sys.argv[1:]))
