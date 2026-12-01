@@ -123,7 +123,10 @@ also refuses unless the check and proof runs for that exact commit are green, so
 job is red never gets made. A green `mutation.yml` run there must have tested every mutant, or
 found the tree unchanged since a green full run. `tag` creates
 `v<version>` on that commit, refusing a version that does not match the manifest or a tag that
-already exists. `publish` runs last, in the `crates-io` environment (a person approves), gets
+already exists. The exception finishes a failed publish: a tag already at this commit is kept, and
+`publish` runs, on a real publish (`dry-run=false`, `publish=true`) of a version crates.io lacks.
+No tag is moved or deleted (`helpers/existing_tag.py`).
+`publish` runs last, in the `crates-io` environment (a person approves), gets
 `id-token: write` and nothing else, and exchanges the OpenID Connect (OIDC) token for a temporary crates.io token
 through trusted publishing. `dry-run` defaults to true, so a rehearsal publishes nothing and needs
 no approval. With `publish=false` a real run tags and stops.

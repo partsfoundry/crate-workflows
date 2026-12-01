@@ -448,6 +448,29 @@ jobs:
             exit 1
           fi
           echo "==> the release gate refused an unchecked commit"
+      # The existing-tag rule against live answers, both refusals: this repository's own v1 tag is
+      # not at this commit, and at its own commit it names a version crates.io has (serde 1.0.0, a
+      # stand-in for the crate). The resume half needs a tag no crate has published yet, which no
+      # fixture can hold still; helpers/existing_tag.py's selftest proves it.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -e
+          if python3 helpers/existing_tag.py decide "$GITHUB_REPOSITORY" v1 "$GITHUB_SHA" serde 1.0.0 false true 2>err; then
+            echo "existing_tag let a release past a tag at another commit"
+            exit 1
+          fi
+          cat err
+          grep -q 'not at' err || { echo "refused, but not for the reason under test"; exit 1; }
+          v1=$(gh api "repos/$GITHUB_REPOSITORY/commits/v1" -q .sha)
+          if python3 helpers/existing_tag.py decide "$GITHUB_REPOSITORY" v1 "$v1" serde 1.0.0 false true 2>err; then
+            echo "existing_tag let a release past a tag whose version is already on crates.io"
+            exit 1
+          fi
+          cat err
+          grep -q 'already on crates.io' err || { echo "refused, but not for the reason under test"; exit 1; }
+          python3 helpers/existing_tag.py decide "$GITHUB_REPOSITORY" no-such-tag "$GITHUB_SHA" serde 1.0.0 false true
+          echo "==> the existing-tag rule refused both, and creates a tag that does not exist"
       # The mutation half of the gate, alone, with the default token. This repository has no
       # mutation caller, so the read goes to this selftest workflow, whose only run at this commit
       # is this one, still in flight: no green run, so the verify step must refuse, for that

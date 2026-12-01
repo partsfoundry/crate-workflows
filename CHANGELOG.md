@@ -8,6 +8,8 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 - `release` declares `CRATES_IO_FIRST_PUBLISH_TOKEN` and callers pass it; a first publish had no
   token.
+- `release / tag` keeps a tag an earlier run made at this commit and publishes a version crates.io
+  lacks.
 
 ## v12 (2026-11-30)
 
