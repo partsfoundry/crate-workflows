@@ -4,10 +4,13 @@
 # exact commit are green, so a tag whose proof job is red never gets made. `tag` creates `v<version>`
 # (`<crate>-v<version>` in a repository of several crates, where `manifest-path` names the crate
 # being released and a crate that may not be published releases no further than a tag) and is the
-# only thing in the crate repository that may. `publish` runs last, in the `crates-io`
+# only thing in the crate repository that may. A tag that already exists is refused, unless an
+# earlier run made it at this commit and a real publish of a version crates.io lacks finishes that
+# run (helpers/existing_tag.py). `publish` runs last, in the `crates-io`
 # environment (a person approves), holding `id-token: write` and nothing else, and exchanges the
 # OIDC token for a temporary crates.io token through trusted publishing (Fork 6); a crate's first
-# publish, before any trusted publisher can exist, uses the environment's scoped token instead.
+# publish, before any trusted publisher can exist, uses the environment's scoped token instead,
+# which the caller passes by name as CRATES_IO_FIRST_PUBLISH_TOKEN.
 # `dry-run` defaults to true: a rehearsal runs the gate, then `rehearse` (a package build, in no
 # environment and with no secret, so nothing waits for approval) and creates no tag. `publish: false`
 # with `dry-run: false` is tag-only: gate and tag, no publish job.
@@ -41,6 +44,16 @@ on:
       NIFE_SMELTER_PRIVATE_KEY:
         description: The release app's private key (the whole PEM), an organization secret.
         required: false
+      # A called workflow sees only the secrets its caller passes, environment secrets included: an
+      # environment secret the caller does not pass resolves to an empty string here, even in a job
+      # that names the environment. The caller passes it by name although its own job has no
+      # environment; the value is the crates-io environment's, and only `publish`, the one job in
+      # that environment, reads it.
+      CRATES_IO_FIRST_PUBLISH_TOKEN:
+        description: The crates-io environment's scoped token for a crate's first publish
+          (provisional name). Read only by `publish`, and only while the crate is absent from
+          crates.io.
+        required: false
 
 permissions:
   contents: read
@@ -59,6 +72,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      crate: ${{ steps.release.outputs.crate }}
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -92,6 +106,8 @@ jobs:
           tag=$(python3 .crate-workflows/helpers/crate_info.py tag "$MANIFEST" "$VERSION")
           echo "==> this release is the tag $tag"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          crate=$(python3 .crate-workflows/helpers/crate_info.py name "$MANIFEST")
+          echo "crate=$crate" >> "$GITHUB_OUTPUT"
           if [ "$PUBLISH" = true ] && [ "$DRY_RUN" = false ] \
               && [ "$(python3 .crate-workflows/helpers/crate_info.py published "$MANIFEST" || true)" = no ]; then
             echo "$MANIFEST carries publish = false, so it cannot be published; dispatch with publish false to tag it."
@@ -136,10 +152,27 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
+      # A tag that already exists stops the release, with one exception: an earlier run of this
+      # workflow made the tag at this very commit and its publish did not finish. Then a real
+      # publish whose version crates.io does not have skips the tag and goes on to `publish`
+      # (helpers/existing_tag.py holds the rule). A tag is never moved or deleted.
+      - name: the tag is new, or an earlier run made it here and did not publish
+        id: existing
+        run: |
+          python3 .crate-workflows/helpers/existing_tag.py decide \
+            "$GITHUB_REPOSITORY" "$TAG" "$GITHUB_SHA" "$CRATE" "$VERSION" "$DRY_RUN" "$PUBLISH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.gate.outputs.tag }}
+          CRATE: ${{ needs.gate.outputs.crate }}
+          VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          PUBLISH: ${{ inputs.publish }}
       # The tags ruleset lets only the release app create a v* tag, and github.token is not
       # permitted as a bypass actor. There is no fallback to github.token: a missing secret is a red
       # job that names what to create, because a fallback would fail later with a bare 422.
       - name: the app credentials exist
+        if: ${{ steps.existing.outputs.action == 'create' }}
         run: |
           missing=""
           [ -n "$APP_ID" ] || missing="$missing NIFE_SMELTER_APP_ID"
@@ -154,20 +187,20 @@ jobs:
           APP_ID: ${{ secrets.NIFE_SMELTER_APP_ID }}
           APP_KEY: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
       - name: mint the release app's installation token
+        if: ${{ steps.existing.outputs.action == 'create' }}
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.NIFE_SMELTER_APP_ID }}
           private-key: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
           permission-contents: write
-      - name: create the tag (refusing one that exists)
+      # The create call refuses a ref that exists, so a tag made between the check above and this
+      # step is refused too, never overwritten.
+      - name: create the tag
+        if: ${{ steps.existing.outputs.action == 'create' }}
         run: |
           set -e
           ref="refs/tags/$TAG"
-          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" >/dev/null 2>&1; then
-            echo "the tag $TAG already exists; a tag is never updated"
-            exit 1
-          fi
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=$ref" -f "sha=$GITHUB_SHA"
           echo "created $ref at $GITHUB_SHA"
         env:
