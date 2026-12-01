@@ -73,7 +73,7 @@ rule() {
 	return 0
 }
 
-# --selftest: build a throwaway crate repository, run the rule over five pull requests, and check
+# --selftest: build a throwaway crate repository, run the rule over seven pull requests, and check
 # what it decides. Needs cargo and cargo-semver-checks on PATH.
 selftest() {
 	work="$(mktemp -d)"
@@ -164,6 +164,19 @@ selftest() {
 	printf '[default]\nlocale = "en-us"\n\n[default.extend-words]\nfixture = "fixture"\n' >_typos.toml
 	git commit -qam 'extend the spelling words'
 	expect 'a _typos.toml-only diff does not run the tool' "$released" skipped quiet
+
+	# A pull request that renames the package is compared under the new name against the release
+	# (helpers/semver_renamed.py): a rename alone passes, and a rename that also removes a released
+	# function fires for that function.
+	git checkout -q -b renamed "$released"
+	sed 's/^name = "fixture"/name = "renamed_fixture"/' Cargo.toml >Cargo.toml.new
+	mv Cargo.toml.new Cargo.toml
+	git commit -qam 'rename the package'
+	expect 'a renamed package that keeps its items passes' "$released" ran quiet
+	git checkout -q -b renamed_breaking renamed
+	printf 'pub fn kept() {}\npub fn other() {}\n' >src/lib.rs
+	git commit -qam 'remove doomed'
+	expect 'a renamed package that removes a function fires' "$released" ran fires 'renamed_fixture::doomed'
 
 	# The labeler checks out with `filter: blob:none`, so the release's files are not on disk and
 	# cargo-semver-checks, which clones the checkout locally, cannot read them unless they are

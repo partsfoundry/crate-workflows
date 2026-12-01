@@ -379,9 +379,9 @@ never merges: a person reads the checks, and a release that renames a required c
   differently, this section and the ruleset in the settings file are both wrong until they match.
 - The coverage floor here is 85, matching nife's current floor.
 - The semver baseline is the newest `v<x>.<y>.<z>` tag before the commit, pre-release tags
-  included (`helpers/semver_baseline.py`), passed by revision, so a crate not yet on crates.io has
-  one. With no tag the tool falls back to the
-  last published version, and a crate with neither has no baseline, which counts as nothing major.
+  included (`helpers/semver_baseline.py`), so a crate not yet on crates.io has one; a package
+  renamed since that tag is compared under its new name (`helpers/semver_renamed.py`). With no tag
+  the tool uses the last published version; with neither, nothing counts as major.
 - `weekly / semver` and `weekly / stranger` are reports: a semver break between releases is
   deliberate waiting, and the stranger run needs a person, so neither fails a release. The release gate refuses only a record that still reads `none`. The
   per-pull-request semver rule in the labeler is the one that holds a merge.
