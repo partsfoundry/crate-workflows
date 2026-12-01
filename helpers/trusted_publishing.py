@@ -19,8 +19,7 @@ Actions log.
    repository, workflow file and environment, it creates nothing; otherwise it creates one
    (`POST /api/v1/trusted_publishing/github_configs`). crates.io keeps no uniqueness on these rows,
    so a second POST would add a duplicate rather than refuse, and the list is what makes a rerun
-   safe. A create refused with a detail that says the configuration already exists also counts as
-   done.
+   safe.
 2. It sets the crate to trusted publishing only (`PATCH /api/v1/crates/CRATE` with
    `{"crate": {"trustpub_only": true}}`), after which crates.io refuses a publish of the crate with
    any API token, this one included. Setting it when it is already set changes nothing.
@@ -113,11 +112,11 @@ def _details(payload):
 
 
 def _same(config, wanted):
-    """crates.io stores the owner as GitHub spells it, and GitHub names compare without case."""
+    """crates.io stores the owner as GitHub spells it; GitHub names and environments compare without case."""
     return (config.get('repository_owner', '').lower() == wanted['repository_owner'].lower()
             and config.get('repository_name', '').lower() == wanted['repository_name'].lower()
             and config.get('workflow_filename') == wanted['workflow_filename']
-            and config.get('environment') == wanted['environment'])
+            and (config.get('environment') or '').lower() == (wanted['environment'] or '').lower())
 
 
 def bind(crate, repository, workflow_ref, environment, token, send=http, say=print):
@@ -138,8 +137,6 @@ def bind(crate, repository, workflow_ref, environment, token, send=http, say=pri
         if status == 200 and isinstance(payload, dict) and isinstance(payload.get('github_config'), dict):
             say(f'==> {crate}: trusted publisher created for {repository} {wanted["workflow_filename"]} '
                 f'(environment {environment}, id {payload["github_config"].get("id")})')
-        elif 400 <= status < 500 and 'already exists' in _details(payload).lower():
-            say(f'==> {crate}: crates.io says the trusted publisher already exists ({_details(payload)})')
         else:
             raise Refused(f'creating the trusted publisher of {crate} answered {status}: {_details(payload)}')
 
@@ -243,9 +240,11 @@ def selftest():
     check('a configuration for another environment is not this one', [m for m, _, _, _ in calls],
           ['GET', 'POST', 'PATCH'])
 
-    send, calls = server([empty, (400, {'errors': [{'detail': 'This configuration already exists'}]}), patched])
+    other_case = dict(same, environment='Crates-IO')
+    send, calls = server([(200, {'github_configs': [other_case], 'meta': {'total': 1, 'next_page': None}}),
+                          patched])
     bind('demo', 'partsfoundry/demo', ref, 'crates-io', 'TOKEN-VALUE-1', send=send, say=quiet)
-    check('an "already exists" refusal counts as done', [m for m, _, _, _ in calls], ['GET', 'POST', 'PATCH'])
+    check('an environment named in another case is this one', [m for m, _, _, _ in calls], ['GET', 'PATCH'])
 
     def refused(label, answers, needle):
         send, _ = server(list(answers))
@@ -264,6 +263,7 @@ def selftest():
     refused('a create refused for a missing GitHub link',
             [empty, (400, {'errors': [{'detail': 'Must have a linked GitHub account'}]})], 'linked GitHub')
     refused('a create that fails on the server', [empty, (503, None)], 'creating')
+    refused('any refused create', [empty, (400, {'errors': [{'detail': 'already exists'}]})], 'creating')
     refused('a patch refused', [empty, created, (403, {'errors': [{'detail': 'only owners'}]})], 'only owners')
     refused('a patch that does not set the flag', [empty, created, (200, {'crate': {'trustpub_only': False}})],
             'trusted publishing only')

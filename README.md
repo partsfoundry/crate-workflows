@@ -132,19 +132,23 @@ no approval. With `publish=false` a real run tags and stops.
 
 crates.io binds a trusted publisher only to a crate that exists, so a first publish uses a token.
 `helpers/publish_mode.py` picks the door: a crate absent from crates.io takes the `crates-io`
-environment secret `CRATES_IO_FIRST_PUBLISH_TOKEN` (provisional name), which the caller passes by
-name; a crate on crates.io takes trusted publishing only, even with the secret set. A failed lookup or a missing secret is a red job; nothing
-falls back. After a first publish, the same token binds the crate (`helpers/trusted_publishing.py`):
-it creates the GitHub trusted-publishing configuration (this repository, the caller's release
-workflow, the `crates-io` environment) unless one matches, and sets the crate to trusted publishing
-only. A failure prints the command to finish by hand; a dry run prints the requests.
+environment secret `CRATES_IO_FIRST_PUBLISH_TOKEN` (provisional name), passed by the caller; a
+crate on crates.io takes trusted publishing only, even with the secret set. A failed lookup or a
+missing secret is a red job. After a first publish, the same token binds the crate
+(`helpers/trusted_publishing.py`): it creates the trusted publisher (this repository, the caller's
+release workflow, the `crates-io` environment) unless one matches, and sets the crate to trusted
+publishing only. A failure prints the command to finish by hand; a dry run prints the requests.
 
 One token serves a batch of first publishes. The maintainer creates it with the endpoint scopes
 `publish-new` and `trusted-publishing`, crate scopes naming exactly the batch's crates (no
 wildcard) and a 7-day expiry, then runs `script/place-first-publish-token --crate <name>...`
 (provisional name) once. It reads the token without echo, sets the secret in each repository, and
-refuses a crate already on crates.io. A leaked token reaches only the named crates, until it
-expires. Per crate, a person dispatches the release and approves the environment.
+refuses a crate already on crates.io. A leak reaches only the named crates, but not only until
+expiry: for a crate already published, the token can add a trusted publisher for any repository,
+which outlives the token, delete one, or clear trusted publishing only. cargo passes its
+environment to build scripts in the verify build, so a dependency could read it. Once the batch is
+bound, the maintainer revokes the token on crates.io and deletes the secrets. Per crate, a person
+dispatches the release and approves the environment.
 `helpers/publish-rehearsal.sh <manifest> [--token-present]` runs the package build and the door by
 hand, with no credential, and publishes nothing.
 
@@ -229,7 +233,8 @@ the form `helpers/rust_names.py` describes; it never skips an integer constant, 
 file and a total.
 
 The check is report only: `check / standalone` writes its findings to the job summary, and fails
-only on a malformed configuration, such as an accepted word without a reason. The check reads `.github/abbreviations-ceiling`, one number, and
+only on a malformed configuration, such as an accepted word without a reason. The check reads
+`.github/abbreviations-ceiling`, one number, and
 compares the total with it; nothing enforces it yet.
 
 ## The README reports
@@ -260,20 +265,17 @@ write here) and fails naming the secret when one is missing.
 ## Repository configuration
 
 `settings/repository-settings.json` is the one description of what a crate repository is
-configured to be. It covers features (issues on with forms, everything else off) and merge behavior
-(merge commits, strict branches, auto-merge, delete on merge). It also covers the two
-rulesets, the `crates-io` environment with a person as required reviewer, security features, Actions
-permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`; a setting the API refuses
-is reported and failed, never skipped. `script/check-settings` reads the live settings
+configured to be: features, merge behavior, the two rulesets, the `crates-io` environment with a
+person as required reviewer, security features, Actions permissions, team and app access, metadata
+and labels. `script/apply-settings` applies it to a repository with `gh api`; a setting the API
+refuses is reported and failed, never skipped. `script/check-settings` reads the live settings
 back and fails on any difference. The weekly `settings-drift` job runs it, so a hand edit is a red run.
 
 The architect rules a crate repository keeps: a dependency new to the crate's graph, and a
 breaking change cargo-semver-checks reports against the previous release tag. The semver rule holds
 only a break the pull request introduces. It checks the merge base against the same tag, and a
 break already on the base branch was ruled in its own pull request, so it does not hold a later
-one. A diff that touches no `.rs` file (build scripts included) and no `Cargo.toml` does not run
-the tool. `Cargo.lock` is not in that filter: a dependent resolves its own lockfile, and the tool
-reads only the crate's own items. Everything else
+one. Everything else
 nife's labeler watched (the application binary interface (ABI) surface, the spawn protocol, the syscall errors, the decisions
 tree) lives in nife and stays there.
 

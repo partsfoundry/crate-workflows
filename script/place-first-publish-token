@@ -18,6 +18,10 @@ a new crate only, and `release / publish` takes trusted publishing for a crate t
 
 `--dry-run` makes the same checks and lists what it would set, reading no token.
 
+After placing, it says to revoke the token and delete the secrets once the batch is bound: until
+then the token can add a trusted publisher for any repository to a published crate of the batch,
+delete one, or clear trusted publishing only, and an added publisher outlives the token.
+
 The batch token is created on crates.io with the `publish-new` and `trusted-publishing` endpoint
 scopes, crate scopes naming exactly the crates passed here (no wildcard), and a 7-day expiry.
 """
@@ -33,6 +37,11 @@ import publish_mode  # noqa: E402
 
 SECRET = publish_mode.SECRET
 ENVIRONMENT = 'crates-io'
+# Until it is revoked, the token can still add a trusted publisher for any repository to a crate of
+# the batch that is published, delete one, or clear trusted publishing only, and such a publisher
+# outlives the token.
+REVOKE_REMINDER = (f'Once every crate of this batch is published and bound, revoke the token on crates.io and '
+                   f'delete {SECRET} from the {ENVIRONMENT} environment of each repository above.')
 
 
 def parse(argv):
@@ -111,6 +120,7 @@ def main(argv, exists=publish_mode.crate_exists, token_reader=read_token, run=su
     for name, repository in pairs:
         if repository not in failed:
             say(f'set {SECRET} in the {ENVIRONMENT} environment of {repository} (crate {name})')
+    say(REVOKE_REMINDER)
     if failed:
         print(f'place-first-publish-token: not set in {", ".join(failed)}', file=sys.stderr)
         return 1
@@ -159,6 +169,7 @@ def selftest():
     check('the token goes to standard input', [i for _, i in calls], [token, token])
     check('the token is in no argument', any(token in ' '.join(c) for c, _ in calls), False)
     check('the token is never printed', any(token in line for line in printed), False)
+    check('placing ends with the revoke reminder', printed[-1], REVOKE_REMINDER)
 
     calls.clear()
     code = main(['--crate', 'one', '--crate', 'old'], exists=lambda n: n == 'old', token_reader=lambda: token,
