@@ -25,8 +25,22 @@ unreleased branch ships. Nothing in the crate changes when that happens, so noth
 Each `[[crate]]` is one crate the section makes claims about: `name` as crates.io spells it,
 `version` the exact version whose source or documentation the claims were read from, and `read` the
 date (UTC) it was read, a TOML date. `other-names` lists the words the section uses that look like
-crate names but are not crates it compares: a dependency of a compared crate, a system call, a
-feature or a function named in passing. Nothing else is allowed in the file.
+crate names but are not crates it compares: a dependency of a compared crate, a feature or a
+function named in passing.
+
+A project the section compares that is not on crates.io (a driver inside another system, a kernel,
+a system call's manual page) is a `[[project]]`, pinned to its source by git:
+
+    [[project]]
+    name = "nvmed"                       # as the section spells it
+    repository = "https://gitlab.redox-os.org/redox-os/drivers.git"
+    revision = "0123456789abcdef0123456789abcdef01234567"   # a full commit, or a release tag
+    path = "storage/nvmed"               # optional, with a commit only: the part the claims read
+    read = 2026-12-01
+
+A commit suits a small repository that does not tag what the claims read; a release tag (`v6.18`)
+suits a large one, such as Linux, whose history the weekly run cannot clone. Nothing else is
+allowed in the file.
 
 # THE CHECK (`check`, in `check / standalone`, offline; every finding fails)
 
@@ -43,10 +57,14 @@ feature or a function named in passing. Nothing else is allowed in the file.
   and is not an English word (helpers/english_words.txt, plurals and hyphenated compounds of them
   included), a Rust keyword or type, or one of PROSE_WORDS below, is a
   `[[crate]]` or in `other-names`. A crate added to the prose without a version fails here.
-- Every `[[crate]]` and every `other-names` word still appears in the section, so the file holds
-  nothing the README dropped.
-- The file parses, each entry has exactly the three keys, a crate-shaped name, a semantic version
-  and a date not after today, and no name is listed twice.
+- Every `[[project]]` appears in the section by its name, and the section cites its revision: the
+  tag (with or without a leading `v`), or at least the first 7 characters of the commit. A project
+  in the heading or the prose counts as listed by its `[[project]]`.
+- Every `[[crate]]`, `[[project]]` and `other-names` word still appears in the section, so the file
+  holds nothing the README dropped.
+- The file parses, each entry has exactly its keys (a `[[crate]]`: a crate-shaped name, a semantic
+  version and a date not after today; a `[[project]]`: an https repository, a full commit or a tag,
+  a relative path only beside a commit, and the date), and no name is listed twice.
 
 # THE WEEKLY RUN (`weekly`, in `weekly / compared crates`)
 
@@ -55,6 +73,12 @@ For each `[[crate]]` it asks crates.io (`https://crates.io/api/v1/crates/<name>`
 version that is not yanked is newer by semantic-version precedence than the version read; a newer
 pre-release counts, since a release candidate can change a claim as well. A crate crates.io does not
 know, and a version read that crates.io does not list, are reported the same way.
+
+For each `[[project]]` it asks the repository with git (User-Agent `crate-demand-check`). A tag is
+behind when the repository has a newer tag of the same shape: `v6.19` after `v6.18`, while
+`v6.19-rc1` counts only after a tag read at a candidate. A commit is behind when the default
+branch has commits after it that touch `path` (any commit, without a path), found in a partial
+clone that fetches no file contents, or when the commit is no longer on that branch.
 
 With `--file-issue` (the caller's scheduled or dispatched run on its default branch), it keeps one
 issue in the crate's repository, labeled `compared-crates` (provisional) and told apart from another
@@ -67,7 +91,8 @@ crate's by the marker `<!-- compared-crates: <manifest-path> -->` on its first l
 | a crate is behind, and the list is the open issue's | left as it is: no weekly comment |
 | nothing is behind | one comment, then closed |
 
-A network failure (no answer, a timeout, a 429 or a 5xx from crates.io) ends the run with a
+A network failure (no answer, a timeout, a 429 or a 5xx from crates.io, git unable to reach a
+repository) ends the run with a
 `::notice::` and touches no issue; next week's run asks again. A crate without the file passes with a
 note. Filing never fails the job: a refused GitHub call is one `::warning::` line, as in
 mutation_issue.py, and the job carries `continue-on-error`.
@@ -96,6 +121,7 @@ Name: provisional, from the compared-crates lane.
 import argparse
 import datetime
 import json
+import os
 import re
 import subprocess
 import sys
@@ -117,6 +143,11 @@ LABEL_COLOR = 'c5def5'
 LABEL_DESCRIPTION = 'A crate the README compares with has released past the version it was read at.'
 
 CRATE_NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_-]{0,63}$')
+PROJECT_NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$')
+COMMIT = re.compile(r'^[0-9a-f]{40}$')
+# A tag has a digit and a character no commit has, so a short commit is never taken for one.
+TAG = re.compile(r'^(?=.*\d)(?=.*[^0-9a-f])[A-Za-z0-9][A-Za-z0-9._-]{0,99}$')
+GIT_SECONDS = 300
 VERSION = r'\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?'
 SEMVER = re.compile(rf'^{VERSION}$')
 LINK = re.compile(r'\[([^\]]*)\]\(([^)\s]*)\)')
@@ -245,17 +276,55 @@ def read_section(heading, lines, english):
 
 # --------------------------------------------------------------------------------------- the file
 
+def load_project(i, p, today, problems):
+    """(name, {repository, revision, path, read}) for one [[project]] table, or None."""
+    where = f'{FILE}: [[project]] {i}'
+    if not isinstance(p, dict):
+        problems.append(f'{where} is not a table')
+        return None
+    keys = set(p)
+    if not {'name', 'repository', 'revision', 'read'} <= keys <= {'name', 'repository', 'revision',
+                                                                    'read', 'path'}:
+        problems.append(f'{where} has keys {", ".join(sorted(keys)) or "none"}; it wants name, '
+                        'repository, revision and read, and path only beside a commit')
+    name = p.get('name')
+    if not isinstance(name, str) or not PROJECT_NAME.match(name):
+        problems.append(f'{where}: name {name!r} is not one word as the section spells it')
+        return None
+    where = f'{FILE}: {name}'
+    repository, revision, sub, read = (p.get('repository'), p.get('revision'), p.get('path'),
+                                       p.get('read'))
+    if not isinstance(repository, str) or not re.match(r'^https://[^\s]+$', repository):
+        problems.append(f'{where}: repository {repository!r} is not an https URL git can clone')
+        repository = None
+    if not isinstance(revision, str) or not (COMMIT.match(revision) or TAG.match(revision)):
+        problems.append(f'{where}: revision {revision!r} is neither a full 40-character commit nor '
+                        'a release tag such as v6.18')
+        revision = None
+    if sub is not None and (not isinstance(sub, str) or not sub or sub.startswith('/')
+                            or '..' in sub.split('/') or not (revision and COMMIT.match(revision))):
+        problems.append(f'{where}: path {sub!r} must be a relative path in the repository, beside a '
+                        'commit revision')
+        sub = None
+    if not isinstance(read, datetime.date) or isinstance(read, datetime.datetime):
+        problems.append(f'{where}: read {read!r} is not a TOML date such as 2026-12-01')
+        read = None
+    elif read > today:
+        problems.append(f'{where}: read {read} is after today, {today}')
+    return name, {'repository': repository, 'revision': revision, 'path': sub, 'read': read}
+
+
 def load_file(path, today):
-    """(entries {name: (version, date)}, other-names [..], [problems])."""
+    """(entries {name: (version, date)}, projects {name: {...}}, other-names [..], [problems])."""
     problems = []
     try:
         data = tomllib.loads(Path(path).read_text())
     except (OSError, tomllib.TOMLDecodeError) as e:
-        return {}, [], [f'{FILE} does not parse: {e}']
-    extra = set(data) - {'crate', 'other-names'}
+        return {}, {}, [], [f'{FILE} does not parse: {e}']
+    extra = set(data) - {'crate', 'project', 'other-names'}
     if extra:
-        problems.append(f'{FILE}: unknown key(s) {", ".join(sorted(extra))}; only [[crate]] and '
-                        'other-names belong here')
+        problems.append(f'{FILE}: unknown key(s) {", ".join(sorted(extra))}; only [[crate]], '
+                        '[[project]] and other-names belong here')
     entries = {}
     crates = data.get('crate', [])
     if not isinstance(crates, list):
@@ -286,16 +355,37 @@ def load_file(path, today):
         if name in entries:
             problems.append(f'{where} is listed twice')
         entries[name] = (version, read)
+    projects = {}
+    raw = data.get('project', [])
+    if not isinstance(raw, list):
+        problems.append(f'{FILE}: `project` must be an array of tables, [[project]]')
+        raw = []
+    for i, p in enumerate(raw, 1):
+        got = load_project(i, p, today, problems)
+        if got is None:
+            continue
+        name, fields = got
+        if name in entries or name in projects:
+            problems.append(f'{FILE}: {name} is listed twice')
+        projects[name] = fields
     others = data.get('other-names', [])
     if not isinstance(others, list) or not all(isinstance(o, str) for o in others):
         problems.append(f'{FILE}: other-names must be a list of strings')
         others = []
     for o in others:
-        if o in entries:
-            problems.append(f'{FILE}: {o} is both a [[crate]] and in other-names')
+        if o in entries or o in projects:
+            problems.append(f'{FILE}: {o} is both listed for comparison and in other-names')
     if len(set(others)) != len(others):
         problems.append(f'{FILE}: other-names lists a word twice')
-    return entries, others, problems
+    return entries, projects, others, problems
+
+
+def cites_revision(revision, text):
+    """True when the section's text cites the revision: the tag, or a 7+ character commit prefix."""
+    if COMMIT.match(revision):
+        return any(revision.startswith(h.lower()) for h in re.findall(r'(?<![0-9A-Fa-f])[0-9a-f]{7,40}(?![0-9A-Fa-f])', text))
+    bare = revision[1:] if revision[:1] in 'vV' and revision[1:2].isdigit() else revision
+    return any(re.search(r'(?<![\w.-])' + re.escape(t) + r'(?![\w-]|\.\d)', text) for t in {revision, bare})
 
 
 def check(crate_dir, today, english=None):
@@ -315,8 +405,9 @@ def check(crate_dir, today, english=None):
     if not listing.exists():
         return [f'the README compares this crate with others (`## {heading}`) and {FILE} is missing: '
                 'list each crate it makes claims about with the version read and the date']
-    entries, others, findings = load_file(listing, today)
+    entries, projects, others, findings = load_file(listing, today)
     links, pairs, candidates, words = read_section(heading, lines, english)
+    text = ' '.join(lines)
     pairs = [(n, v, w) for n, v, w in pairs if n in entries or not w]
     if not any(t.split('#', 1)[0].rstrip('/').endswith(FILE) for t in links):
         findings.append(f'the section does not link to {FILE}; add a sentence that does, such as '
@@ -338,10 +429,17 @@ def check(crate_dir, today, english=None):
         else:
             findings.append(f'{name} {version}: the section cites a crate {FILE} does not list; add a '
                             '[[crate]] entry')
+    for name, p in sorted(projects.items()):
+        if not re.search(r'(?<![\w-])' + re.escape(name) + r'(?![\w-])', text):
+            findings.append(f'{name}: listed as a [[project]] but the section never names it')
+        elif p['revision'] and not cites_revision(p['revision'], text):
+            shown = p['revision'][:7] if COMMIT.match(p['revision']) else p['revision']
+            findings.append(f'{name}: the section never cites the revision read, {shown}; name it '
+                            'beside the project')
     cited = {n for n, _, _ in pairs}
-    for name in sorted(candidates - set(entries) - set(others) - cited):
+    for name in sorted(candidates - set(entries) - set(projects) - set(others) - cited):
         findings.append(f'{name}: the section names it and {FILE} lists it neither as a [[crate]] '
-                        'nor in other-names')
+                        'or [[project]] nor in other-names')
     present = words | candidates | cited
     for name in sorted(set(entries) | set(others)):
         if name not in present:
@@ -395,6 +493,61 @@ def assess(name, version, answer):
     return None
 
 
+def git(*argv, cwd=None):
+    """git's stdout, or NetworkError when it fails or takes longer than GIT_SECONDS."""
+    cmd = ['git', '-c', f'http.userAgent={AGENT}', *argv]
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
+    try:
+        done = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=GIT_SECONDS,
+                              check=False, env=env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise NetworkError(f'git {argv[0]} did not finish: {e}') from e
+    if done.returncode != 0:
+        line = (done.stderr.strip().splitlines() or ['no output'])[-1]
+        raise NetworkError(f'git {argv[0]} failed: {line}')
+    return done.stdout
+
+
+def tag_shape(tag):
+    return re.sub(r'\d+', '#', tag)
+
+
+def tag_key(tag):
+    return tuple(int(n) for n in re.findall(r'\d+', tag))
+
+
+def tag_state(revision, listing):
+    """None when no newer tag of the revision's shape exists, else why. listing: `git ls-remote` text."""
+    tags = {line.split('refs/tags/', 1)[1] for line in listing.splitlines() if 'refs/tags/' in line}
+    if revision not in tags:
+        return f'the repository has no tag {revision}'
+    same = [t for t in tags if tag_shape(t) == tag_shape(revision)]
+    newest = max(same, key=tag_key)
+    return f'tagged {newest} since' if tag_key(newest) > tag_key(revision) else None
+
+
+def probe_project(name, project):
+    """None when the project is current, else {name, version, why, repository}; or NetworkError."""
+    import tempfile
+    repository, revision, sub = project['repository'], project['revision'], project['path']
+    out = {'name': name, 'version': revision if not COMMIT.match(revision) else revision[:12],
+           'repository': repository, 'project': True}
+    if not COMMIT.match(revision):
+        why = tag_state(revision, git('ls-remote', '--tags', '--refs', repository))
+        return dict(out, why=why) if why else None
+    with tempfile.TemporaryDirectory() as d:
+        git('clone', '--quiet', '--bare', '--filter=blob:none', '--single-branch', repository, d)
+        try:
+            git('cat-file', '-e', revision + '^{commit}', cwd=d)
+            git('merge-base', '--is-ancestor', revision, 'HEAD', cwd=d)
+        except NetworkError:
+            return dict(out, why='the commit read is no longer on the default branch')
+        since = git('rev-list', '-n', '1', f'{revision}..HEAD', *(['--', sub] if sub else []), cwd=d)
+    if since.strip():
+        return dict(out, why=f'{sub} changed since' if sub else 'new commits since')
+    return None
+
+
 def crate_key(manifest_path):
     key = (manifest_path or '').strip()
     while key.startswith('./'):
@@ -412,19 +565,25 @@ def title(manifest_path):
     return f'The README{where} compares with crates that have released since it was read'
 
 
-def render(behind, entries, manifest_path, repository, branch):
+def render(behind, entries, manifest_path, repository, branch, projects=None):
     key = crate_key(manifest_path)
     crate_dir = '' if key == 'Cargo.toml' else key.rsplit('Cargo.toml', 1)[0]
     base = f'https://github.com/{repository}/blob/{branch}/{crate_dir}'
     lines = [marker(manifest_path), '',
              f'The [README]({base}README.md)\'s `## {HEADING} ...` section makes claims about the '
-             f'crates below at the versions [`{FILE}`]({base}{FILE}) records, and each has moved '
+             f'crates and projects below at the versions [`{FILE}`]({base}{FILE}) records, and '
+             'each has moved '
              'since. Re-read each at its newest version, correct what the README says of it, and '
              f'record the version and the date read in `{FILE}` and beside its name in the README. '
              'The weekly run closes this issue when no crate is behind.', '',
-             '| crate | read | on | now | where to read |', '| --- | --- | --- | --- | --- |']
+             '| compared | read | on | now | where to read |', '| --- | --- | --- | --- | --- |']
     for b in sorted(behind, key=lambda b: b['name']):
         name = b['name']
+        if b.get('project'):
+            read = (projects or {}).get(name, {}).get('read')
+            lines.append(f'| {name} | {b["version"]} | {read or "?"} | {b["why"]} | '
+                         f'[repository]({b["repository"]}) |')
+            continue
         read = entries.get(name, (None, None))[1]
         places = [f'[versions](https://crates.io/crates/{name}/versions)']
         if b.get('repository'):
@@ -474,7 +633,7 @@ def ensure_label(api, repository):
             print(f'==> label {LABEL} not created ({e}); the issue names it anyway')
 
 
-def file_issue(api, args, behind, entries):
+def file_issue(api, args, behind, entries, projects=None):
     """What the run's findings ask of the issue. Returns a line saying what was done."""
     repository, manifest = args.repository, args.manifest_path
     issue = find_issue(api, repository, manifest)
@@ -487,7 +646,7 @@ def file_issue(api, args, behind, entries):
                      'version read, or none newer. Closing.'})
         api('PATCH', f'repos/{repository}/issues/{n}', {'state': 'closed', 'state_reason': 'completed'})
         return f'closed issue #{n}'
-    body = render(behind, entries, manifest, repository, args.branch)
+    body = render(behind, entries, manifest, repository, args.branch, projects)
     if issue is None:
         ensure_label(api, repository)
         made = api('POST', f'repos/{repository}/issues',
@@ -502,12 +661,13 @@ def file_issue(api, args, behind, entries):
     return f'updated issue #{n}'
 
 
-def weekly(args, fetch=crates_io, api=gh_api, pause=PAUSE_SECONDS):
+def weekly(args, fetch=crates_io, api=gh_api, pause=PAUSE_SECONDS, probe=None):
     listing = Path(args.crate_dir) / FILE
     if not listing.exists():
         print(f'==> compared crates: no {FILE}; the README compares with no other crate')
         return 0
-    entries, _, problems = load_file(listing, datetime.datetime.now(datetime.timezone.utc).date())
+    probe = probe or probe_project
+    entries, projects, _, problems = load_file(listing, datetime.datetime.now(datetime.timezone.utc).date())
     if problems:
         for p in problems:
             print(f'::warning::compared crates: {p}')
@@ -522,20 +682,27 @@ def weekly(args, fetch=crates_io, api=gh_api, pause=PAUSE_SECONDS):
             print(f'==> {name} {version}: {found["why"] if found else "current"}')
             if found:
                 behind.append(found)
+        for name, project in sorted(projects.items()):
+            if not project['repository'] or not project['revision']:
+                continue
+            found = probe(name, project)
+            print(f'==> {name} {project["revision"]}: {found["why"] if found else "current"}')
+            if found:
+                behind.append(found)
     except NetworkError as e:
         print(f'::notice::compared crates: skipped, {e}. The issue is left as it is; next week\'s run '
               'asks again.')
         return 0
     if args.summary:
         with open(args.summary, 'a') as f:
-            f.write(f'### compared crates: {len(behind)} of {len(entries)} behind\n\n')
+            f.write(f'### compared crates: {len(behind)} of {len(entries) + len(projects)} behind\n\n')
             for b in behind:
                 f.write(f'- `{b["name"]}` read at {b["version"]}: {b["why"]}\n')
     if not args.file_issue:
         print('==> compared crates: report only (no --file-issue)')
         return 0
     try:
-        print(f'==> compared crates: {file_issue(api, args, behind, entries)}')
+        print(f'==> compared crates: {file_issue(api, args, behind, entries, projects)}')
     except ApiError as e:
         print(f'::warning::compared crates: issue not filed ({e}). The caller\'s weekly job grants '
               '`issues: write` for this.')
@@ -560,12 +727,12 @@ def parser():
     return p
 
 
-def main(argv, fetch=crates_io, api=gh_api, pause=PAUSE_SECONDS):
+def main(argv, fetch=crates_io, api=gh_api, pause=PAUSE_SECONDS, probe=None):
     if '--selftest' in argv[1:]:
         return selftest()
     args = parser().parse_args(argv[1:])
     if args.command == 'weekly':
-        return weekly(args, fetch=fetch, api=api, pause=pause)
+        return weekly(args, fetch=fetch, api=api, pause=pause, probe=probe)
     today = (datetime.date.fromisoformat(args.today) if args.today
              else datetime.datetime.now(datetime.timezone.utc).date())
     findings = check(args.crate_dir, today)
@@ -704,6 +871,57 @@ read = 2026-11-08
         'has no generations', 'has no generations, as num-traits 0.2.19 has none'), good_file +
         '\n[[crate]]\nname = "num-traits"\nversion = "0.2.18"\nread = 2026-11-01\n', 'num-traits 0.2.19',
         'a crate whose name is English words is still read at its version')
+    # Projects not on crates.io.
+    sha = '0123456789abcdef0123456789abcdef01234567'
+    project_readme = good_readme.replace('prose, and so is a release that is 2.5.0.',
+        'prose, and so is a release that is 2.5.0. Redox `nvmed` at drivers commit `0123456`\nqueues '
+        'its own commands, and Linux 6.18 owns the whole path.')
+    project_file = good_file + f'''
+[[project]]
+name = "nvmed"
+repository = "https://gitlab.example.org/redox/drivers.git"
+revision = "{sha}"
+path = "storage/nvmed"
+read = 2026-12-01
+
+[[project]]
+name = "Linux"
+repository = "https://git.example.org/linux.git"
+revision = "v6.18"
+read = 2026-12-01
+'''
+    expect('projects: no finding', run(project_readme, project_file), [])
+    one(project_readme.replace('`0123456`', '`0123457`'), project_file, 'never cites the revision read, 0123456',
+        'a project whose commit the section does not cite')
+    one(project_readme.replace('Linux 6.18', 'Linux 6.17'), project_file, 'never cites the revision read, v6.18',
+        'a project whose tag the section does not cite')
+    one(project_readme.replace('Linux 6.18 owns', 'it owns'), project_file, 'Linux: listed as a [[project]]',
+        'a project the section no longer names')
+    one(project_readme, project_file.replace('revision = "v6.18"', 'revision = "v6.18"\npath = "drivers"'),
+        'beside a commit revision', 'a path beside a tag')
+    one(project_readme, project_file.replace(f'revision = "{sha}"', 'revision = "0123456"'),
+        'neither a full 40-character commit', 'a short commit')
+    one(project_readme, project_file.replace('repository = "https://git.example.org/linux.git"',
+        'repository = "git@example.org:linux.git"'), 'not an https URL', 'a repository git cannot clone anonymously')
+    one(project_readme, project_file.replace('name = "nvmed"', 'name = "nvmed"\nversion = "1.0.0"'),
+        'it wants name, repository, revision and read', 'a crate key in a project')
+    one(project_readme, project_file.replace('other-names = ["core_io"]', 'other-names = ["core_io", "nvmed"]'),
+        'both listed for comparison and in other-names', 'a project also in other-names')
+    one(project_readme.replace('`nvmed`', 'nvmed'), project_file.replace('name = "nvmed"', 'name = "nvmed2"'),
+        'nvmed: the section names it', 'a crate-shaped project name the file does not list')
+    tags = '\n'.join(f'x\trefs/tags/{t}' for t in ('v6.17', 'v6.18', 'v6.19-rc1', 'v6.9', 'show'))
+    expect('a tag with nothing newer of its shape', tag_state('v6.18', tags), None)
+    expect('a candidate tag does not count against a release', tag_state('v6.18', tags + '\nx\trefs/tags/v6.19-rc2'), None)
+    expect('a newer release tag', tag_state('v6.18', tags + '\nx\trefs/tags/v6.19'), 'tagged v6.19 since')
+    expect('numbers compare as numbers', tag_state('v6.9', tags), 'tagged v6.18 since')
+    expect('a candidate read moves on to the next candidate', tag_state('v6.19-rc1', tags + '\nx\trefs/tags/v6.19-rc2'),
+           'tagged v6.19-rc2 since')
+    expect('a tag that is gone', tag_state('v6.16', tags), 'the repository has no tag v6.16')
+    expect('a tag cited without its v', cites_revision('v6.18', 'Linux 6.18 owns'), True)
+    expect('a tag is not cited by a longer version', cites_revision('v6.18', 'Linux 6.18.1 owns'), False)
+    expect('a commit cited by its prefix', cites_revision(sha, 'commit 0123456789a here'), True)
+    expect('a commit prefix under seven is not a citation', cites_revision(sha, 'commit 012345 here'), False)
+
     expect('a sentence-final version keeps its period out',
            [p[:2] for p in read_section(HEADING + ' x', ['the `slots` 0.4.0.'], english)[1]],
            [('slots', '0.4.0')])
@@ -825,6 +1043,38 @@ read = 2026-11-08
     rc, out = go(denied, '--file-issue')
     expect('not granted: a warning naming the permission, exit 0',
            (rc, '::warning::' in out, 'issues: write' in out), (0, True, True))
+
+    pd = crate(project_readme, project_file)
+    probes = {'nvmed': None, 'Linux': None}
+
+    def probe(name, project):
+        got = probes[name]
+        if isinstance(got, Exception):
+            raise got
+        return got and {'name': name, 'version': project['revision'][:12], 'repository': project['repository'],
+                        'project': True, 'why': got}
+    pfake = Fake()
+
+    def pgo(*extra):
+        argv = ['compared_crates.py', 'weekly', '--crate-dir', str(pd), '--repository', 'o/p',
+                '--run-url', 'https://github.com/o/p/actions/runs/8', *extra]
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = main(argv, fetch=fetch, api=pfake, pause=0, probe=probe)
+        return rc, out.getvalue()
+    registry['slots'] = answer('0.4.0')
+    rc, out = pgo('--file-issue')
+    expect('projects current: nothing opened', (rc, len(pfake.issues)), (0, 0))
+    probes['nvmed'] = 'storage/nvmed changed since'
+    rc, out = pgo('--file-issue')
+    expect('a project behind: opened, its row names the repository',
+           ('opened issue #1' in out, '| nvmed | 0123456789ab | 2026-12-01 | storage/nvmed changed since | '
+            '[repository](https://gitlab.example.org/redox/drivers.git) |' in pfake.issues[1]['body']), (True, True))
+    probes['Linux'] = NetworkError('git ls-remote failed: unable to access')
+    rc, out = pgo('--file-issue')
+    expect('git unreachable: a notice, issue untouched', (rc, '::notice::' in out, pfake.issues[1]['comments']),
+           (0, True, []))
+    registry['slots'] = answer('0.4.0', '0.5.0')
 
     def broken(method, path, body=None):
         raise KeyError('number')
