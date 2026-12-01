@@ -101,10 +101,16 @@ def ruleset_diffs(rs, detail):
     return out
 
 
-def description_diffs(repo, live, s):
-    """The live description against the file's, with the crate taken as the repository's name, as
-    apply-settings takes it without --crate."""
-    want = settings_description.description(s, repo, repo.split('/')[-1])
+def description_diffs(repo, live, s, cargo_toml=None):
+    """The live description against the repository's Cargo.toml `description` (read from the default
+    branch when `cargo_toml` is None), or its entry in the file's `descriptions` table. A crate with
+    no description is a finding, never a fallback."""
+    try:
+        want = settings_description.description(
+            s, repo, cargo_toml if cargo_toml is not None
+            else (lambda: settings_description.fetch_cargo_toml(repo)))
+    except ValueError as e:
+        return [f'metadata.description: {e}']
     got = live.get('description')
     return [] if got == want else [f'metadata.description: file says {want!r}, repository has {got!r}']
 
@@ -212,16 +218,18 @@ def selftest():
         if len(found) != n:
             ok = False
             print(f'FAIL {name}: expected {n} finding(s), got {found}')
-    desc = {'metadata': {'description': '{crate}: a standalone Rust crate'},
-            'descriptions': {'own': 'Its own words'}}
-    for name, repo, live, n in (('template reads back', 'o/some', 'some: a standalone Rust crate', 0),
-                                ('the old text naming nife is drift', 'o/some',
-                                 'some: a standalone nifeos crate: proven with Kani', 1),
-                                ('own entry reads back', 'o/own', 'Its own words', 0),
-                                ('template on a repository with its own entry is drift', 'o/own',
-                                 'own: a standalone Rust crate', 1),
-                                ('no description is drift', 'o/some', None, 1)):
-        found = description_diffs(repo, {'description': live}, desc)
+    desc = {'descriptions': {'own': 'Its own words'}}
+    cargo = '[package]\nname = "some"\ndescription = "Does a thing"\n'
+    for name, repo, live, text, n in (
+            ('the Cargo.toml text reads back', 'o/some', 'Does a thing', cargo, 0),
+            ('the old boilerplate is drift', 'o/some',
+             'some: a standalone Rust crate, proven with Kani, released through the shared workflows', cargo, 1),
+            ('own entry reads back', 'o/own', 'Its own words', cargo, 0),
+            ('the Cargo.toml text on a repository with its own entry is drift', 'o/own', 'Does a thing', cargo, 1),
+            ('no live description is drift', 'o/some', None, cargo, 1),
+            ('a crate with no description is a finding', 'o/some', 'anything',
+             '[package]\nname = "some"\n', 1)):
+        found = description_diffs(repo, {'description': live}, desc, text)
         if len(found) != n:
             ok = False
             print(f'FAIL description, {name}: expected {n} finding(s), got {found}')

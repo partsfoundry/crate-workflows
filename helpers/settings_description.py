@@ -1,13 +1,16 @@
-#!/usr/bin/env python3
-"""The description a crate repository carries, from settings/repository-settings.json.
+"""The description a crate repository carries: the crate's own, from its Cargo.toml.
 
     python3 settings_description.py --selftest
 
-script/apply-settings writes `description(settings, repo, crate)` and script/check-settings reads
-it back, so a description changed by hand is drift. A repository carries the file's
-`metadata.description` with `{crate}` filled in, unless the file's `descriptions` table holds its own
-text under the repository's name (the name without the owner, so an entry survives a transfer). Any
-other description, one written in the web interface included, is replaced at the next apply.
+script/apply-settings writes `description(settings, repo, cargo_toml)` and script/check-settings
+reads it back, so a description changed by hand is drift. The text is the `description` of the
+`[package]` table in the repository's Cargo.toml on its default branch (`fetch_cargo_toml` reads it
+through the GitHub API), the same line crates.io shows, so there is one text and it cannot drift. A
+`description.workspace = true` key reads `[workspace.package]`. A repository whose root is a virtual
+workspace has no root package, so it takes the `descriptions` table entry in
+settings/repository-settings.json under the repository's name (the name without the owner, so an
+entry survives a transfer). The table also overrides a root package's own description. A crate with
+no description anywhere is refused; no boilerplate stands in for it.
 
 A crate repository stands alone, so a description that names nife (nife, nifeos, nifefs) is refused,
 as is one longer than GitHub's limit of 350 characters. The selftest also reads the real settings
@@ -16,7 +19,9 @@ file, so a refused entry fails `script/lint` before it reaches a repository.
 
 import json
 import re
+import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
@@ -26,20 +31,47 @@ NAMES_NIFE = re.compile(r'\bnife', re.IGNORECASE)
 
 def refusal(text):
     """Why `text` may not be a crate repository's description, or None."""
+    if not isinstance(text, str) or not text.strip():
+        return 'is empty'
     if NAMES_NIFE.search(text):
         return 'names nife; a crate repository stands alone'
     if len(text) > GITHUB_LIMIT:
         return f'is {len(text)} characters, over GitHub\'s limit of {GITHUB_LIMIT}'
-    if not text.strip():
-        return 'is empty'
     return None
 
 
-def description(settings, repo, crate):
-    """The description for `repo` (owner/name or name) holding `crate`; ValueError when refused."""
+def cargo_description(cargo_toml):
+    """The root package's description in the text of a Cargo.toml, or None when the file has no root
+    package or the package has none."""
+    doc = tomllib.loads(cargo_toml)
+    text = (doc.get('package') or {}).get('description')
+    if isinstance(text, dict) and text.get('workspace') is True:
+        text = ((doc.get('workspace') or {}).get('package') or {}).get('description')
+    return text if isinstance(text, str) else None
+
+
+def fetch_cargo_toml(repo):
+    """The text of Cargo.toml on `repo`'s default branch, read through the GitHub API; ValueError
+    when it cannot be read."""
+    run = subprocess.run(['gh', 'api', '-H', 'Accept: application/vnd.github.raw',
+                          f'repos/{repo}/contents/Cargo.toml'], capture_output=True, text=True)
+    if run.returncode != 0:
+        why = run.stderr.strip().splitlines()[-1] if run.stderr.strip() else f'exit {run.returncode}'
+        raise ValueError(f'cannot read Cargo.toml of {repo} on its default branch: {why}')
+    return run.stdout
+
+
+def description(settings, repo, cargo_toml):
+    """The description for `repo` (owner/name or name), whose root Cargo.toml reads `cargo_toml`
+    (a callable returning the text is accepted, so the file is read only when no entry overrides
+    it); ValueError when it has none or it is refused."""
     name = repo.split('/')[-1]
-    own = (settings.get('descriptions') or {}).get(name)
-    text = own if own is not None else settings['metadata']['description'].replace('{crate}', crate)
+    text = (settings.get('descriptions') or {}).get(name)
+    if text is None:
+        text = cargo_description(cargo_toml() if callable(cargo_toml) else cargo_toml)
+    if text is None:
+        raise ValueError(f'{name} has no description: add `description` to the [package] table of its '
+                         'Cargo.toml (a repository with no root package takes a `descriptions` entry)')
     why = refusal(text)
     if why:
         raise ValueError(f'description of {name} {why}: {text!r}')
@@ -47,24 +79,13 @@ def description(settings, repo, crate):
 
 
 def file_findings(settings):
-    """Every refused description the file can produce: the template and each own entry."""
-    out = []
-    template = settings['metadata']['description']
-    if '{crate}' not in template:
-        out.append('metadata.description: the template has no {crate} to fill')
-    texts = [('metadata.description', template.replace('{crate}', 'example_crate'))]
-    texts += [(f'descriptions.{k}', v) for k, v in (settings.get('descriptions') or {}).items()
-              if not k.startswith('_')]
-    for where, text in texts:
-        why = refusal(text)
-        if why:
-            out.append(f'{where} {why}')
-    return out
+    """Every refused description the settings file holds: each own entry."""
+    return [f'descriptions.{k} {why}' for k, v in (settings.get('descriptions') or {}).items()
+            if not k.startswith('_') for why in [refusal(v)] if why]
 
 
 def selftest():
-    settings = {'metadata': {'description': '{crate}: a standalone Rust crate'},
-                'descriptions': {'own': 'A crate with its own words'}}
+    settings = {'descriptions': {'own': 'A crate with its own words'}}
     ok = True
 
     def expect(name, got, want):
@@ -73,34 +94,43 @@ def selftest():
             ok = False
             print(f'FAIL {name}: expected {want!r}, got {got!r}')
 
-    def refused(name, s, repo, crate):
+    def refused(name, s, repo, cargo, needle):
         nonlocal ok
         try:
-            description(s, repo, crate)
+            description(s, repo, cargo)
             ok = False
             print(f'FAIL {name}: accepted')
-        except ValueError:
-            pass
+        except ValueError as e:
+            if needle not in str(e):
+                ok = False
+                print(f'FAIL {name}: refused for another reason: {e}')
 
-    expect('the template fills the crate', description(settings, 'org/some', 'some'),
-           'some: a standalone Rust crate')
-    expect('--crate fills, not the repository name', description(settings, 'org/repo', 'other'),
-           'other: a standalone Rust crate')
-    expect('an own entry wins', description(settings, 'org/own', 'own'), 'A crate with its own words')
-    expect('an own entry is keyed without the owner', description(settings, 'own', 'own'),
+    def pkg(text):
+        return f'[package]\nname = "x"\ndescription = {json.dumps(text)}\n'
+
+    expect('the package description', description(settings, 'org/some', pkg('Does a thing')), 'Does a thing')
+    expect('read once, only when needed', description(settings, 'some', lambda: pkg('Lazy')), 'Lazy')
+    expect('an own entry wins over the package', description(settings, 'org/own', pkg('Cargo words')),
            'A crate with its own words')
+    expect('an own entry needs no Cargo.toml', description(settings, 'org/own', lambda: 1 / 0),
+           'A crate with its own words')
+    expect('a workspace description is inherited',
+           description(settings, 'org/ws', '[workspace.package]\ndescription = "Shared"\n'
+                       '[package]\nname = "x"\ndescription.workspace = true\n'), 'Shared')
+    refused('a virtual workspace without an entry', settings, 'org/virt',
+            '[workspace]\nmembers = ["a"]\n', 'no description')
+    refused('a package without a description', settings, 'org/bare', '[package]\nname = "x"\n',
+            'no description')
+    refused('an empty description', settings, 'org/x', pkg('  '), 'is empty')
     for word in ('nife', 'nifeos', 'Nifeos', 'NIFEFS'):
-        refused(f'a template naming {word}', {'metadata': {'description': f'{{crate}}: a {word} crate'}},
-                'org/x', 'x')
-        refused(f'an own entry naming {word}',
-                {'metadata': {'description': '{crate}'}, 'descriptions': {'x': f'from {word}'}}, 'org/x', 'x')
+        refused(f'a package naming {word}', settings, 'org/x', pkg(f'from {word}'), 'names nife')
+        refused(f'an own entry naming {word}', {'descriptions': {'x': f'from {word}'}}, 'org/x', '',
+                'names nife')
     expect('knife is not nife', refusal('a knife'), None)
-    refused('over the limit', {'metadata': {'description': 'x' * (GITHUB_LIMIT + 1)}}, 'org/x', 'x')
-    refused('empty own entry', {'metadata': {'description': '{crate}'}, 'descriptions': {'x': ' '}},
-            'org/x', 'x')
-    expect('a template without {crate} is a finding',
-           file_findings({'metadata': {'description': 'a crate'}}),
-           ['metadata.description: the template has no {crate} to fill'])
+    refused('over the limit', settings, 'org/x', pkg('x' * (GITHUB_LIMIT + 1)), 'over GitHub')
+    refused('empty own entry', {'descriptions': {'x': ' '}}, 'org/x', '', 'is empty')
+    expect('a bad own entry is a finding', file_findings({'descriptions': {'_readme': 'nife', 'x': 'nife'}}),
+           ['descriptions.x names nife; a crate repository stands alone'])
     real = file_findings(json.loads(SETTINGS.read_text()))
     expect('the real settings file', real, [])
     print('settings_description selftest: %s' % ('ok' if ok else 'FAILED'))
