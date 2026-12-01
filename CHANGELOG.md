@@ -6,15 +6,14 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `docs/compared-crates.toml` and its weekly issue; callers grant `issues: write`.
 - `check` holds the badge pair to the publish state.
-- A repository's description is its Cargo.toml `description`, read through the API; the boilerplate
-  template is gone and a crate without one fails. A `descriptions` entry overrides it and serves a
-  virtual workspace. `apply-settings --cargo-toml PATH` serves a repository with no default branch
-  yet. Run `apply-settings` once per repository; until then `settings drift` is red.
-- `release` declares `CRATES_IO_FIRST_PUBLISH_TOKEN` and callers pass it; a first publish had no
-  token.
-- `release / tag` keeps a tag an earlier run made at this commit and publishes a version crates.io
-  lacks.
+- A repository's description is its Cargo.toml `description`; a crate without one fails. A
+  `descriptions` entry overrides it and serves a virtual workspace. `apply-settings --cargo-toml
+  PATH` serves a repository with no default branch yet. Until `apply-settings` runs once, `settings
+  drift` is red.
+- `release` declares `CRATES_IO_FIRST_PUBLISH_TOKEN`, which callers pass for a first publish.
+- `release / tag` keeps its own earlier tag at this commit and publishes a version crates.io lacks.
 
 ## v12 (2026-11-30)
 
