@@ -1,0 +1,2 @@
+# Measured seconds, `<harness> <seconds>`, for helpers/kani_shards.py.
+proofs::half_never_grows 1

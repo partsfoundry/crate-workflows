@@ -25,8 +25,9 @@ on:
       kani-shards:
         description: >-
           How many jobs the Kani harnesses are split across. One runs `cargo kani` once over the
-          crate. More give each shard its own harnesses, balanced by the measured seconds in the
-          caller's `.github/kani-harness-seconds`. Raise it when one job's run is near half its
+          crate. More give each shard its own harnesses, balanced by the measured seconds in
+          `.github/kani-harness-seconds` beside the manifest, and `kani-args` may then hold only
+          `--jobs`, `-j` and `--output-format`. Raise it when one job's run is near half its
           timeout.
         type: number
         default: 1
@@ -84,15 +85,14 @@ jobs:
 
   # The Kani harnesses, in shards (helpers/kani_shards.py), for a crate whose proofs do not fit one
   # job. The verdict job carries the name `kani`, so `proofs / kani` stays the one required check, and
-  # the shard job keeps the id `kani`, so a caller's budget line for it still applies. The plan reads
-  # sources only and installs no Kani.
+  # the shard job keeps the id `kani`, so a caller's budget line for it still applies. The plan
+  # only counts; each shard asks Kani for the harnesses.
   kani-plan:
     name: kani plan
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      count: ${{ steps.plan.outputs.count }}
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -108,22 +108,21 @@ jobs:
           SHARDS: ${{ inputs.kani-shards }}
         run: |
           set -e
-          matrix=$(python3 .crate-workflows/helpers/kani_shards.py --manifest-path "$MANIFEST" --shards "$SHARDS")
+          matrix=$(python3 .crate-workflows/helpers/kani_shards.py matrix --shards "$SHARDS")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "count=$(jq length <<< "$matrix")" >> "$GITHUB_OUTPUT"
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
   kani:
-    name: kani shard ${{ matrix.shard }} of ${{ needs.kani-plan.outputs.count }}
+    name: kani shard ${{ matrix.shard }} of ${{ inputs.kani-shards }}
     needs: kani-plan
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.kani-plan.outputs.matrix) }}
+        shard: ${{ fromJSON(needs.kani-plan.outputs.matrix) }}
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -144,14 +143,19 @@ jobs:
           cd "$RUNNER_TEMP"
           cargo install --locked kani-verifier --version "$(cat "$GITHUB_WORKSPACE/.crate-workflows/.kani-version")"
           cargo kani setup
-      # The shard's `--exact --harness` arguments, one word each; empty when there is one shard.
+      # One shard is `cargo kani` over the crate. More, and each runs its part of Kani's own list.
       - name: prove
+        if: inputs.kani-shards == 1
+        run: cargo kani --manifest-path "$MANIFEST" ${{ inputs.kani-args }}
+      - name: prove this shard
+        if: inputs.kani-shards != 1
         env:
-          HARNESSES: ${{ matrix.harnesses }}
-        run: |
-          # One word per argument is the point; shellcheck wants quoting everywhere otherwise.
-          # shellcheck disable=SC2086
-          cargo kani --manifest-path "$MANIFEST" ${{ inputs.kani-args }} $HARNESSES
+          KANI_ARGS: ${{ inputs.kani-args }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ inputs.kani-shards }}
+        run: >-
+          python3 .crate-workflows/helpers/kani_shards.py run --shard "$SHARD" --shards "$SHARDS"
+          --manifest-path "$MANIFEST" --kani-args="$KANI_ARGS"
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
@@ -167,7 +171,7 @@ jobs:
     steps:
       - env:
           PLAN: ${{ needs.kani-plan.result }}
-          COUNT: ${{ needs.kani-plan.outputs.count }}
+          COUNT: ${{ inputs.kani-shards }}
           SHARDS: ${{ needs.kani.result }}
         run: |
           if [ "$PLAN" != success ]; then

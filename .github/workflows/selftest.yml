@@ -62,7 +62,9 @@ jobs:
 
   proofs:
     name: selftest (proofs)
-    needs: lint
+    # `selftest (proofs) / kani` is the required check, and it reports only after the sharded call
+    # passes, so a broken shard path cannot merge.
+    needs: [lint, proofs-shards]
     permissions:
       contents: read
     uses: ./.github/workflows/proofs.yml
@@ -372,7 +374,8 @@ jobs:
     with:
       manifest-path: fixtures/loom-mailbox/Cargo.toml
 
-  # The Kani shards, live, on the same fixture: three harnesses in two shards, judged by `kani`.
+  # The Kani shards, live, on the same fixture: three harnesses in two shards, one of
+  # them timed in the fixture, judged by `kani`.
   # The falsify shards, live: three harnesses at two a shard make two shards of unequal size, each
   # replaying its own patches, and the `falsify` verdict passes only when both did. Every other
   # proofs call above runs one shard.
