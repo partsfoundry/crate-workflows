@@ -18,7 +18,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 
 | file | what it is |
 |---|---|
-| caller-workflows/ci.yml | calls check.yml on pull requests and on each push to main; the push run is at the merge commit's SHA, which is what the release gate reads |
+| caller-workflows/ci.yml | calls check.yml on pull requests and on each push to main; the push run is at the merge commit's SHA, which is what the release gate reads; a dispatch on main stands in for a lost push |
 | caller-workflows/proofs.yml | calls proofs.yml on pull requests and on each push to main, same |
 | caller-workflows/weekly.yml | calls weekly.yml on a Monday cron and on dispatch |
 | caller-workflows/mutation.yml | calls mutation.yml on the repository's own weekday, three tries inside 08:00-13:00 UTC, and on dispatch |

@@ -11,6 +11,11 @@ call that sits more than one release behind, or behind a release older than 7 da
   name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
   a crate's own; `script/check-settings` reports a topic difference (it compared none before). A
   crate repository on a release with this change needs its entry in the table to stay green.
+- `ci.yml` and `proofs.yml` callers gain `workflow_dispatch`, which recovers a push event GitHub lost.
+  The release gate accepts only a push or dispatch run on main at the exact commit. A release that
+  relied on a pull request run at its head commit, or was dispatched off main, is now refused. A
+  dispatch of `check` off main fails `mutation-diff` and `supply-chain`. Callers add
+  `workflow_dispatch:` to both files.
 - The weekly fuzz run's `unsafe` scan skips `#[cfg(kani)]` items, and a module file that only a
   `#[cfg(test)]` or `#[cfg(kani)]` declaration reaches.
 - `fuzz-watch.yml` runs here daily and keeps one `fuzz-red` issue listing every crate repository whose

@@ -208,6 +208,10 @@ echo "==> mutation-diff exempts only the caller's own app on its own branch"
 sh helpers/mutation-diff-exempt-selftest.sh
 echo "ok"
 
+echo "==> the release gate takes only a green push or dispatch run on main"
+sh helpers/release-gate-selftest.sh
+echo "ok"
+
 echo "==> the coverage floor reads exemptions relative to the repository root"
 # lcov names files by absolute path; an exemption names them from the repository root, and an
 # entry that no longer exempts anything fails.
