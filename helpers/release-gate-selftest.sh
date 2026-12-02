@@ -69,5 +69,8 @@ text = pathlib.Path("../.github/workflows/check.yml").read_text()
 job = re.search(r"\n  mutation-diff:\n(.*?)(?=\n  [a-z-]+:\n|\Z)", text, re.S).group(1)
 assert "(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')" in job
 assert re.search(r"if: github.event_name == 'workflow_dispatch'\n\s+run: \|\n.*\n\s+exit 1\n", job)
+assert re.search(
+    r"if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'"
+    r"\n\s+run: \|\n.*\n\s+exit 1\n      - name: empty diff\n", text)
 PYTHON
 echo "release-gate selftest: ok"

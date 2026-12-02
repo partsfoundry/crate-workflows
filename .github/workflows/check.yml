@@ -511,6 +511,12 @@ jobs:
           cargo machete
       # A merge that changes no file is refused, same as nife: the PR's own merge ref is fetched and
       # its two parents' trees compared. On a push event there is nothing to check.
+      # A dispatch off main has no pull request to compare, and must not pass for one that does.
+      - name: a dispatch off main compares no pull request
+        if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'
+        run: |
+          echo "A dispatch of this workflow counts on main only. This run has no pull request to compare."
+          exit 1
       - name: empty diff
         if: github.event_name == 'pull_request'
         run: |
@@ -549,9 +555,9 @@ jobs:
   # job's token, which reads a public repository's Actions runs with contents: read (the mutation
   # plan and the release gate read them the same way), so the caller grants nothing more. On a push
   # or a dispatch on main there is no pull request diff, so the job is skipped. A dispatch anywhere
-  # else fails: a skip would count as passed for a pull request with that head. A pull request that the caller's own app
-  # opened from the caller's exempt branch prefix (mutation-diff-exempt-author and
-  # mutation-diff-exempt-branch-prefix; helpers/mutation-diff-exempt.sh holds the conditions) passes
+  # else fails: a skip would count as passed for a pull request with that head. A pull
+  # request that the caller's own app opened from the caller's exempt branch prefix
+  # (mutation-diff-exempt-author and mutation-diff-exempt-branch-prefix; helpers/mutation-diff-exempt.sh holds the conditions) passes
   # without mutating: the job still runs and ends green, with the reason in its log, rather than
   # being skipped.
   mutation-diff:
