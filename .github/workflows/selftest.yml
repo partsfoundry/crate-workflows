@@ -372,11 +372,12 @@ jobs:
     with:
       manifest-path: fixtures/loom-mailbox/Cargo.toml
 
+  # The Kani shards, live, on the same fixture: three harnesses in two shards, judged by `kani`.
   # The falsify shards, live: three harnesses at two a shard make two shards of unequal size, each
   # replaying its own patches, and the `falsify` verdict passes only when both did. Every other
   # proofs call above runs one shard.
   proofs-shards:
-    name: selftest (proofs, falsify in two shards)
+    name: selftest (proofs, Kani and falsify in two shards)
     needs: lint
     permissions:
       contents: read
@@ -384,6 +385,7 @@ jobs:
     with:
       manifest-path: fixtures/falsify-shards/Cargo.toml
       harnesses-per-shard: 2
+      kani-shards: 2
 
   # A reusable workflow's failure cannot be inverted by its caller, so each broken variant runs the
   # script the loom job runs, with the real loom, and passes only when the script is red for the
