@@ -108,30 +108,43 @@ git apply "$root/fixtures/mutation-diff/untested.patch"
 git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: untested"
 plan_case "the plan at one mutant a shard" 1 100 shards
 mutants="$shards"
-[ "$list" = '[0,1]' ] || [ "$mutants" -ne 2 ] || exit 1
+if [ "$list" != "$(jq -cn --argjson n "$mutants" '[range($n)]')" ]; then
+	echo "mutation-diff selftest: $mutants shards were listed as $list" >&2
+	exit 1
+fi
 plan_case "the plan at its most shards" 1 1 shards
 if [ "$mutants" -lt 2 ] || [ "$shards" -ne 1 ] || [ "$list" != '[0]' ]; then
 	echo "mutation-diff selftest: $mutants mutants planned as $shards shards, $list" >&2
 	exit 1
 fi
 plan_case "the plan at one more than a shard holds" "$((mutants - 1))" 8 shards
-[ "$shards" -eq 2 ] || exit 1
+[ "$shards" -eq 2 ] || { echo "mutation-diff selftest: want 2 shards" >&2; exit 1; }
 plan_case "the plan of a full shard" "$mutants" 8 shards
-[ "$shards" -eq 1 ] || exit 1
+[ "$shards" -eq 1 ] || { echo "mutation-diff selftest: want 1 shard" >&2; exit 1; }
+echo '*.rs -diff' >.gitattributes
+git add .gitattributes
+git -c user.name=selftest -c user.email=selftest@invalid commit -q --amend --no-edit
+plan_case "the plan with Rust marked as binary" "$mutants" 8 shards
+git -c core.attributesFile=/dev/null rm -q .gitattributes
+git -c user.name=selftest -c user.email=selftest@invalid commit -q --amend --no-edit
 for figure in 0 -1 x ''; do
 	sh "$root/helpers/mutation-diff-plan.sh" sample/Cargo.toml HEAD^ "$figure" 2>/dev/null && {
 		echo "mutation-diff selftest: the plan took '$figure' mutants a shard" >&2
 		exit 1
 	}
 done
-tested=0
 survived=0
 for k in 0 1; do
-	MUTATION_DIFF_SHARD="$k/2" sh "$root/helpers/mutation-diff.sh" sample/Cargo.toml HEAD^ .github/mutants-exempts 5 || survived=1
-	tested=$((tested + $(jq '[.outcomes[] | select(.scenario != "Baseline")] | length' sample/mutants.out/outcomes.json)))
+	MUTATION_DIFF_SHARD="$k/2" sh "$root/helpers/mutation-diff.sh" sample/Cargo.toml HEAD^ .github/mutants-exempts 5 || survived=$((survived + 1))
+	jq -r '.outcomes[].scenario | objects | .Mutant.name' sample/mutants.out/outcomes.json >>"$work/tested"
 done
-if [ "$tested" -ne "$mutants" ] || [ "$survived" -ne 1 ]; then
-	echo "mutation-diff selftest: two shards tested $tested of $mutants mutants (survivors reported: $survived)" >&2
+# The same mutants as an unsharded list, each once. Every one of the fixture's survives, so both fail.
+git -C sample diff --relative HEAD^ HEAD >"$work/whole.diff"
+(cd sample && "$root/helpers/cargo-mutants.sh" --list --json --in-diff "$work/whole.diff") | jq -r '.[].name' | sort >"$work/whole"
+sort "$work/tested" >"$work/tested.sorted"
+if ! cmp "$work/whole" "$work/tested.sorted" || [ "$(wc -l <"$work/whole")" -ne "$mutants" ] || [ "$survived" -ne 2 ]; then
+	cat "$work/whole" "$work/tested.sorted"
+	echo "mutation-diff selftest: the two shards are not the $mutants mutants, or only $survived of them failed" >&2
 	exit 1
 fi
 rc=0

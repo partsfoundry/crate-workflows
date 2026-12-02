@@ -41,12 +41,22 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
 	echo "mutation-diff plan: the base $base does not resolve; the check cannot guess the diff" >&2
 	exit 1
 }
-git -C "$root" diff --relative "$base" HEAD >"$work/pr.diff"
+# --text: an attribute that marks Rust as binary must not hide its lines from the diff.
+git -C "$root" diff --text --no-ext-diff --relative "$base" HEAD >"$work/pr.diff"
 "$helpers/cargo-mutants.sh" --list --json --in-diff "$work/pr.diff" >"$work/mutants.json"
-# cargo-mutants prints nothing for a diff with no Rust in it, and a list otherwise.
+# cargo-mutants prints nothing for a diff with no Rust in it, and a list otherwise, so nothing for a
+# diff that does touch Rust is a lister that failed quietly.
+if [ ! -s "$work/mutants.json" ] && grep -q '^+++ .*\.rs' "$work/pr.diff"; then
+	echo "mutation-diff plan: the diff changes Rust, and cargo-mutants listed nothing for it" >&2
+	exit 1
+fi
 mutants="$(jq -s 'add // [] | length' "$work/mutants.json")"
 shards=$(((mutants + per - 1) / per))
 [ "$shards" -le "$most" ] || shards="$most"
+if [ "$mutants" -gt 0 ] && [ "$shards" -lt 1 ]; then
+	echo "mutation-diff plan: $mutants mutants came to $shards shards" >&2
+	exit 1
+fi
 if [ "$mutants" -eq 0 ]; then
 	decision=none
 	echo "==> mutation-diff: the diff makes no mutants, so there is nothing to test"

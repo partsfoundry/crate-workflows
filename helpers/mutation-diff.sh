@@ -81,7 +81,7 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
 	echo "mutation-diff: the base $base does not resolve; the check cannot guess the diff" >&2
 	exit 1
 }
-git -C "$root" diff --relative "$base" HEAD >"$work/pr.diff"
+git -C "$root" diff --text --no-ext-diff --relative "$base" HEAD >"$work/pr.diff"
 rm -rf mutants.out mutants.out.old
 
 rc=0

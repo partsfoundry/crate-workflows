@@ -58,7 +58,7 @@ on:
       mutation-diff-mutants-per-shard:
         description: >-
           The most mutants one mutation-diff job tests before the changed lines are split over
-          another, up to 8 jobs. A crate whose mutants are slow to build or test lowers it, so a
+          another, up to 8 jobs, whose shares then grow past it. A crate whose mutants are slow to build or test lowers it, so a
           share ends well inside the 20-minute cap.
         type: number
         default: 32
