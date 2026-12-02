@@ -34,6 +34,11 @@ INHERITS_CALLER = {
         'compared-crates': 'files the crate\'s compared-crates issue with issues: write when the caller '
                            'grants it, and warns when it does not, without failing the run',
     },
+    'label.yml': {
+        'label': 'reruns the hold runs it failed with actions: write after it removes a needs-architect '
+                 'no rule supports; a caller on an older scaffold grants no such scope, so asking by '
+                 'name would fail its label run at startup',
+    },
     'mutation.yml': {
         'mutation-issue': 'files the crate\'s issue with issues: write when the caller grants it, '
                           'and warns when it does not, without failing the run',
