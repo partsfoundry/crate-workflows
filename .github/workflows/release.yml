@@ -252,6 +252,8 @@ jobs:
       # Only the publish = false path takes it: a crate that may be published rehearses with
       # `cargo publish --dry-run`, which fails on such a dependency as its real publish would.
       - name: package builds
+        env:
+          OWNER: ${{ github.repository_owner }}
         run: |
           set -e
           published=$(python3 "$RUNNER_TEMP"/crate-workflows/helpers/crate_info.py published "$MANIFEST" || true)
@@ -259,7 +261,7 @@ jobs:
             echo "publish = false: rehearsing with cargo package, which builds the same archive"
             patch="$RUNNER_TEMP/unpublished-siblings.toml"
             python3 "$RUNNER_TEMP"/crate-workflows/helpers/unpublished_siblings.py patch "$MANIFEST" \
-              "https://github.com/${{ github.repository_owner }}" "$patch"
+              "https://github.com/$OWNER" "$patch"
             config=()
             if [ -f "$patch" ]; then
               cat "$patch"

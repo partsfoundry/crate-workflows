@@ -12,8 +12,11 @@ of such a crate fails on `no matching package named ...` before it can check any
 `patch` writes OUT.toml, a cargo configuration file with one `[patch.crates-io]` entry for each
 direct dependency (of any kind) that
 
-- comes from a git repository under OWNER_URL (the calling repository's organization, so a third
-  party's git dependency is never stood in for), and
+- comes from a git repository under OWNER_URL (the calling repository's organization, written
+  `https://github.com/OWNER` and compared with the dependency's URL exactly, case included, so a
+  third party's git dependency is never stood in for; one from another owner is named in a notice
+  and left alone),
+- has a version requirement (one with none is not packaged as a git source at all), and
 - names a package crates.io does not have at all (404).
 
 Each entry points at the git repository and the exact commit `cargo metadata` resolved, so the
@@ -23,20 +26,25 @@ has is never patched, even at a version the git source is ahead of: the rehearsa
 crates.io as the real publish will, and fails if crates.io cannot satisfy it.
 
 What the patch leaves true: the packaged Cargo.toml still names the dependency by version only, the
-patched package must satisfy that version requirement (cargo refuses one that does not), and the
+patched package must satisfy that version requirement (cargo stops with an error when it does
+not), and the
 crate's own files, build and verification are the ones a real publish makes. What it cannot check
 until the dependency is published: that crates.io's archive of the dependency satisfies the
-requirement and builds with this crate. The packaged Cargo.lock records the git source in place of
+requirement and builds with this crate. That archive may differ from the pinned commit: it is
+whatever commit the dependency is published from, cut down to the files its own manifest
+includes. The packaged Cargo.lock records the git source in place of
 crates.io. A real publish needs the dependency published first.
 
-Any answer from crates.io other than 200 or 404 is a failure: guessing would either hide a missing
-release or stand in for one that exists.
+A rate limit (429), a server error or a network error is tried again twice, with a pause. Any
+other answer from crates.io than 200 or 404, or a third failure, is a failure: guessing would either
+hide a missing release or stand in for one that exists.
 """
 
 import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -44,16 +52,24 @@ API = 'https://crates.io/api/v1/crates/'
 AGENT = 'crate-workflows release rehearsal (https://github.com/partsfoundry/crate-workflows)'
 
 
-def crate_exists(name):
-    """True on 200, False on 404; anything else raises, because it answers nothing."""
+def crate_exists(name, attempts=3, pause_seconds=5):
+    """True on 200, False on 404. A 429, a 5xx or a network error is tried again, up to `attempts`
+    times; anything else, or the last failure, raises, because it answers nothing."""
     req = urllib.request.Request(API + name, headers={'User-Agent': AGENT})
-    try:
-        with urllib.request.urlopen(req, timeout=30):
-            return True
-    except urllib.error.HTTPError as e:
-        if e.code == 404:
-            return False
-        raise
+    for attempt in range(1, attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=30):
+                return True
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return False
+            if attempt == attempts or not (e.code == 429 or e.code >= 500):
+                raise
+        except urllib.error.URLError:
+            if attempt == attempts:
+                raise
+        time.sleep(pause_seconds * attempt)
+    raise RuntimeError('unreachable')
 
 
 def metadata(manifest):
@@ -71,30 +87,47 @@ def git_url(source):
     return rest.partition('?')[0], commit
 
 
-def plan(meta, manifest, owner_url, lookup=crate_exists):
-    """{package name: (url, commit)} for each direct git dependency under owner_url that is absent."""
+def plan(meta, manifest, owner_url, lookup=crate_exists, skipped=None):
+    """{package name: (url, commit)} for each direct git dependency under owner_url that is absent.
+
+    The commit is the one this crate's own dependency resolved to (its node in cargo's resolve), so
+    a sibling that another dependency pins at a different commit does not confuse it. A dependency
+    with no version requirement is left alone: `cargo package` drops it (a dev-dependency) or refuses
+    it. A versioned git dependency from another owner is named in `skipped`, when given, and left
+    for cargo to resolve against crates.io as before.
+    """
     here = os.path.realpath(manifest)
     root = next((p for p in meta['packages'] if os.path.realpath(p['manifest_path']) == here), None)
     if root is None:
         raise RuntimeError(f'{manifest} is not a package (a virtual workspace root names none)')
     prefix = owner_url.rstrip('/') + '/'
-    resolved = {}
-    for p in meta['packages']:
-        if (p.get('source') or '').startswith('git+'):
-            resolved.setdefault(p['name'], set()).add(git_url(p['source']))
+    by_id = {p['id']: p for p in meta['packages']}
+    node = next((n for n in (meta.get('resolve') or {}).get('nodes', []) if n['id'] == root['id']),
+                None)
+    if node is None:
+        raise RuntimeError(f'cargo metadata has no resolve node for {root["name"]}')
+    direct = [by_id[d['pkg']] for d in node.get('deps', []) if d['pkg'] in by_id]
     out = {}
+    answers = {}
     for dep in root['dependencies']:
         source = dep.get('source') or ''
-        if not source.startswith('git+'):
+        if not source.startswith('git+') or dep.get('req', '*') == '*':
             continue
         url, _ = git_url(source)
-        if not url.startswith(prefix):
-            continue
         name = dep['name']
-        found = {(u, c) for (u, c) in resolved.get(name, ()) if u == url and c}
+        if not url.startswith(prefix):
+            if skipped is not None:
+                skipped.append(f'{name} ({url})')
+            continue
+        found = {git_url(p['source']) for p in direct
+                 if p['name'] == name and (p.get('source') or '').startswith('git+')
+                 and git_url(p['source'])[0] == url}
+        found = {(u, c) for (u, c) in found if c}
         if len(found) != 1:
             raise RuntimeError(f'{name}: expected one resolved commit of {url}, found {sorted(found)}')
-        if lookup(name):
+        if name not in answers:
+            answers[name] = lookup(name)
+        if answers[name]:
             continue
         entry = found.pop()
         if out.get(name, entry) != entry:
@@ -125,21 +158,29 @@ def selftest():
     def sh(cwd, *args):
         subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True)
 
-    def git_crate(path, name, version):
+    def commit(path, message):
+        sh(path, 'git', 'add', '-A')
+        sh(path, 'git', '-c', 'user.name=selftest', '-c', 'user.email=selftest@example.invalid',
+           '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', message)
+        return subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=path, check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def git_crate(path, name, version, dependencies=''):
         os.makedirs(os.path.join(path, 'src'))
         with open(os.path.join(path, 'Cargo.toml'), 'w') as f:
             f.write(f'[package]\nname = "{name}"\nversion = "{version}"\nedition = "2021"\n'
                     'license = "MIT"\ndescription = "fixture"\n')
+            if dependencies:
+                f.write('\n[dependencies]\n' + dependencies)
         with open(os.path.join(path, 'src', 'lib.rs'), 'w') as f:
             f.write('pub fn sibling() -> u8 { 7 }\n')
         sh(path, 'git', 'init', '-q')
         sh(path, 'git', '-c', 'user.name=selftest', '-c', 'user.email=selftest@example.invalid',
            '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'empty')
-        sh(path, 'git', 'add', '-A')
-        sh(path, 'git', '-c', 'user.name=selftest', '-c', 'user.email=selftest@example.invalid',
-           '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'crate')
-        return subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=path, check=True, capture_output=True,
-                              text=True).stdout.strip()
+        return commit(path, 'crate')
+
+    def org_url(path):
+        return f'file://{path}'
 
     if shutil.which('cargo') is None or shutil.which('git') is None:
         print('unpublished_siblings selftest: FAILED (needs cargo and git on PATH)')
@@ -148,7 +189,16 @@ def selftest():
         org = os.path.join(d, 'org')
         other = os.path.join(d, 'other')
         sibling_rev = git_crate(os.path.join(org, 'sibling'), 'sibling', '0.2.0')
+        # A second commit of the sibling, which another dependency pins: the graph then holds the
+        # sibling at two commits, and only the crate's own one may be chosen.
+        with open(os.path.join(org, 'sibling', 'README'), 'w') as f:
+            f.write('later\n')
+        later_rev = commit(os.path.join(org, 'sibling'), 'later')
+        git_crate(os.path.join(org, 'middle'), 'middle', '0.3.0',
+                  f'sibling = {{ version = "0.2.0", git = "{org_url(org)}/sibling", rev = "{later_rev}" }}\n')
         git_crate(os.path.join(org, 'published_sibling'), 'published_sibling', '1.0.0')
+        git_crate(os.path.join(org, 'unversioned'), 'unversioned', '0.1.0')
+        tester_rev = git_crate(os.path.join(org, 'tester'), 'tester', '0.4.0')
         git_crate(os.path.join(other, 'stranger'), 'stranger', '0.1.0')
         crate = os.path.join(d, 'crate')
         os.makedirs(os.path.join(crate, 'src'))
@@ -157,8 +207,12 @@ def selftest():
             f.write('[package]\nname = "crate_under_test"\nversion = "0.1.0"\nedition = "2021"\n'
                     'license = "MIT"\ndescription = "fixture"\n\n[dependencies]\n'
                     f'sibling = {{ version = "0.2.0", git = "{owner}/sibling", rev = "{sibling_rev}" }}\n'
+                    f'middle = {{ version = "0.3.0", git = "{owner}/middle" }}\n'
                     f'published_sibling = {{ version = "1.0.0", git = "{owner}/published_sibling" }}\n'
-                    f'stranger = {{ version = "0.1.0", git = "file://{other}/stranger" }}\n')
+                    f'stranger = {{ version = "0.1.0", git = "file://{other}/stranger" }}\n'
+                    '\n[dev-dependencies]\n'
+                    f'unversioned = {{ git = "{owner}/unversioned" }}\n'
+                    f'renamed = {{ package = "tester", version = "0.4.0", git = "{owner}/tester" }}\n')
         with open(os.path.join(crate, 'src', 'lib.rs'), 'w') as f:
             f.write('pub fn seven() -> u8 { sibling::sibling() }\n')
         manifest = os.path.join(crate, 'Cargo.toml')
@@ -168,16 +222,24 @@ def selftest():
         def registry(name):
             asked.append(name)
             return name == 'published_sibling'
-        patches = plan(meta, manifest, owner, lookup=registry)
-        check('only the absent sibling is patched, at its resolved commit', patches,
-              {'sibling': (f'{owner}/sibling', sibling_rev)})
-        check('crates.io is asked only about the organization\'s crates', sorted(asked),
-              ['published_sibling', 'sibling'])
+        skipped = []
+        patches = plan(meta, manifest, owner, lookup=registry, skipped=skipped)
+        middle_rev = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=os.path.join(org, 'middle'),
+                                    check=True, capture_output=True, text=True).stdout.strip()
+        check('the absent siblings are patched, each at the commit the crate itself resolved '
+              '(not the one another dependency pins), and a renamed dev-dependency by its package',
+              patches, {'sibling': (f'{owner}/sibling', sibling_rev),
+                        'middle': (f'{owner}/middle', middle_rev),
+                        'tester': (f'{owner}/tester', tester_rev)})
+        check('crates.io is asked once per versioned crate of the organization', sorted(asked),
+              ['middle', 'published_sibling', 'sibling', 'tester'])
+        check('a versioned git dependency of another owner is named', skipped,
+              [f'stranger (file://{other}/stranger)'])
         check('a trailing slash on the owner changes nothing',
               plan(meta, manifest, owner + '/', lookup=registry), patches)
         check('another owner patches nothing', plan(meta, manifest, f'file://{d}/elsewhere',
                                                     lookup=registry), {})
-        check('the rendered file', render(patches),
+        check('the rendered file', render({'sibling': patches['sibling']}),
               f'[patch.crates-io]\nsibling = {{ git = "{owner}/sibling", rev = "{sibling_rev}" }}\n')
 
         def broken(_):
@@ -204,7 +266,8 @@ def selftest():
         run = subprocess.run(['cargo', 'package', '--offline', '--manifest-path', manifest,
                               '--target-dir', os.path.join(d, 'target')],
                              capture_output=True, text=True, check=False)
-        check('without the patch the rehearsal finds no sibling', run.returncode != 0, True)
+        check('without the patch the rehearsal finds no sibling',
+              run.returncode != 0 and 'no matching package named `sibling`' in run.stderr, True)
         run = subprocess.run(['cargo', 'package', '--offline', '--config', config, '--manifest-path',
                               manifest, '--target-dir', os.path.join(d, 'target')],
                              capture_output=True, text=True, check=False)
@@ -215,9 +278,9 @@ def selftest():
             packaged = os.path.join(d, 'target', 'package', 'crate_under_test-0.1.0', 'Cargo.toml')
             with open(packaged) as f:
                 text = f.read()
-            check('the packaged manifest names the version', '[dependencies.sibling]\nversion = "0.2.0"'
-                  in text, True)
-            check('the packaged manifest names no git source', 'git' in text, False)
+            table = text.partition('[dependencies.sibling]\n')[2].partition('\n[')[0].strip()
+            check('the packaged manifest names the sibling by version only', table,
+                  'version = "0.2.0"')
     print('unpublished_siblings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -229,11 +292,15 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     manifest, owner_url, out = argv[2], argv[3], argv[4]
+    skipped = []
     try:
-        patches = plan(metadata(manifest), manifest, owner_url)
+        patches = plan(metadata(manifest), manifest, owner_url, skipped=skipped)
     except Exception as e:  # noqa: BLE001 (any failure to look is one failure to report)
         print(f'unpublished_siblings: {e}; not guessing', file=sys.stderr)
         return 1
+    for entry in skipped:
+        print(f'::notice::{entry} is a git dependency from outside {owner_url}; the rehearsal leaves '
+              'it to crates.io.')
     if not patches:
         print('==> every git dependency of the organization is on crates.io, or there is none')
         return 0
