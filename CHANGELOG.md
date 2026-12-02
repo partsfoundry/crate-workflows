@@ -15,7 +15,7 @@ Nothing yet.
 - `check` holds the badge pair to the publish state.
 - A repository's description is its Cargo.toml `description`; a crate without one fails. A
   `descriptions` entry overrides it and serves a virtual workspace. `apply-settings --cargo-toml
-  PATH` serves a repository with no default branch yet. Until `apply-settings` runs once, `settings
+  PATH` serves a repository without a default branch. Until `apply-settings` runs once, `settings
   drift` is red.
 - `release` declares `CRATES_IO_FIRST_PUBLISH_TOKEN`, which callers pass for a first publish.
 - `release / tag` keeps its own earlier tag at this commit and publishes a version crates.io lacks.
