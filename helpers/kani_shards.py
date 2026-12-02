@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""One shard of a crate's Kani harnesses, so a crate with slow proofs keeps each job short.
+
+    python3 kani_shards.py matrix --shards N                            # [1,...,N], for a job matrix
+    python3 kani_shards.py run --shard K --shards N --manifest-path Cargo.toml --kani-args "..."
+    python3 kani_shards.py --selftest
+
+`run` asks Kani for the harnesses (`cargo kani list --format json`, in the manifest's directory), so
+an imported attribute, a contract harness or one behind a `cfg` is counted as Kani counts it. Every
+shard computes the same assignment from that list and runs its own part with `--exact --harness
+<name>` once per harness. The run is green only when Kani exits 0 and its closing line says it
+verified exactly as many harnesses as the shard asked for, with no failure.
+
+`cargo kani list` takes none of the arguments that choose harnesses, so with more than one shard
+`--kani-args` may hold only `--jobs`, `-j` and `--output-format`. Anything else (`--tests`,
+`--workspace`, a feature) could make the run and the list disagree, and is refused. A crate that
+needs one keeps `kani-shards: 1`, which runs `cargo kani` once and does not use this file.
+
+Shards are balanced by the measured seconds in `.github/kani-harness-seconds` beside the manifest,
+one line per harness, `<harness> <seconds>` (`#` starts a comment). The longest harness goes first,
+each to the shard with the fewest seconds so far, then the fewest harnesses, then the lowest number.
+A harness without a line counts as 0 seconds, so no file means round-robin. A line naming no
+harness, a malformed line or a second line for one harness fails: a stale timing is a record that
+lies. More shards than harnesses fails, since some shard would run nothing, and so do two harnesses
+of one name, since `--exact` cannot tell them apart.
+
+Name: provisional, like every name here.
+"""
+
+import argparse
+import json
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from falsify import VERDICT  # noqa: E402
+
+SECONDS_FILE = '.github/kani-harness-seconds'
+
+
+def listed(text):
+    """[harness] in a `cargo kani list` JSON document, sorted, contract harnesses included."""
+    doc = json.loads(text)
+    names = [h for kind in ('standard-harnesses', 'contract-harnesses')
+             for hs in doc[kind].values() for h in hs]
+    total = doc.get('totals', {})
+    said = total.get('standard-harnesses', 0) + total.get('contract-harnesses', 0)
+    if said != len(names):
+        raise ValueError(f'cargo kani list names {len(names)} harness(es) but totals {said}')
+    return sorted(names)
+
+
+def refused_args(args):
+    """The first of args that could change which harnesses a run covers, or None."""
+    rest = list(args)
+    while rest:
+        a = rest.pop(0)
+        if a in ('--jobs', '-j'):
+            # Kani takes `-j` with no number, so only a number is its value.
+            if rest and rest[0].isdecimal():
+                rest.pop(0)
+        elif a == '--output-format':
+            if not rest or rest.pop(0).startswith('-'):
+                return a
+        elif not a.startswith(('--jobs=', '--output-format=')):
+            return a
+    return None
+
+
+def read_seconds(text, names):
+    """({harness: seconds}, [finding]) from a seconds file's text, judged against names."""
+    seconds, findings = {}, []
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.split('#', 1)[0].strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) != 2 or not parts[1].isdecimal():
+            findings.append(f'{SECONDS_FILE}:{n}: want `<harness> <seconds>`, got {raw.strip()!r}')
+        elif parts[0] not in names:
+            findings.append(f'{SECONDS_FILE}:{n}: {parts[0]} is no harness Kani lists; '
+                            f'remove the line or fix the name')
+        elif parts[0] in seconds:
+            findings.append(f'{SECONDS_FILE}:{n}: {parts[0]} has a line already')
+        else:
+            seconds[parts[0]] = int(parts[1])
+    return seconds, findings
+
+
+def assign(names, seconds, n):
+    """[[name]] for n shards: longest first, each to the lightest shard."""
+    load = [(0, 0)] * n
+    shards = [[] for _ in range(n)]
+    for name in sorted(names, key=lambda h: (-seconds.get(h, 0), h)):
+        k = min(range(n), key=lambda s: (load[s], s))
+        shards[k].append(name)
+        load[k] = (load[k][0] + seconds.get(name, 0), load[k][1] + 1)
+    return [sorted(s) for s in shards]
+
+
+def plan(names, n, seconds_text):
+    """(shards, [finding])."""
+    if len(set(names)) != len(names):
+        twice = sorted({h for h in names if names.count(h) > 1})
+        return None, [f'kani_shards: {", ".join(twice)} names more than one harness']
+    if n > len(names):
+        return None, [f'kani_shards: {n} shards for {len(names)} harness(es); a shard would run none']
+    seconds, findings = read_seconds(seconds_text, set(names))
+    if findings:
+        return None, findings
+    return assign(names, seconds, n), []
+
+
+def verified_all(output, want):
+    """The reason the run's output does not show exactly want harnesses verified, or None."""
+    m = VERDICT.search(output)
+    if m is None:
+        return 'Kani printed no closing line'
+    if tuple(map(int, m.groups())) != (want, 0, want):
+        return f'Kani closed with {m.group(0)!r}; the shard asked for {want}'
+    return None
+
+
+def run(manifest, shard, n, kani_args, cargo='cargo'):
+    extra = shlex.split(kani_args)
+    bad = refused_args(extra)
+    if bad is not None:
+        print(f'kani_shards: {bad} in kani-args may change which harnesses run, and '
+              f'`cargo kani list` cannot follow it; use kani-shards: 1', file=sys.stderr)
+        return 1
+    root = Path(manifest).resolve().parent
+    out = root / 'kani-list.json'
+    out.unlink(missing_ok=True)
+    subprocess.run([cargo, 'kani', 'list', '--format', 'json'], cwd=root, check=True)
+    names = listed(out.read_text())
+    out.unlink()
+    path = root / SECONDS_FILE
+    shards, findings = plan(names, n, path.read_text() if path.is_file() else '')
+    for f in findings:
+        print(f, file=sys.stderr)
+    if findings:
+        return 1
+    mine = shards[shard - 1]
+    print(f'==> kani shard {shard} of {n}: {len(mine)} of {len(names)} harness(es): '
+          + ', '.join(mine), flush=True)
+    command = [cargo, 'kani', *extra, '--exact', *(a for h in mine for a in ('--harness', h))]
+    seen = []
+    with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors='replace') as p:
+        for line in p.stdout:
+            print(line, end='', flush=True)
+            seen.append(line)
+    if p.returncode != 0:
+        return 1
+    why = verified_all(''.join(seen), len(mine))
+    if why is not None:
+        print(f'kani_shards: {why}', file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv):
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    sub = ap.add_subparsers(dest='action', required=True)
+    for name in ('matrix', 'run'):
+        p = sub.add_parser(name)
+        p.add_argument('--shards', type=int, required=True)
+        if name == 'run':
+            p.add_argument('--shard', type=int, required=True)
+            p.add_argument('--manifest-path', default='Cargo.toml')
+            p.add_argument('--kani-args', default='')
+    args = ap.parse_args(argv[1:])
+    if args.shards < 1 or not 1 <= getattr(args, 'shard', 1) <= args.shards:
+        print('kani_shards: want --shards above zero and --shard from 1 to it', file=sys.stderr)
+        return 1
+    if args.action == 'matrix':
+        print(json.dumps(list(range(1, args.shards + 1)), separators=(',', ':')))
+        return 0
+    return run(args.manifest_path, args.shard, args.shards, args.kani_args)
+
+
+# Stands in for cargo in the selftest: `list` writes LIST; a run writes its arguments to ran.txt and
+# closes with the harness count plus DRIFT.
+FAKE_CARGO = '''#!/usr/bin/env python3
+import os, sys
+if sys.argv[2] == 'list':
+    open('kani-list.json', 'w').write(open('list.json').read())
+    sys.exit(0)
+open('ran.txt', 'a').write(' '.join(sys.argv[1:]) + '\\n')
+n = sys.argv.count('--harness') + int(open('drift').read())
+print(f'Complete - {n} successfully verified harnesses, 0 failures, {n} total.')
+sys.exit(int(open('exit').read()))
+'''
+
+
+def selftest():
+    import contextlib
+    import io
+    import tempfile
+    ok = True
+
+    def expect(label, got, want):
+        nonlocal ok
+        if got != want:
+            ok = False
+            print(f'FAIL {label}: got {got!r} want {want!r}', file=sys.stderr)
+
+    def finding(label, names, n, text, fragment):
+        shards, findings = plan(names, n, text)
+        expect(label, shards is None and len(findings) == 1 and fragment in findings[0], True)
+
+    names = ['a', 'b', 'c', 'd', 'top']
+    expect('no timings: round-robin', plan(names, 2, ''), ([['a', 'c', 'top'], ['b', 'd']], []))
+    timings = 'a 400  # the slow one\nb 300\nc 250\n\n# note\ntop 10\n'
+    expect('timings balance', plan(names, 2, timings), ([['a', 'd', 'top'], ['b', 'c']], []))
+    for n in range(1, 6):
+        shards, _ = plan(names, n, timings)
+        expect(f'{n} shards cover each harness once', sorted(sum(shards, [])), names)
+        expect(f'{n} shards: none empty', all(shards), True)
+    finding('stale line', names, 2, 'gone 5\n', 'no harness')
+    finding('second line', names, 2, 'a 5\na 6\n', 'already')
+    finding('malformed line', names, 2, 'a five\n', 'want')
+    finding('superscript digit', names, 2, 'a ²\n', 'want')
+    finding('more shards than harnesses', names, 6, '', 'would run none')
+    finding('one name twice', ['a', 'a', 'b'], 2, '', 'more than one')
+
+    for args, want in (('', None), ('--jobs 2 --output-format=terse', None), ('-j 4', None),
+                       ('--jobs=2 --output-format terse', None), ('--tests', '--tests'),
+                       ('--jobs 2 --workspace', '--workspace'), ('--harness x', '--harness'),
+                       ('--features f', '--features'), ('-p m', '-p'),
+                       ('-j --tests', '--tests'), ('--jobs --workspace', '--workspace'),
+                       ('-j', None), ('--output-format --tests', '--output-format')):
+        expect(f'kani-args {args!r}', refused_args(shlex.split(args)), want)
+
+    good = 'Complete - 3 successfully verified harnesses, 0 failures, 3 total.'
+    expect('verdict matches', verified_all(good, 3), None)
+    expect('verdict short', verified_all(good, 4) is None, False)
+    expect('verdict absent', verified_all('', 3) is None, False)
+
+    doc = {'standard-harnesses': {'src/p.rs': ['p::b', 'p::a']},
+           'contract-harnesses': {'src/q.rs': ['q::c']},
+           'totals': {'standard-harnesses': 2, 'contract-harnesses': 1}}
+    expect('list: contracts included', listed(json.dumps(doc)), ['p::a', 'p::b', 'q::c'])
+    doc['totals']['standard-harnesses'] = 3
+    try:
+        listed(json.dumps(doc))
+        expect('list: totals disagree', 'accepted', 'refused')
+    except ValueError:
+        pass
+    doc['totals']['standard-harnesses'] = 2
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        cargo = root / 'fake-cargo'
+        cargo.write_text(FAKE_CARGO)
+        cargo.chmod(0o755)
+        (root / 'list.json').write_text(json.dumps(doc))
+
+        def go(shard, args='--jobs 2', drift=0, code=0):
+            (root / 'drift').write_text(str(drift))
+            (root / 'exit').write_text(str(code))
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return run(root / 'Cargo.toml', shard, 2, args, str(cargo))
+
+        expect('run: both shards green', (go(1), go(2)), (0, 0))
+        expect('run: the commands', (root / 'ran.txt').read_text().splitlines(),
+               ['kani --jobs 2 --exact --harness p::a --harness q::c',
+                'kani --jobs 2 --exact --harness p::b'])
+        expect('run: one fewer verified is red', go(1, drift=-1), 1)
+        expect('run: a failing Kani is red', go(1, code=1), 1)
+        expect('run: a refused argument is red', go(1, args='--tests'), 1)
+        (root / '.github').mkdir()
+        (root / SECONDS_FILE).write_text('gone 5\n')
+        expect('run: the seconds file beside the manifest is read', go(1), 1)
+
+    with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
+        expect('matrix', main(['', 'matrix', '--shards', '3']), 0)
+        expect('matrix: zero refused', main(['', 'matrix', '--shards', '0']), 1)
+        expect('run: shard past the last', main(['', 'run', '--shards', '2', '--shard', '3']), 1)
+    expect('matrix text', out.getvalue(), '[1,2,3]\n')
+
+    print('kani_shards selftest: ' + ('ok' if ok else 'FAILED'))
+    return 0 if ok else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
