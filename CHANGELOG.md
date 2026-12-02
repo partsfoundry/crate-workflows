@@ -7,7 +7,9 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
-Nothing yet.
+- The `needs-architect` dependency rule reads `[target.*]` dependency tables and the
+  `dev_dependencies` and `build_dependencies` spellings; a dependency added there no longer passes
+  without the label.
 
 ## v14 (2026-12-02)
 
