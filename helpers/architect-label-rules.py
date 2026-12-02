@@ -18,7 +18,8 @@ manifest and is skipped.
 
 Every dependency table counts: `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`
 (with the underscore spellings cargo reads before edition 2024), the same three under each
-`[target.'cfg(...)']` or `[target.<triple>]`, and `[workspace.dependencies]`.
+`[target.'cfg(...)']` or `[target.<triple>]`, and `[workspace.dependencies]`. `[patch]` and
+`[replace]` change where a package comes from, not which packages the graph has, and are not read.
 
 A dependency is new when its package is absent from the base's graph. The package is the name
 cargo resolves: the `package =` of a renamed dependency, else its key. A change of version
@@ -51,8 +52,9 @@ import subprocess
 import sys
 import tomllib
 
-# The dependency tables of one table of a manifest. Cargo still reads the underscore spellings
-# before edition 2024, so they count too.
+# The keys that name a dependency table, at the top level of a manifest or under one
+# `[target.<...>]`. Cargo still reads the underscore spellings before edition 2024, so they count
+# too.
 DEPENDENCY_KEYS = ('dependencies', 'dev-dependencies', 'build-dependencies',
                    'dev_dependencies', 'build_dependencies')
 
@@ -150,7 +152,10 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None):
                 continue
             if fuzz and fuzz_approved(table, name, spec, path, crate_name):
                 continue
-            req = spec if isinstance(spec, str) else (spec or {}).get('version', '*')
+            if isinstance(spec, str):
+                req = spec
+            else:
+                req = spec.get('version', '*') if isinstance(spec, dict) else '*'
             package = spec.get('package') if isinstance(spec, dict) else None
             out.add(Dependency(name, req, package if isinstance(package, str) else name))
     return out
@@ -358,14 +363,27 @@ trybuild = "1"
            new_dependencies(manifest_deps('[dependencies]\nlog = "0.4"\n', 'a/Cargo.toml'),
                             manifest_deps('[dependencies]\nlog = "0.4.1"\n', 'b/Cargo.toml')), [])
 
-    for table in ("target.'cfg(unix)'.dependencies", "target.'cfg(unix)'.dev-dependencies",
-                  "target.'cfg(unix)'.build-dependencies", 'target.x86_64-unknown-none.dependencies',
+    unix = "target.'cfg(unix)'"
+    for table in (f'{unix}.dependencies', f'{unix}.dev-dependencies', f'{unix}.build-dependencies',
+                  f'{unix}.dev_dependencies', f'{unix}.build_dependencies',
+                  'target.x86_64-unknown-none.dependencies',
+                  'target.x86_64-unknown-none.dev-dependencies',
                   'dev_dependencies', 'build_dependencies'):
         expect(f'a dependency in [{table}] is read', new('', f'[{table}]\nlog = "0.4"\n'),
                ['dependency: Cargo.toml: log 0.4'])
     expect('a package the base has only under a target is present',
-           new("[target.'cfg(unix)'.dependencies]\nlog = \"0.4\"\n", '[dependencies]\nlog = "0.4"\n'),
-           [])
+           new(f'[{unix}.dependencies]\nlog = "0.4"\n', '[dependencies]\nlog = "0.4"\n'), [])
+    for odd in ('target = "x"\n', '[target]\nfoo = 3\n', f'[{unix}]\ndependencies = "x"\n',
+                'workspace = 1\n', '[workspace]\ndependencies = 2\n'):
+        expect(f'an odd shape reads as no table: {odd!r}', manifest_deps(odd, 'Cargo.toml'), set())
+    expect('a dependency that is neither a string nor a table still counts',
+           new('', '[dependencies]\nlog = true\n'), ['dependency: Cargo.toml: log *'])
+    expect('the crate under test under a target of a fuzz crate fires', manifest_deps(
+        fuzz_head + f'[{unix}.dependencies]\nc = {{ path = ".." }}\n',
+        'fuzz/Cargo.toml', crate_name='c'), {('c', '*')})
+    expect('libfuzzer-sys in [dev_dependencies] of a fuzz crate fires', manifest_deps(
+        fuzz_head + '[dev_dependencies]\nlibfuzzer-sys = "0.4"\n',
+        'fuzz/Cargo.toml', crate_name='c'), {('libfuzzer-sys', '0.4')})
     expect('libfuzzer-sys under a target of a fuzz crate fires', manifest_deps(
         fuzz_head + "[target.'cfg(unix)'.dependencies]\nlibfuzzer-sys = \"0.4\"\n",
         'fuzz/Cargo.toml', crate_name='c'), {('libfuzzer-sys', '0.4')})
@@ -393,6 +411,10 @@ def main(argv):
         found = run(args.base_rev, sys.stdin.read())
     except subprocess.CalledProcessError as e:
         print(f'architect-label-rules: git failed: {e.stderr}', file=sys.stderr)
+        return 3
+    except Exception:  # a crash goes to a person (3), never reads as "nothing fired" (1)
+        import traceback
+        traceback.print_exc()
         return 3
     for f in found:
         print(f)
