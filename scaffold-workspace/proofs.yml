@@ -5,6 +5,9 @@ on:
   # The push on main is what the release gate reads.
   push:
     branches: [main]
+  # For a push event GitHub lost: a dispatch on main runs the same jobs at the same commit, and the
+  # release gate accepts it there and on no other branch.
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
