@@ -21,6 +21,9 @@ call that sits more than one release behind, or behind a release older than 7 da
   without the label.
 - `check` takes `mutation-diff-test-tool` (`cargo` or `nextest`); `mutation-diff` builds without
   debug information and times a mutant out at three times the unmutated test pass (20 seconds at least).
+- `mutation-diff` splits a diff's mutants over up to 8 jobs of `mutation-diff-mutants-per-shard`
+  (default 32) each, every one with the 20-minute cap. `check / mutation-diff` is now the verdict over
+  the plan and the shards; its name and the required check are unchanged.
 - `proofs` takes `kani-shards` (default 1): the Kani harnesses split across that many jobs, balanced
   by the measured seconds in `.github/kani-harness-seconds` beside the manifest. Above 1, `kani-args`
   may hold only `--jobs`, `-j` and `--output-format`. `proofs / kani` is now the verdict over the

@@ -16,6 +16,11 @@
 # broken run, from a run whose log shows nextest; and a test tool that is neither, which must be
 # refused.
 #
+# Then the shards: helpers/mutation-diff-plan.sh on a diff with mutants (as many shards as it needs,
+# and no more than the most it may have) and on one without, and through cargo-mutants each of the
+# untested function's shards, whose mutants together must be the plan's count, and a shard with no
+# mutant, which must be refused. helpers/mutation-diff-verdict.sh must pass its three cases only.
+#
 # Then the cap, reached on purpose and not by runner speed: a stand-in `cargo` on PATH sleeps far
 # past a cap of about a second, so `timeout` always ends the run, and a stand-in `gh` on PATH
 # answers the Actions API reads `mutation_plan.py verify` makes. Its one green run of mutation.yml
@@ -82,6 +87,79 @@ export MUTATION_DIFF_TEST_TOOL=other
 printf '\nOne more line.\n' >>sample/README.md
 case_of "an unknown test tool" 1
 unset MUTATION_DIFF_TEST_TOOL
+plan_case() {
+	# $1 = label, $2 = mutants per shard, $3 = most shards, $4 = the decision; leaves $shards, $list.
+	GITHUB_OUTPUT="$work/plan" sh "$root/helpers/mutation-diff-plan.sh" sample/Cargo.toml HEAD^ "$2" "$3"
+	got="$(sed -n 's/^decision=//p' "$work/plan")"
+	shards="$(sed -n 's/^count=//p' "$work/plan")"
+	list="$(sed -n 's/^shards=//p' "$work/plan")"
+	rm "$work/plan"
+	if [ "$got" != "$4" ]; then
+		echo "mutation-diff selftest: $1 decided '$got', want $4" >&2
+		exit 1
+	fi
+	echo "==> mutation-diff selftest: $1 decided $got with $shards shard(s)"
+}
+printf '\nOne more line.\n' >>sample/README.md
+git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: no Rust"
+plan_case "the plan of a diff with no Rust" 1 8 none
+git reset -q --hard HEAD^
+git apply "$root/fixtures/mutation-diff/untested.patch"
+git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: untested"
+plan_case "the plan at one mutant a shard" 1 100 shards
+mutants="$shards"
+[ "$list" = '[0,1]' ] || [ "$mutants" -ne 2 ] || exit 1
+plan_case "the plan at its most shards" 1 1 shards
+if [ "$mutants" -lt 2 ] || [ "$shards" -ne 1 ] || [ "$list" != '[0]' ]; then
+	echo "mutation-diff selftest: $mutants mutants planned as $shards shards, $list" >&2
+	exit 1
+fi
+plan_case "the plan at one more than a shard holds" "$((mutants - 1))" 8 shards
+[ "$shards" -eq 2 ] || exit 1
+plan_case "the plan of a full shard" "$mutants" 8 shards
+[ "$shards" -eq 1 ] || exit 1
+for figure in 0 -1 x ''; do
+	sh "$root/helpers/mutation-diff-plan.sh" sample/Cargo.toml HEAD^ "$figure" 2>/dev/null && {
+		echo "mutation-diff selftest: the plan took '$figure' mutants a shard" >&2
+		exit 1
+	}
+done
+tested=0
+survived=0
+for k in 0 1; do
+	MUTATION_DIFF_SHARD="$k/2" sh "$root/helpers/mutation-diff.sh" sample/Cargo.toml HEAD^ .github/mutants-exempts 5 || survived=1
+	tested=$((tested + $(jq '[.outcomes[] | select(.scenario != "Baseline")] | length' sample/mutants.out/outcomes.json)))
+done
+if [ "$tested" -ne "$mutants" ] || [ "$survived" -ne 1 ]; then
+	echo "mutation-diff selftest: two shards tested $tested of $mutants mutants (survivors reported: $survived)" >&2
+	exit 1
+fi
+rc=0
+MUTATION_DIFF_SHARD="$mutants/$((mutants + 1))" sh "$root/helpers/mutation-diff.sh" sample/Cargo.toml HEAD^ .github/mutants-exempts 5 >"$work/out" 2>&1 || rc=$?
+cat "$work/out"
+if [ "$rc" -eq 0 ] || ! grep -q 'tested no mutant' "$work/out"; then
+	echo "mutation-diff selftest: a shard with no mutant exited $rc" >&2
+	exit 1
+fi
+git reset -q --hard HEAD^
+echo "==> mutation-diff selftest: the shards tested every mutant once, and an empty one was refused"
+for plan in success failure cancelled skipped; do
+	for decision in shards none exempt ''; do
+		for result in success failure cancelled skipped; do
+			want=1
+			case "$plan/$decision/$result" in
+			success/shards/success | success/none/skipped | success/exempt/skipped) want=0 ;;
+			esac
+			rc=0
+			sh "$root/helpers/mutation-diff-verdict.sh" "$plan" "$decision" "$result" 2 >/dev/null || rc=$?
+			if [ "$rc" -ne "$want" ]; then
+				echo "mutation-diff selftest: the verdict on $plan/$decision/$result exited $rc, want $want" >&2
+				exit 1
+			fi
+		done
+	done
+done
+echo "==> mutation-diff selftest: the verdict passes its three cases only"
 # The stand-in answers only the two reads verify makes; any other read is an error, so a change in
 # what the helper asks is red here rather than silently unanswered.
 mkdir -p "$work/bin"

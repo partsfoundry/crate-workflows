@@ -62,11 +62,11 @@ for order in '[.red, .green]' '[.green, .red]'; do
 	}
 done
 
-# A dispatch off main must fail mutation-diff, since GitHub counts a skipped required check as passed.
+# A dispatch off main must fail the mutation-diff verdict, since GitHub counts a skipped required check as passed.
 python3 - <<'PYTHON'
 import pathlib, re
 text = pathlib.Path("../.github/workflows/check.yml").read_text()
-job = re.search(r"\n  mutation-diff:\n(.*?)(?=\n  [a-z-]+:\n|\Z)", text, re.S).group(1)
+job = re.search(r"\n  mutation-diff-verdict:\n(.*?)(?=\n  [a-z-]+:\n|\Z)", text, re.S).group(1)
 assert "(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')" in job
 assert re.search(r"if: github.event_name == 'workflow_dispatch'\n\s+run: \|\n.*\n\s+exit 1\n", job)
 assert re.search(

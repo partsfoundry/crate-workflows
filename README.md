@@ -29,9 +29,9 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 
 Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
 `targets` (space-separated bare-metal targets, default none), `toolchain`
-(`stable`), `coverage-floor` (85). `check.yml` takes `exclude-features` (all-features clippy skips them; default none), `mutation-diff-test-tool` (`cargo`) and `allow-unpublished` for
+(`stable`), `coverage-floor` (85). `check.yml` takes `exclude-features` (all-features clippy skips them; default none), `mutation-diff-test-tool` (`cargo`), `mutation-diff-mutants-per-shard` (32) and `allow-unpublished` for
 fixture crates with `publish = false`. `proofs.yml` takes `kani-args`, `kani-shards` (1), `loom-max-preemptions` and `harnesses-per-shard` (3).
-`weekly.yml` takes `caller-checks` (settings drift, stranger, the compared-crates issue; off in the selftest). `mutation.yml` takes `mutants-per-shard` (default 200), `max-parallel` (default 2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (opt-in, default false), `seconds-per-target` (default 300) and `total-seconds` (default
+`weekly.yml` takes `caller-checks` (settings drift, stranger, the compared-crates issue; off in the selftest). `mutation.yml` takes `mutants-per-shard` (200), `max-parallel` (2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (default false), `seconds-per-target` (default 300) and `total-seconds` (default
 1,200). `release.yml` takes `version` (required, e.g. `0.1.0`) and `dry-run`
 (default true).
 
@@ -166,7 +166,7 @@ hand, with no credential, and publishes nothing.
 | coverage, 85% per file | cargo-llvm-cov, per-file floor; the caller's `.github/coverage-exemptions` names a file from the repository root with its figure and reason after a `#`, and an entry for a file at the floor or not in the report fails | `check / coverage` |
 | fuzz (cargo-fuzz) | nightly, weekly, a bounded time per target, only when the caller opts in; see below | `fuzz / fuzz` |
 | Miri, weekly | `cargo +nightly miri test` | `weekly / miri` |
-| mutation | cargo-mutants on a pull request's changed lines (20-minute cap; a reached cap fails unless `mutation.yml` has a green run at the pull request's head commit, which `gh workflow run mutation.yml -R <owner>/<name> --ref <branch>` dispatches; a pull request the caller's own app opens from `mutation-diff-exempt-branch-prefix`, named by `mutation-diff-exempt-author`, passes without mutating), and weekly over every mutant in shards; a survivor or a timeout fails unless `.github/mutants-exempts` lists it with a reason | `check / mutation-diff`, `mutation / mutation` |
+| mutation | cargo-mutants on a pull request's changed lines (up to 8 shards, 20-minute cap each; a reached cap fails unless `mutation.yml` has a green run at the pull request's head commit, which `gh workflow run mutation.yml -R <owner>/<name> --ref <branch>` dispatches; a pull request the caller's own app opens from `mutation-diff-exempt-branch-prefix`, named by `mutation-diff-exempt-author`, passes without mutating), and weekly over every mutant in shards; a survivor or a timeout fails unless `.github/mutants-exempts` lists it with a reason | `check / mutation-diff`, `mutation / mutation` |
 | `script/verify` (Kani) | `cargo kani` at the version in `.kani-version`, on every pull request; with `kani-shards` above 1, split across that many jobs by the seconds in `.github/kani-harness-seconds` (`helpers/kani_shards.py`; `kani-args` may then hold only `--jobs`, `-j` and `--output-format`), which the `kani` verdict judges together | `proofs / kani` |
 | falsification sweep | every patch applied with `-p1` must turn its harness red at its own assertion; the form check (every harness carries a patch or a reason) runs once in `falsify-plan`, and the replays run in ceil(replayable records / `harnesses-per-shard`) shards, round-robin in file order, which the `falsify` verdict judges together | `proofs / falsify` |
 | kani-reach | dropped: a dispatch-only measurement of nife's reach | |
