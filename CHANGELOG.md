@@ -7,18 +7,21 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
-- `release / rehearse` of a `publish = false` crate stands in for a dependency of the same
-  organization that crates.io lacks, from its git commit; the first publish still goes dependency
-  first.
+Nothing yet.
+
+## v13 (2026-12-01)
+
 - `docs/compared-crates.toml` and its weekly issue; callers grant `issues: write`.
 - The semver rule follows a package renamed since its baseline tag.
 - `check` holds the badge pair to the publish state.
 - A repository's description is its Cargo.toml `description`; a crate without one fails. A
   `descriptions` entry overrides it and serves a virtual workspace.
-  `apply-settings --cargo-toml PATH` serves a repository with no default branch yet. Until
+  `apply-settings --cargo-toml PATH` serves a repository without a default branch. Until
   `apply-settings` runs once, `settings drift` is red.
 - `release` declares `CRATES_IO_FIRST_PUBLISH_TOKEN`, which callers pass for a first publish.
 - `release / tag` keeps its own earlier tag at this commit and publishes a version crates.io lacks.
+- The Kani lint shim gains `kani::assert`.
+- `mutation plan` lists a run's jobs at a smaller page size after an HTTP 5xx.
 
 ## v12 (2026-11-30)
 
