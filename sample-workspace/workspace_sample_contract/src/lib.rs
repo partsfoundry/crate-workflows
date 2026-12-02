@@ -38,3 +38,21 @@ mod tests {
         assert_eq!(saturating_add_percent(98, 1), 99);
     }
 }
+
+/// Doubles a percentage, wrapping; no test pins it.
+pub fn double_percent(a: u8) -> u8 {
+    a.wrapping_mul(2)
+}
+
+/// Triples a percentage, wrapping.
+pub fn triple_percent(a: u8) -> u8 {
+    a.wrapping_mul(3)
+}
+
+#[cfg(test)]
+mod triple_tests {
+    #[test]
+    fn triples() {
+        assert_eq!(super::triple_percent(2), 6);
+    }
+}

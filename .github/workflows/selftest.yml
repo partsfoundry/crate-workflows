@@ -115,6 +115,7 @@ jobs:
       manifest-path: sample-workspace/workspace_sample_contract/Cargo.toml
       # mutation-diff installs nextest here; its run on fixed diffs is the mutation-diff job below.
       mutation-diff-test-tool: nextest
+      mutation-diff-mutants-per-shard: 2
 
   check-fixture:
     name: selftest (check, workspace, unpublished crate)
