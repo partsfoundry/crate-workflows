@@ -225,19 +225,22 @@ def fingerprint(crate_dir, template_dir):
 
 
 GH_TRIES = 4
+# A failure that the same read a moment later does not repeat: an HTTP 5xx, or an HTTP/2 stream
+# the server reset mid-answer (`stream error: stream ID 1; CANCEL; received from peer`).
+TRANSIENT = re.compile(r'HTTP 5[0-9][0-9]|stream error: ')
 
 
 def gh_json(path, run=subprocess.run, sleep=time.sleep):
     """One API read. GitHub answers some reads of run and job listings with an HTTP 5xx that the
-    same read a moment later does not, so a 5xx is tried again, up to GH_TRIES times, 2, 4 and 8
-    seconds apart. Every failure prints gh's own message; any other failure, and the last 5xx,
-    raises CalledProcessError."""
+    same read a moment later does not, and sometimes resets the stream mid-answer, so a TRANSIENT
+    failure is tried again, up to GH_TRIES times, 2, 4 and 8 seconds apart. Every failure prints
+    gh's own message; any other failure, and the last transient one, raises CalledProcessError."""
     for attempt in range(1, GH_TRIES + 1):
         done = run(['gh', 'api', path], capture_output=True, text=True)
         if done.returncode == 0:
             return json.loads(done.stdout)
         message = done.stderr.strip()
-        server_error = re.search(r'HTTP 5[0-9][0-9]', message) is not None
+        server_error = TRANSIENT.search(message) is not None
         print('mutation_plan: gh api %s failed (try %d of %d): %s'
               % (path, attempt, GH_TRIES, message), file=sys.stderr)
         if not server_error or attempt == GH_TRIES:
@@ -252,14 +255,14 @@ JOBS_PAGE_SIZES = (50, 20, 10)
 def run_job_names(repository, run_id, fetch=gh_json):
     """Every job name of a run, page by page: one page of 100 missed the jobs past the hundredth.
     GitHub answers some runs with an HTTP 5xx at a large page size every time (a run of 119 jobs
-    fails at 50 and reads at 10), so a listing that fails with a 5xx starts over at the next
-    smaller size in JOBS_PAGE_SIZES, which keeps every page number and offset consistent: no job
-    is skipped or counted twice. Any other failure, and a 5xx at the smallest size, raises."""
+    fails at 50 and reads at 10), so a listing that fails with a TRANSIENT failure starts over at
+    the next smaller size in JOBS_PAGE_SIZES, which keeps every page number and offset consistent:
+    no job is skipped or counted twice. Any other failure, and one at the smallest size, raises."""
     for size in JOBS_PAGE_SIZES:
         try:
             return run_job_names_at(repository, run_id, size, fetch)
         except subprocess.CalledProcessError as e:
-            if size == JOBS_PAGE_SIZES[-1] or not re.search(r'HTTP 5[0-9][0-9]', e.stderr or ''):
+            if size == JOBS_PAGE_SIZES[-1] or not TRANSIENT.search(e.stderr or ''):
                 raise
             print('mutation_plan: jobs of run %d failed at page size %d, trying a smaller one'
                   % (run_id, size), file=sys.stderr)
@@ -505,6 +508,9 @@ def selftest():
     five = (1, 'gh: Server Error (HTTP 502)')
     expect('a 502 then an answer', gh_json('p', answers(five, five, (0, '')), waits.append), {'n': 1})
     expect('the waits between tries', waits, [2, 4])
+    reset = (1, 'stream error: stream ID 1; CANCEL; received from peer')
+    expect('a reset stream then an answer', gh_json('p', answers(reset, (0, '')), lambda _: None),
+           {'n': 1})
     for label, replies in [('a 404 is not tried again', [(1, 'gh: Not Found (HTTP 404)')]),
                            ('four 502s raise', [five] * GH_TRIES)]:
         try:

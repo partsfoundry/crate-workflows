@@ -222,7 +222,8 @@ jobs:
     name: selftest (mutation plan reads earlier runs)
     needs: lint
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    # The read takes about five minutes and retries a 5xx, so the limit is the job's budget.
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
