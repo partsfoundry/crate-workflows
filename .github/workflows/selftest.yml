@@ -63,7 +63,7 @@ jobs:
   proofs:
     name: selftest (proofs)
     # `selftest (proofs) / kani` is the required check, and it reports only after the sharded call
-    # passes, so a broken shard path cannot merge.
+    # passes, so a broken shard path cannot merge. The cost is one proofs run before this one starts.
     needs: [lint, proofs-shards]
     permissions:
       contents: read

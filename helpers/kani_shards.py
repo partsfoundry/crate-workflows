@@ -54,10 +54,16 @@ def listed(text):
 
 def refused_args(args):
     """The first of args that could change which harnesses a run covers, or None."""
-    it = iter(args)
-    for a in it:
-        if a in ('--jobs', '-j', '--output-format'):
-            next(it, None)
+    rest = list(args)
+    while rest:
+        a = rest.pop(0)
+        if a in ('--jobs', '-j'):
+            # Kani takes `-j` with no number, so only a number is its value.
+            if rest and rest[0].isdecimal():
+                rest.pop(0)
+        elif a == '--output-format':
+            if not rest or rest.pop(0).startswith('-'):
+                return a
         elif not a.startswith(('--jobs=', '--output-format=')):
             return a
     return None
@@ -225,7 +231,9 @@ def selftest():
     for args, want in (('', None), ('--jobs 2 --output-format=terse', None), ('-j 4', None),
                        ('--jobs=2 --output-format terse', None), ('--tests', '--tests'),
                        ('--jobs 2 --workspace', '--workspace'), ('--harness x', '--harness'),
-                       ('--features f', '--features'), ('-p m', '-p')):
+                       ('--features f', '--features'), ('-p m', '-p'),
+                       ('-j --tests', '--tests'), ('--jobs --workspace', '--workspace'),
+                       ('-j', None), ('--output-format --tests', '--output-format')):
         expect(f'kani-args {args!r}', refused_args(shlex.split(args)), want)
 
     good = 'Complete - 3 successfully verified harnesses, 0 failures, 3 total.'
