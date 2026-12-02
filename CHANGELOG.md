@@ -9,6 +9,13 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 Nothing yet.
 
+## v14 (2026-12-02)
+
+- `release / rehearse` of a `publish = false` crate stands in for a dependency of the same
+  organization that crates.io lacks, from its git commit; the first publish still goes dependency
+  first.
+- `mutation plan` tries a read again after GitHub resets the stream mid-answer.
+
 ## v13 (2026-12-01)
 
 - `docs/compared-crates.toml` and its weekly issue; callers grant `issues: write`.
