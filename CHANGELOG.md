@@ -7,6 +7,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- The weekly fuzz run's `unsafe` scan skips `#[cfg(kani)]` items, and a module file that only a
+  `#[cfg(test)]` or `#[cfg(kani)]` declaration reaches.
+- `fuzz-watch.yml` runs here daily and keeps one `fuzz-red` issue listing every crate repository whose
+  newest weekly fuzz run is red or disabled. Callers change nothing.
 - The `needs-architect` dependency rule reads `[target.*]` dependency tables and the
   `dev_dependencies` and `build_dependencies` spellings; a dependency added there no longer passes
   without the label.
