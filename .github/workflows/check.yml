@@ -548,14 +548,15 @@ jobs:
   # judged every mutant; the failure names the dispatch command. The run listing is read with this
   # job's token, which reads a public repository's Actions runs with contents: read (the mutation
   # plan and the release gate read them the same way), so the caller grants nothing more. On a push
-  # there is no pull request diff, so the job is skipped. A pull request that the caller's own app
+  # or a dispatch on main there is no pull request diff, so the job is skipped. A dispatch anywhere
+  # else fails: a skip would count as passed for a pull request with that head. A pull request that the caller's own app
   # opened from the caller's exempt branch prefix (mutation-diff-exempt-author and
   # mutation-diff-exempt-branch-prefix; helpers/mutation-diff-exempt.sh holds the conditions) passes
   # without mutating: the job still runs and ends green, with the reason in its log, rather than
   # being skipped.
   mutation-diff:
     name: mutation-diff
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -563,6 +564,11 @@ jobs:
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - name: a dispatch off main judges no pull request
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          echo "A dispatch of this workflow counts on main only. This run has no pull request diff to mutate."
+          exit 1
       # Full history: the diff's base is the merge ref's first parent.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

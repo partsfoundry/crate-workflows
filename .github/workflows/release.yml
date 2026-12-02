@@ -134,6 +134,10 @@ jobs:
             exit 0
           fi
           .crate-workflows/script/stranger-recorded "$(dirname "$MANIFEST")/docs/stranger-test.md"
+      # The gate below matches runs by branch name, and a tag named main would read the same.
+      - name: the release runs on main
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "a release is dispatched on main, not on $GITHUB_REF"; exit 1; }
       - name: check, proofs and a full mutation run are green on this commit
         run: .crate-workflows/helpers/release-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$MANIFEST"
         env:

@@ -33,7 +33,17 @@ expect false '{"event":"workflow_dispatch","head_sha":"b2"}'
 expect false '{"event":"workflow_dispatch","conclusion":"failure"}'
 expect false '{"conclusion":"failure"}'
 expect false '{"conclusion":"cancelled"}'
-expect false '{"conclusion":"skipped"}'
+for conclusion in skipped neutral timed_out action_required stale; do
+	expect false "{\"conclusion\":\"$conclusion\"}"
+done
+for event in merge_group pull_request_target workflow_run repository_dispatch; do
+	expect false "{\"event\":\"$event\"}"
+done
+for branch in main-2 lane/main; do
+	expect false "{\"head_branch\":\"$branch\"}"
+done
+expect false '{"head_sha":"a1b"}'
+expect false '{"head_sha":"a"}'
 expect false '{"status":"in_progress","conclusion":null}'
 
 got="$(echo '{"workflow_runs":[]}' | jq --arg sha a1 -f release-gate.jq)"
@@ -41,4 +51,23 @@ got="$(echo '{"workflow_runs":[]}' | jq --arg sha a1 -f release-gate.jq)"
 	echo "release-gate selftest: an empty listing gave $got" >&2
 	exit 1
 }
+# One green run among several counts, wherever it stands in the listing.
+for order in '[.red, .green]' '[.green, .red]'; do
+	got="$(jq -n '{status: "completed", conclusion: "success", head_sha: "a1", head_branch: "main",
+		event: "push"} | {green: ., red: (. + {conclusion: "failure"})} | {workflow_runs: '"$order"'}' |
+		jq --arg sha a1 -f release-gate.jq)"
+	[ "$got" = true ] || {
+		echo "release-gate selftest: $order gave $got" >&2
+		exit 1
+	}
+done
+
+# A dispatch off main must fail mutation-diff, since GitHub counts a skipped required check as passed.
+python3 - <<'PYTHON'
+import pathlib, re
+text = pathlib.Path("../.github/workflows/check.yml").read_text()
+job = re.search(r"\n  mutation-diff:\n(.*?)(?=\n  [a-z-]+:\n|\Z)", text, re.S).group(1)
+assert "(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')" in job
+assert re.search(r"if: github.event_name == 'workflow_dispatch'\n\s+run: \|\n.*\n\s+exit 1\n", job)
+PYTHON
 echo "release-gate selftest: ok"

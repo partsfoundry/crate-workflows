@@ -206,6 +206,9 @@ echo "ok"
 
 echo "==> mutation-diff exempts only the caller's own app on its own branch"
 sh helpers/mutation-diff-exempt-selftest.sh
+echo "ok"
+
+echo "==> the release gate takes only a green push or dispatch run on main"
 sh helpers/release-gate-selftest.sh
 echo "ok"
 
