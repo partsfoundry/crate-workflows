@@ -4,7 +4,8 @@
 The weekly fuzz job publishes crash inputs where any signed-in GitHub user can read them, so it is
 safe only for a crate in which a crash is a panic or a hang and never a memory-safety flaw. This is
 the check that holds that line: it exits 1, naming every file and line, when src/**/*.rs has the
-keyword `unsafe` (a block, fn, impl, trait, extern block or attribute) outside `#[cfg(test)]`.
+keyword `unsafe` (a block, fn, impl, trait, extern block or attribute) outside `#[cfg(test)]` and
+`#[cfg(kani)]`.
 
 Why a scan and not `cargo geiger`: geiger is a heavy install on every run, counts dependencies this
 rule does not judge, and cannot be proven offline. This scan is the standard library alone and runs
@@ -14,8 +15,14 @@ comment or a string never counts, while a lifetime is not mistaken for a charact
 
 `#![forbid(unsafe_code)]` at the top of every crate root (lib.rs, main.rs, bin/*.rs) passes the
 crate without a search, since the compiler then refuses any `unsafe` in it. Fuzz targets and
-dependencies are out of scope. A cfg other than exactly `cfg(test)` is not treated as test code,
-so the scan errs toward refusing.
+dependencies are out of scope. A cfg other than exactly `cfg(test)` or `cfg(kani)` is not treated as
+test code, so the scan errs toward refusing.
+
+A file is skipped when it is declared (`#[cfg(test)] mod tests;`) and no shipped module declares it,
+directly or through another shipped module. A file nothing declares counts as shipped, since the
+scan may have missed its declaration. A crate whose source has a `#[path]` attribute, an `include!`,
+a macro-named `mod $x;` or a shipped `mod x;` inside braces has every file searched, because the scan
+does not resolve those.
 
 Exit codes: 0 clean; 1 `unsafe` found; 2 a mistake in the arguments or no source to read.
 """
@@ -25,7 +32,9 @@ import sys
 
 RAW_OR_PLAIN = re.compile(r'(?:[bc]?r(#*)"|[bc]?")')
 IDENT = re.compile(r'r#[A-Za-z_]\w*|[A-Za-z_]\w*')
-CFG_TEST = re.compile(r'#\s*(!?)\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]')
+CFG_TEST = re.compile(r'#\s*(!?)\s*\[\s*cfg\s*\(\s*(?:test|kani)\s*\)\s*\]')
+MOD_FILE = re.compile(r'\bmod\s+(?:r#)?(\w+)\s*;')
+UNRESOLVED = re.compile(r'\binclude\s*!|\bmod\s+\$|#\s*!?\s*\[[^\]]*\bpath\s*=')
 FORBID = re.compile(r'#\s*!\s*\[\s*forbid\s*\(\s*unsafe_code\s*\)\s*\]')
 ATTR = re.compile(r'\s*#\s*!?\s*\[')
 
@@ -102,7 +111,7 @@ def skip_balanced(text, i, open_c, close_c):
 
 
 def drop_test_items(text):
-    """Blank every item under #[cfg(test)] (and the whole text after an inner #![cfg(test)])."""
+    """Blank every item under #[cfg(test)] or #[cfg(kani)] (and the whole text after an inner #![cfg(test)])."""
     out = list(text)
     for m in CFG_TEST.finditer(text):
         if m.group(1):
@@ -132,9 +141,55 @@ def drop_test_items(text):
     return ''.join(out)
 
 
-def code_of(path):
+def blanked(path):
     with open(path, encoding='utf-8', errors='replace') as f:
-        return drop_test_items(blank(f.read()))
+        return blank(f.read())
+
+
+def code_of(path):
+    return drop_test_items(blanked(path))
+
+
+def module_files(path, name, roots, every_place=False):
+    """Where `mod name;` in path may live; every_place ignores which kind of file path is."""
+    parent, base = os.path.split(path)
+    own = os.path.join(parent, base[:-len('.rs')])
+    if every_place:
+        dirs = [parent, own]
+    else:
+        dirs = [parent if path in roots or base == 'mod.rs' else own]
+    return {f for d in dirs for f in (os.path.join(d, f'{name}.rs'), os.path.join(d, name, 'mod.rs'))}
+
+
+def shipped_files(files, roots):
+    """The files to search: all of them, less those only a #[cfg(test)] or #[cfg(kani)] mod reaches.
+
+    Every guess leans toward searching: a shipped declaration reaches each place its file could be,
+    and a test one reaches exactly the place Rust reads.
+    """
+    declared, edges = set(), {}
+    for path in files:
+        whole = blanked(path)
+        if UNRESOLVED.search(whole):
+            return files
+        code = drop_test_items(whole)
+        shipped_at = {m.start(): m.group(1) for m in MOD_FILE.finditer(code)}
+        edges[path] = set()
+        for at, name in shipped_at.items():
+            if code.count('{', 0, at) != code.count('}', 0, at):
+                return files
+            edges[path] |= module_files(path, name, roots, every_place=True)
+        for m in MOD_FILE.finditer(whole):
+            if whole.count('{', 0, m.start()) == whole.count('}', 0, m.start()):
+                declared |= module_files(path, m.group(1), roots)
+    shipped = set()
+    todo = [f for f in files if f in roots or f not in declared]
+    while todo:
+        f = todo.pop()
+        if f not in shipped:
+            shipped.add(f)
+            todo += [g for g in edges[f] if g in edges]
+    return [f for f in files if f in shipped]
 
 
 def find_unsafe(code):
@@ -169,7 +224,7 @@ def main(argv):
         print('unsafe-scan: ok, every crate root has #![forbid(unsafe_code)]')
         return 0
     found = 0
-    for path in files:
+    for path in shipped_files(files, roots):
         for line in find_unsafe(code_of(path)):
             found += 1
             print(f'{path}:{line}: `unsafe` in shipped source')

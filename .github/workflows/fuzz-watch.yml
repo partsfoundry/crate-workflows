@@ -1,0 +1,41 @@
+# Read every crate repository's newest weekly fuzz run and keep one issue here that lists the red
+# ones (helpers/fuzz_watch.py has the rules). The fuzz run itself holds no write permission, so it
+# cannot say it is red; this job reads it from outside and runs no crate's code.
+#
+# Provisional name, for calef's naming pass, like the rest of this repository.
+
+name: fuzz watch
+
+on:
+  schedule:
+    # Daily 14:00 UTC, after the Tuesday morning fuzz crons end.
+    - cron: '0 14 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-watch
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  watch:
+    name: list the red fuzz runs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: keep the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I helpers/fuzz_watch.py --owner "$GITHUB_REPOSITORY_OWNER" --repository "$GITHUB_REPOSITORY"

@@ -173,4 +173,15 @@ scan forbid 0
 scan unsafe-only-in-tests 0
 scan unsafe-fn-after-test-module 1
 scan forbid-only-in-lib 1
+# A module file is judged by its declaration: skipped when only cfg(test) or cfg(kani) reaches it.
+scan test-module-files 0
+scan test-module-files-and-shipped 1
+grep -q '/src/data.rs:' "$work/scan.out" || fail "the shipped file is not named"
+[ "$(grep -c ': .unsafe. in' "$work/scan.out")" -eq 1 ] || fail "a test-only file was counted: $(cat "$work/scan.out")"
+scan module-shipped-and-tested 1
+scan undeclared-file 1
+scan path-attribute 1
+scan included-file 1
+scan shipped-mod-in-braces 1
+scan cfg-any-module 1
 echo "fuzz-ci-selftest: ok"
