@@ -12,6 +12,9 @@
 #   diff must be taken from there too, or it matches nothing and the check passes having tested
 #   nothing. The survivors must fail it.
 #
+# Then the untested function again under nextest, which must also fail, in mutants and not in a
+# broken run, from a run whose log shows nextest, and a test tool that is neither, which must be refused.
+#
 # Then the cap, reached on purpose and not by runner speed: a stand-in `cargo` on PATH sleeps far
 # past a cap of about a second, so `timeout` always ends the run, and a stand-in `gh` on PATH
 # answers the Actions API reads `mutation_plan.py verify` makes. Its one green run of mutation.yml
@@ -55,6 +58,28 @@ printf '\nOne more line.\n' >>sample/README.md
 case_of "a diff with no Rust" 0
 git apply "$root/fixtures/mutation-diff/untested-workspace-member.patch"
 case_of "an untested function in a workspace member" 1 sample-workspace/workspace_sample_contract/Cargo.toml
+export MUTATION_DIFF_TEST_TOOL=nextest
+git apply "$root/fixtures/mutation-diff/untested.patch"
+git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "survivors under nextest"
+sh "$root/helpers/mutation-diff.sh" sample/Cargo.toml HEAD^ .github/mutants-exempts 5 >"$work/out" 2>&1 && {
+	cat "$work/out"
+	echo "mutation-diff selftest: an untested function under nextest passed" >&2
+	exit 1
+}
+git reset -q --hard HEAD^
+grep -q '^MISSED' "$work/out" || {
+	cat "$work/out"
+	echo "mutation-diff selftest: nextest reported no survivor" >&2
+	exit 1
+}
+grep -q 'nextest run' sample/mutants.out/log/baseline.log || {
+	echo "mutation-diff selftest: the run did not use nextest" >&2
+	exit 1
+}
+export MUTATION_DIFF_TEST_TOOL=other
+printf '\nOne more line.\n' >>sample/README.md
+case_of "an unknown test tool" 1
+unset MUTATION_DIFF_TEST_TOOL
 # The stand-in answers only the two reads verify makes; any other read is an error, so a change in
 # what the helper asks is red here rather than silently unanswered.
 mkdir -p "$work/bin"

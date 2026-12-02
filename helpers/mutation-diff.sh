@@ -25,6 +25,10 @@
 # MUTATION_DIFF_HEAD_REF, read with GH_TOKEN; without the first two a reached cap fails. A diff with
 # no Rust on its changed lines generates no mutants and passes, saying so.
 #
+# MUTATION_DIFF_TEST_TOOL, `cargo` (the default) or `nextest`, runs each mutant's tests; any other
+# value fails. A mutant's timeout is three times the run's own unmutated test pass, measured on the
+# same machine, as in the full run.
+#
 # Exit 0: no survivor, or every survivor exempted with a reason, or a reached cap with a green full
 # run at the head. Exit 1: anything else, including a broken run, since a required check that fails
 # open examined nothing.
@@ -43,6 +47,16 @@ gate="$(cd "$(dirname "$0")" && pwd)/mutants_gate.py"
 case "$exempts" in
 /*) ;;
 *) exempts="$(pwd)/$exempts" ;;
+esac
+# cargo-mutants' arguments for the test tool. nextest stops at the first failure on its own;
+# `immediate` also ends the tests still running then, rather than waiting for them.
+case "${MUTATION_DIFF_TEST_TOOL:-cargo}" in
+cargo) set -- ;;
+nextest) set -- --test-tool nextest --cargo-test-arg=--max-fail=1:immediate ;;
+*)
+	echo "mutation-diff: the test tool is $MUTATION_DIFF_TEST_TOOL; it takes cargo or nextest" >&2
+	exit 1
+	;;
 esac
 crate_dir="$(dirname "$manifest")"
 root="$(python3 "$(dirname "$gate")/crate_info.py" workspace-root "$manifest")"
@@ -65,7 +79,7 @@ git -C "$root" diff --relative "$base" HEAD >"$work/pr.diff"
 rm -rf mutants.out mutants.out.old
 
 rc=0
-timeout --kill-after=30s "${cap}m" "$(dirname "$gate")/cargo-mutants.sh" --output "$(pwd)" --in-diff "$work/pr.diff" --jobs 2 --timeout 300 || rc=$?
+timeout --kill-after=30s "${cap}m" "$(dirname "$gate")/cargo-mutants.sh" --output "$(pwd)" --in-diff "$work/pr.diff" --jobs 2 --timeout-multiplier 3 "$@" || rc=$?
 case "$rc" in
 0 | 2 | 3) ;;
 124 | 137)

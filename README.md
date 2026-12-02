@@ -29,7 +29,7 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 
 Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
 `targets` (space-separated bare-metal targets, default none), `toolchain`
-(`stable`), `coverage-floor` (85). `check.yml` takes `exclude-features` (features the all-features clippy pass skips; default none) and `allow-unpublished` for
+(`stable`), `coverage-floor` (85). `check.yml` takes `exclude-features` (features the all-features clippy pass skips; default none), `mutation-diff-test-tool` (`cargo`) and `allow-unpublished` for
 fixture crates with `publish = false`. `proofs.yml` takes `kani-args`, `kani-shards` (1), `loom-max-preemptions` and `harnesses-per-shard` (3).
 `weekly.yml` takes `caller-checks` (settings drift, stranger, the compared-crates issue; off in the selftest). `mutation.yml` takes `mutants-per-shard` (default 200), `max-parallel` (default 2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (opt-in, default false), `seconds-per-target` (default 300) and `total-seconds` (default
 1,200). `release.yml` takes `version` (required, e.g. `0.1.0`) and `dry-run`
