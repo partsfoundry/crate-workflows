@@ -42,7 +42,7 @@ UNRESOLVED = re.compile(r'\binclude\b|#\s*!?\s*\[\s*\$|\bpath\s*=')
 # A lone carriage return, a byte order mark, a shebang, white space that only Rust or only Python
 # counts as such, or a raw string whose prefix may belong to the token before it.
 HARD_TO_LEX = re.compile(r'\r(?!\n)|[\x1c-\x1f\x85\xa0\ufeff\u1680\u2000-\u200f\u2028\u2029\u202f\u205f\u3000]|'
-                         r'\A\s*#!(?!\[)|["\'#][bc]?r#*"|cr#*"')
+                         r'\A\s*#!(?!\[)|(?:["\'#]|[^\x00-\x7f])[bc]?r#*"|cr#*"')
 MOD_WORD = re.compile(r'\bmod\b')
 MOD_PLAIN = re.compile(r'mod\s+(?:r#)?\w+\s*[;{]')
 INNER_ATTRS = re.compile(r'(?:\s|#\s*!\s*\[[^\]]*\])*')

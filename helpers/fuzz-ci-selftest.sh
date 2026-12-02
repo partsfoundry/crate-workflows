@@ -204,6 +204,7 @@ scan shebang-with-quote 1
 scan raw-after-string 1
 scan raw-after-character 1
 scan raw-lifetime 1
+scan raw-after-combining-mark 1
 scan raw-after-raw-identifier 1
 scan raw-c-string-prefix 1
 scan macro-drops-inline-cfg 1
