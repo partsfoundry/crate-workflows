@@ -75,12 +75,10 @@ Every crate repository carries the `fuzz.yml` caller, and a repository created f
 fuzzes nothing until someone opts it in. The caller passes `public-crash-inputs: false`; a repository
 that has not opted in passes with a short note and runs no fuzz step.
 
-What is public: a crash input is written to the run log and uploaded as the `fuzz-artifacts`
-artifact, and both are readable by any signed-in GitHub user.
-
-Why only safe-Rust crates opt in: without `unsafe` code a crash is a panic or a hang, a denial of
-service at worst. With it, a crash may be a memory-safety flaw whose input would be published
-before anyone could fix it. So an opt-in is refused, and the job red, when the crate's shipped source (`src/**/*.rs`, outside `#[cfg(test)]`) contains
+A crash input goes to the run log and the `fuzz-artifacts` artifact, which any signed-in GitHub user
+can read. Without `unsafe` code a crash is a denial of service at worst; with it, a crash may be a
+memory-safety flaw published before its fix. So an opt-in is refused, and the job red, when the crate's shipped source (`src/**/*.rs`, outside `#[cfg(test)]` and
+`#[cfg(kani)]`, module files included) contains
 an `unsafe` block, fn, impl, trait or attribute. The check
 (`helpers/unsafe_scan.py`) ignores comments, strings and character literals, and passes a crate whose
 every root carries `#![forbid(unsafe_code)]`. It does not look at fuzz targets or dependencies.
@@ -92,16 +90,20 @@ A suspected security flaw goes to the private channel in the repository's `SECUR
 an issue or a comment. Whoever suspects one deletes the run and its artifact.
 
 To opt in, set `public-crash-inputs: true` in the repository's `.github/workflows/fuzz.yml`. To opt
-out again, set it back to `false` (or remove the line), and delete earlier runs and artifacts if
-they hold inputs that should not stay public.
+out, set it to `false` and delete earlier runs and artifacts whose inputs should not stay public.
 
 A crate with a `fuzz/Cargo.toml` that has opted in runs every target it lists for a bounded time
 each, on a hosted runner, on a Tuesday cron and on dispatch. A crate without one passes with a note.
 Each target runs for the smaller of `seconds-per-target` and an even share of `total-seconds`, and
 never under 10 seconds.
 
+A crate that ships `unsafe` is fuzzed only by hand (`cargo +nightly fuzz run <target>`); keep its
+inputs private.
+
 The run files nothing: no issue, advisory or comment. A crash, timeout, out-of-memory or leak turns
-it red, and it uploads `fuzz/artifacts` for 14 days. A person reads the run.
+it red, and it uploads `fuzz/artifacts` for 14 days. Daily,
+`fuzz-watch.yml` keeps one `fuzz-red` issue here (provisional names) that links each repository's red
+or disabled fuzz run, and closes when none is.
 
 The job never runs on a pull request, a fork or a self-hosted runner; `script/lint` holds those
 rules.
