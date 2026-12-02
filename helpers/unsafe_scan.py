@@ -22,8 +22,8 @@ test code, so the scan errs toward refusing.
 A file is skipped when it is declared (`#[cfg(test)] mod tests;`) and no shipped module declares it,
 directly or through another shipped module. A file nothing declares counts as shipped, since the
 scan may have missed its declaration, and so does a target the manifest names by `path`. Every file
-is searched when the source has a `#[path]` attribute, the word `include`, an attribute a macro
-fills in, a shipped `mod x;` inside brackets, or `mod` followed by anything but a name and `;` or
+is searched when the source has `path =`, the word `include`, an attribute a macro
+fills in, a `mod x;` inside brackets, or `mod` followed by anything but a name and `;` or
 `{`, because the scan does not resolve those. A module that another crate's macro writes is not seen.
 
 Exit codes: 0 clean; 1 `unsafe` found; 2 a mistake in the arguments or no source to read.
@@ -37,7 +37,8 @@ RAW_OR_PLAIN = re.compile(r'(?:[bc]?r(#*)"|[bc]?")')
 IDENT = re.compile(r'r#[A-Za-z_]\w*|[A-Za-z_]\w*')
 CFG_TEST = re.compile(r'#\s*(!?)\s*\[\s*cfg\s*\(\s*(?:test|kani)\s*\)\s*\]')
 MOD_FILE = re.compile(r'\bmod\s+(?:r#)?(\w+)\s*;')
-UNRESOLVED = re.compile(r'\binclude\b|#\s*!?\s*\[\s*\$|#\s*!?\s*\[[^\]]*\bpath\s*=')
+MACRO_HEAD = re.compile(r'!\s*\w*\s*\Z')
+UNRESOLVED = re.compile(r'\binclude\b|#\s*!?\s*\[\s*\$|\bpath\s*=')
 MOD_WORD = re.compile(r'\bmod\b')
 MOD_PLAIN = re.compile(r'mod\s+(?:r#)?\w+\s*[;{]')
 INNER_ATTRS = re.compile(r'(?:\s|#\s*!\s*\[[^\]]*\])*')
@@ -78,7 +79,7 @@ def blank(src):
                     j += 1
             wipe(i, j)
             i = j
-        elif not prev_ident and (m := RAW_OR_PLAIN.match(src, i)):
+        elif (c == '"' or not prev_ident) and (m := RAW_OR_PLAIN.match(src, i)):
             hashes = m.group(1)
             j = m.end()
             if hashes is not None:
@@ -124,6 +125,37 @@ def depth_at(text, at):
     return sum(text.count(c, 0, at) for c in '([{') - sum(text.count(c, 0, at) for c in ')]}')
 
 
+def before_attributes(text):
+    """The text up to the attributes that end it."""
+    while True:
+        text = text.rstrip()
+        if not text.endswith(']'):
+            return text
+        depth, i = 0, len(text)
+        while i and (depth or i == len(text)):
+            i -= 1
+            depth += (text[i] == ']') - (text[i] == '[')
+        head = text[:i].rstrip()
+        head = head[:-1].rstrip() if head.endswith('!') else head
+        if not head.endswith('#'):
+            return text
+        text = head[:-1]
+
+
+def in_macro(text):
+    """Whether the end of the text is inside a macro call or definition, which may drop a cfg."""
+    depth = 0
+    for i in range(len(text) - 1, -1, -1):
+        if text[i] in ')]}':
+            depth += 1
+        elif text[i] in '([{':
+            if depth:
+                depth -= 1
+            elif MACRO_HEAD.search(text, max(0, i - 200), i):
+                return True
+    return False
+
+
 def drop_test_items(text):
     """Blank every item under #[cfg(test)] or #[cfg(kani)], and a file that opens with the inner form.
 
@@ -139,8 +171,8 @@ def drop_test_items(text):
                 continue
             end = len(text)
         else:
-            before = text[:m.start()].rstrip()
-            if before and before[-1] not in ';{}]':
+            before = before_attributes(text[:m.start()])
+            if (before and before[-1] not in ';{}') or in_macro(before):
                 continue
             while (a := ATTR.match(text, i)):
                 i = skip_balanced(text, a.end() - 1, '[', ']')
@@ -198,18 +230,16 @@ def shipped_files(files, roots):
     for path in files:
         whole = blanked(path)
         if UNRESOLVED.search(whole) or any(not MOD_PLAIN.match(whole, m.start())
-                                           for m in MOD_WORD.finditer(whole)):
+                                           for m in MOD_WORD.finditer(whole)) \
+                or any(depth_at(whole, m.start()) for m in MOD_FILE.finditer(whole)):
             return files
         code = drop_test_items(whole)
-        shipped_at = {m.start(): m.group(1) for m in MOD_FILE.finditer(code)}
+        shipped = {m.group(1) for m in MOD_FILE.finditer(code)}
         edges[path] = set()
-        for at, name in shipped_at.items():
-            if depth_at(code, at):
-                return files
+        for name in shipped:
             edges[path] |= module_files(path, name, roots, every_place=True)
         for m in MOD_FILE.finditer(whole):
-            if not depth_at(whole, m.start()):
-                declared |= module_files(path, m.group(1), roots)
+            declared |= module_files(path, m.group(1), roots)
     shipped = set()
     todo = [f for f in files if f in roots or f not in declared]
     while todo:
@@ -239,7 +269,7 @@ def roots_of(src):
 
 
 def manifest_targets(crate):
-    """The target files a Cargo.toml names by `path`, build and test targets included."""
+    """The target files a Cargo.toml names by `path`, test targets included."""
     manifest = os.path.join(crate, 'Cargo.toml')
     if not os.path.isfile(manifest):
         return []

@@ -196,4 +196,9 @@ scan macro-strips-attribute 1
 scan aliased-include 1
 scan manifest-target 1
 scan forbid-in-module 1
+scan bracket-before-path 1
+scan macro-drops-cfg 1
+scan macro-drops-inline-cfg 1
+scan string-after-number 1
+scan attributes-on-generic-parameter 1
 echo "fuzz-ci-selftest: ok"

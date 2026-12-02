@@ -148,7 +148,7 @@ def name_in(row):
     return row[2:].split(':')[0]
 
 
-def act(api, repository, rows, unread=(), going=()):
+def act(api, repository, rows, unread=(), going=frozenset()):
     """What the list asks of the issue. Returns a line saying what was done."""
     issues = every_page(api, f'repos/{repository}/issues?labels={LABEL}&state=open')
     mine = [i for i in issues if 'pull_request' not in i
@@ -158,8 +158,10 @@ def act(api, repository, rows, unread=(), going=()):
     before = rows_in(issue['body']) if issue else []
     listed = {name_in(r) for r in rows}
     kept = [r for r in before if name_in(r) not in listed
-            and (name_in(r) in unread or name_in(r) in going)]
-    rows = sorted(rows + kept)
+            and name_in(r) in unread]
+    stay = {name_in(r) for r in before} & going
+    rows = sorted([r for r in rows if name_in(r) not in stay]
+                  + [r for r in before if name_in(r) in stay or r in kept])
     if rows:
         if issue is None:
             try:
