@@ -11,6 +11,20 @@
     "file_system_contract": "The wire protocols of a filesystem stack, the block protocol and the file-service protocol, and the test data both sides of them read, which is never published"
   },
 
+  "extra_topics": {
+    "_readme": "A crate's own topics, keyed by the repository's name (without the owner, as in descriptions), set after the shared topics in metadata.topics. Setting topics replaces the whole list, so a topic that is not here or in metadata.topics is removed by script/apply-settings, and script/check-settings reports any difference between this file and the live list (helpers/settings_topics.py). A topic here must not repeat a shared one. The key name is provisional until calef's naming pass.",
+    "block_roster_contract": ["block-device", "nvme", "storage", "virtio"],
+    "designware_ethernet_quality_of_service": ["networking"],
+    "designware_mobile_storage": ["emmc", "hardware", "riscv", "sd"],
+    "device_tree_blob": ["device-tree"],
+    "e1000e_ethernet": ["networking"],
+    "extensible_host_controller_interface": ["driver", "embedded", "usb", "usb-host", "xhci"],
+    "file_allocation_table": ["filesystem"],
+    "generational_table": ["data-structures"],
+    "non_volatile_memory_express": ["nvme"],
+    "rsext4": ["filesystem"]
+  },
+
   "features": {
     "has_issues": true,
     "has_wiki": false,

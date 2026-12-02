@@ -10,7 +10,7 @@ differ by organization come from the file's `owners` entry for the repository's 
 changed by hand in the web interface is a red run, not a surprise; the run's output names the
 setting, the value the file rules, and the value the repository now has.
 
-What this reads: features, merging, the description, security toggles, the Actions permission set (including sha_pinning_required and the fork pull request approval
+What this reads: features, merging, the description, the topics, security toggles, the Actions permission set (including sha_pinning_required and the fork pull request approval
 policy) and allowlist (patterns compared exactly), the `crates-io` environment's reviewers, both rulesets (target, conditions, bypass actors, and every
 rule with its parameters), and the label set. What it does not read: team membership and app
 installation permissions, which need organization scopes; those drift silently, and this is the BUGS
@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
 import settings_members  # noqa: E402
 import settings_description  # noqa: E402
 import settings_owner  # noqa: E402
+import settings_topics  # noqa: E402
 
 SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
 
@@ -275,6 +276,7 @@ def main(argv):
         return 2
     diffs.extend(repo_read_diffs(repo, live, {**s['features'], **s['merging']}))
     diffs.extend(description_diffs(repo, live, s))
+    diffs.extend(settings_topics.differences(s, repo, live.get('topics')))
 
     ssa = (live.get('security_and_analysis') or {})
     if not ssa:

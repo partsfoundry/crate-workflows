@@ -7,6 +7,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
+  name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
+  a crate's own; `script/check-settings` reports a topic difference (it compared none before). A
+  crate repository on a release with this change needs its entry in the table to stay green.
 - The weekly fuzz run's `unsafe` scan skips `#[cfg(kani)]` items, and a module file that only a
   `#[cfg(test)]` or `#[cfg(kani)]` declaration reaches.
 - `fuzz-watch.yml` runs here daily and keeps one `fuzz-red` issue listing every crate repository whose
