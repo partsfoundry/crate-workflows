@@ -7,8 +7,9 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
-- `release / rehearse` stands in for a dependency of the same organization that crates.io lacks,
-  from its git commit; the first publish still goes dependency first.
+- `release / rehearse` of a `publish = false` crate stands in for a dependency of the same
+  organization that crates.io lacks, from its git commit; the first publish still goes dependency
+  first.
 - `docs/compared-crates.toml` and its weekly issue; callers grant `issues: write`.
 - The semver rule follows a package renamed since its baseline tag.
 - `check` holds the badge pair to the publish state.

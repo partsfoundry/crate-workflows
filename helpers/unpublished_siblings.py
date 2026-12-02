@@ -151,6 +151,7 @@ def render(patches):
 
 def selftest():
     import contextlib
+    import io
     import shutil
     import tempfile
     ok = True
@@ -301,6 +302,30 @@ def selftest():
         config = os.path.join(d, 'patch.toml')
         with open(config, 'w') as f:
             f.write(render(plan(metadata(manifest), manifest, owner, lookup=lambda n: False)))
+
+        # The command itself: the file the step tests for exists only when there is a patch, and a
+        # stale one from an earlier call never survives.
+        out = os.path.join(d, 'out.toml')
+
+        def command(owner_url, lookup):
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                code = main(['unpublished_siblings.py', 'patch', manifest, owner_url, out],
+                            lookup=lookup)
+            return code, printed.getvalue()
+        code, printed = command(owner, lambda n: False)
+        with open(out) as f:
+            written = f.read()
+        check('an absent sibling writes the file and names it', (code, written, 'sibling is not on '
+              'crates.io' in printed), (0, render({'sibling': (f'{owner}/sibling', sibling_rev)}),
+                                        True))
+        code, printed = command(owner, lambda n: True)
+        check('with nothing to patch the stale file is removed and none is written',
+              (code, os.path.exists(out)), (0, False))
+        code, printed = command(owner.upper(), lambda n: False)
+        check('an owner that differs only in case patches nothing and says so',
+              (code, os.path.exists(out), 'differs from the owner only in case' in printed),
+              (0, False, True))
         sh(crate, 'git', 'init', '-q')
         sh(crate, 'git', 'add', '-A')
         sh(crate, 'git', '-c', 'user.name=selftest', '-c', 'user.email=selftest@example.invalid',
@@ -327,7 +352,7 @@ def selftest():
     return 0 if ok else 1
 
 
-def main(argv):
+def main(argv, lookup=crate_exists):
     if argv[1:] == ['--selftest']:
         return selftest()
     if len(argv) != 5 or argv[1] != 'patch':
@@ -336,7 +361,7 @@ def main(argv):
     manifest, owner_url, out = argv[2], argv[3], argv[4]
     skipped = []
     try:
-        patches = plan(metadata(manifest), manifest, owner_url, skipped=skipped)
+        patches = plan(metadata(manifest), manifest, owner_url, lookup=lookup, skipped=skipped)
     except Exception as e:  # noqa: BLE001 (any failure to look is one failure to report)
         print(f'unpublished_siblings: {e}; not guessing', file=sys.stderr)
         return 1
