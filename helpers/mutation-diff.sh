@@ -27,7 +27,7 @@
 #
 # MUTATION_DIFF_TEST_TOOL, `cargo` (the default) or `nextest`, runs each mutant's tests; any other
 # value fails. A mutant's timeout is three times the run's own unmutated test pass, measured on the
-# same machine, as in the full run.
+# same machine, and never under 20 seconds, as in the full run.
 #
 # Exit 0: no survivor, or every survivor exempted with a reason, or a reached cap with a green full
 # run at the head. Exit 1: anything else, including a broken run, since a required check that fails
@@ -50,7 +50,7 @@ case "$exempts" in
 esac
 # cargo-mutants' arguments for the test tool. nextest stops at the first failure on its own;
 # `immediate` also ends the tests still running then, rather than waiting for them.
-case "${MUTATION_DIFF_TEST_TOOL:-cargo}" in
+case "${MUTATION_DIFF_TEST_TOOL-cargo}" in
 cargo) set -- ;;
 nextest) set -- --test-tool nextest --cargo-test-arg=--max-fail=1:immediate ;;
 *)

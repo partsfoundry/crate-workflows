@@ -13,7 +13,8 @@
 #   nothing. The survivors must fail it.
 #
 # Then the untested function again under nextest, which must also fail, in mutants and not in a
-# broken run, from a run whose log shows nextest, and a test tool that is neither, which must be refused.
+# broken run, from a run whose log shows nextest; and a test tool that is neither, which must be
+# refused.
 #
 # Then the cap, reached on purpose and not by runner speed: a stand-in `cargo` on PATH sleeps far
 # past a cap of about a second, so `timeout` always ends the run, and a stand-in `gh` on PATH
@@ -76,6 +77,7 @@ grep -q 'nextest run' sample/mutants.out/log/baseline.log || {
 	echo "mutation-diff selftest: the run did not use nextest" >&2
 	exit 1
 }
+echo "==> mutation-diff selftest: an untested function under nextest failed, as it should"
 export MUTATION_DIFF_TEST_TOOL=other
 printf '\nOne more line.\n' >>sample/README.md
 case_of "an unknown test tool" 1

@@ -11,7 +11,7 @@ call that sits more than one release behind, or behind a release older than 7 da
   `dev_dependencies` and `build_dependencies` spellings; a dependency added there no longer passes
   without the label.
 - `check` takes `mutation-diff-test-tool` (`cargo` or `nextest`); `mutation-diff` builds without
-  debug information and times a mutant out at three times the unmutated test pass.
+  debug information and times a mutant out at three times the unmutated test pass (20 seconds at least).
 - `proofs` takes `kani-shards` (default 1): the Kani harnesses split across that many jobs, balanced
   by the measured seconds in `.github/kani-harness-seconds` beside the manifest. Above 1, `kani-args`
   may hold only `--jobs`, `-j` and `--output-format`. `proofs / kani` is now the verdict over the
