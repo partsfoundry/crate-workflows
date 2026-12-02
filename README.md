@@ -117,9 +117,9 @@ the same check, so an untouched repository still finds out. With no release yet 
 
 ## The weekly release
 
-`release-weekly.yml` runs Sundays at 22:00 UTC, seven hours before the crates' weekly Dependabot run
-(Mondays, 05:00 UTC by default). It tags the newest main commit since the newest tag whose
-`selftest` push run is green as the next `v<N>`, a lightweight tag. It creates
+`release-weekly.yml` runs Sundays at 22:00 UTC, seven hours before the crates' weekly Dependabot
+run. It tags the newest main commit since the newest tag whose `selftest` push run is green as the
+next `v<N>`. It creates
 the release as latest, with the `## Unreleased` entries of `CHANGELOG.md` as notes, which starts
 `canary-adopt`, and opens a pull request that folds those entries under `## v<N>`. With no green
 commit since the newest tag it does nothing.
@@ -151,6 +151,10 @@ is a red job; nothing falls back. The first publish passes the same gate and the
 approval as every later one, and a dry run reports which door it would use.
 `helpers/publish-rehearsal.sh <manifest> [--token-present]` runs the package build and the door by
 hand, with no credential, and publishes nothing.
+
+`rehearse` builds an unreleased dependency from the same organization (a git source with a version)
+from its commit; `helpers/unpublished_siblings.py` says what that cannot check, and why the first
+publish goes dependency first.
 
 ## What each nife gate became
 
@@ -374,9 +378,8 @@ never merges: a person reads the checks, and a release that renames a required c
 
 - Names are provisional: this repository's name, the workflow names, and the release cadence
   wait for calef's naming pass; the team slug is ruled (`crate-maintainers`).
-- The required-check names above describe what GitHub shows for cross-repository reusable workflow
-  calls. The canary repository's runs are the evidence; if GitHub names the checks
-  differently, this section and the ruleset in the settings file are both wrong until they match.
+- The required-check names above are what GitHub shows for cross-repository reusable workflow
+  calls, as the canary's runs show; the settings file's ruleset must match them.
 - The coverage floor here is 85, matching nife's current floor.
 - The semver baseline is the newest `v<x>.<y>.<z>` tag before the commit, pre-release tags
   included (`helpers/semver_baseline.py`), so a crate not yet on crates.io has one; a package

@@ -6,6 +6,8 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `release / rehearse` stands in for a dependency of the same organization that crates.io lacks,
+  from its git commit; the first publish still goes dependency first.
 - `docs/compared-crates.toml` and its weekly issue; callers grant `issues: write`.
 - The semver rule follows a package renamed since its baseline tag.
 - `check` holds the badge pair to the publish state.
@@ -257,7 +259,7 @@ call that sits more than one release behind, or behind a release older than 7 da
   the major findings the merge base did not have. It runs only when the diff touches a `.rs` file
   or a `Cargo.toml`.
 - The American-spelling name check also refuses the `ise` forms of two more stems
-  (`unrecogn` and `plural`). The doubled-`l` forms stay refused, a stricter reading than typos takes.
+  (`unrecogn` and `plural`).
 
 - `check / standalone` gains the register naming rules (`helpers/register_names.py`), with a
   selftest and no baseline file: `_REGISTER` offsets, `_MASK` masks, renamed integer constants with
@@ -265,8 +267,7 @@ call that sits more than one release behind, or behind a release older than 7 da
   units. The word lists are in `helpers/naming_words.toml`.
 - The orphan-module check no longer reports files rustc reaches. A child of a file that is not
   `mod.rs` is read from a directory named for that file. A `src/bin/<name>/main.rs` target is a
-  root. Two `mod` lines on one line, and stacked attributes above a `#[path]` module, are read. A
-  comment or a string never names a module.
+  root.
 - `scaffold/` and the release workflow's messages no longer name nife, calef or a roadmap fork,
   since a crate repository stands alone. `script/lint` refuses that vocabulary in `scaffold/`. The
   release app's secret names (`NIFE_SMELTER_APP_ID`, `NIFE_SMELTER_PRIVATE_KEY`) stay, because the
