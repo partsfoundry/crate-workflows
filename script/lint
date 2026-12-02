@@ -458,8 +458,8 @@ fi
 echo "ok"
 
 echo "==> acronyms and banned figures (this repository's prose and the sample's doc comments)"
-"$py" helpers/prose_acronyms.py README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md sample/README.md scaffold/*.md scaffold/docs/*.md sample/src/*.rs
-"$py" helpers/prose_figures.py README.md CHANGELOG.md AGENTS.md CONTRIBUTING.md sample/README.md scaffold/*.md scaffold/docs/*.md sample/src/*.rs
+"$py" helpers/prose_acronyms.py README.md CHANGELOG.md CHANGELOG-v8-and-earlier.md AGENTS.md CONTRIBUTING.md sample/README.md scaffold/*.md scaffold/docs/*.md sample/src/*.rs
+"$py" helpers/prose_figures.py README.md CHANGELOG.md CHANGELOG-v8-and-earlier.md AGENTS.md CONTRIBUTING.md sample/README.md scaffold/*.md scaffold/docs/*.md sample/src/*.rs
 echo "ok"
 
 echo "==> README test counts (this repository's READMEs, and a bad and a good README)"

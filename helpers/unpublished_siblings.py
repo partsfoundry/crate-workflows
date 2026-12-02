@@ -40,6 +40,7 @@ other answer from crates.io than 200 or 404, or a third failure, is a failure: g
 hide a missing release or stand in for one that exists.
 """
 
+import http.client
 import json
 import os
 import subprocess
@@ -52,20 +53,21 @@ API = 'https://crates.io/api/v1/crates/'
 AGENT = 'crate-workflows release rehearsal (https://github.com/partsfoundry/crate-workflows)'
 
 
-def crate_exists(name, attempts=3, pause_seconds=5):
+def crate_exists(name, attempts=3, pause_seconds=5, opener=urllib.request.urlopen):
     """True on 200, False on 404. A 429, a 5xx or a network error is tried again, up to `attempts`
     times; anything else, or the last failure, raises, because it answers nothing."""
     req = urllib.request.Request(API + name, headers={'User-Agent': AGENT})
     for attempt in range(1, attempts + 1):
         try:
-            with urllib.request.urlopen(req, timeout=30):
+            with opener(req, timeout=30):
                 return True
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return False
             if attempt == attempts or not (e.code == 429 or e.code >= 500):
                 raise
-        except urllib.error.URLError:
+        except (OSError, http.client.HTTPException):
+            # A refused connection, a timeout, a reset or a dropped response (URLError is an OSError).
             if attempt == attempts:
                 raise
         time.sleep(pause_seconds * attempt)
@@ -73,7 +75,10 @@ def crate_exists(name, attempts=3, pause_seconds=5):
 
 
 def metadata(manifest):
-    run = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--manifest-path', manifest],
+    # Every feature on, so an optional dependency is in the root's resolve node: `cargo package`
+    # resolves the whole manifest, optional dependencies included.
+    run = subprocess.run(['cargo', 'metadata', '--format-version', '1', '--all-features',
+                          '--manifest-path', manifest],
                          capture_output=True, text=True, check=False)
     if run.returncode:
         raise RuntimeError(run.stderr.strip() or 'cargo metadata failed')
@@ -145,6 +150,7 @@ def render(patches):
 
 
 def selftest():
+    import contextlib
     import shutil
     import tempfile
     ok = True
@@ -182,6 +188,38 @@ def selftest():
     def org_url(path):
         return f'file://{path}'
 
+    def opener_of(*answers):
+        calls = []
+
+        def opener(_req, timeout):
+            calls.append(timeout)
+            answer = answers[len(calls) - 1]
+            if isinstance(answer, BaseException):
+                raise answer
+            return contextlib.nullcontext()
+        return opener, calls
+
+    def http_error(code):
+        return urllib.error.HTTPError(API + 'x', code, 'fixture', {}, None)
+
+    for label, answers, want, tries in [
+            ('200 is present', [None], True, 1),
+            ('404 is absent', [http_error(404)], False, 1),
+            ('a 429 then 404 is tried again', [http_error(429), http_error(404)], False, 2),
+            ('a 502 then 200 is tried again', [http_error(502), None], True, 2),
+            ('a timeout then 200 is tried again', [TimeoutError(), None], True, 2),
+            ('a dropped response then 404 is tried again',
+             [http.client.RemoteDisconnected('fixture'), http_error(404)], False, 2),
+            ('a 403 is a failure at once', [http_error(403)], 'raised', 1),
+            ('three 503 are a failure', [http_error(503)] * 3, 'raised', 3),
+            ('three resets are a failure', [ConnectionResetError()] * 3, 'raised', 3)]:
+        opener, calls = opener_of(*answers)
+        try:
+            got = crate_exists('x', pause_seconds=0, opener=opener)
+        except (OSError, http.client.HTTPException):
+            got = 'raised'
+        check(label, (got, len(calls)), (want, tries))
+
     if shutil.which('cargo') is None or shutil.which('git') is None:
         print('unpublished_siblings selftest: FAILED (needs cargo and git on PATH)')
         return 1
@@ -199,6 +237,7 @@ def selftest():
         git_crate(os.path.join(org, 'published_sibling'), 'published_sibling', '1.0.0')
         git_crate(os.path.join(org, 'unversioned'), 'unversioned', '0.1.0')
         tester_rev = git_crate(os.path.join(org, 'tester'), 'tester', '0.4.0')
+        optional_rev = git_crate(os.path.join(org, 'optional_sibling'), 'optional_sibling', '0.5.0')
         git_crate(os.path.join(other, 'stranger'), 'stranger', '0.1.0')
         crate = os.path.join(d, 'crate')
         os.makedirs(os.path.join(crate, 'src'))
@@ -210,6 +249,8 @@ def selftest():
                     f'middle = {{ version = "0.3.0", git = "{owner}/middle" }}\n'
                     f'published_sibling = {{ version = "1.0.0", git = "{owner}/published_sibling" }}\n'
                     f'stranger = {{ version = "0.1.0", git = "file://{other}/stranger" }}\n'
+                    f'optional_sibling = {{ version = "0.5.0", git = "{owner}/optional_sibling", '
+                    'optional = true }\n'
                     '\n[dev-dependencies]\n'
                     f'unversioned = {{ git = "{owner}/unversioned" }}\n'
                     f'renamed = {{ package = "tester", version = "0.4.0", git = "{owner}/tester" }}\n')
@@ -227,12 +268,13 @@ def selftest():
         middle_rev = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=os.path.join(org, 'middle'),
                                     check=True, capture_output=True, text=True).stdout.strip()
         check('the absent siblings are patched, each at the commit the crate itself resolved '
-              '(not the one another dependency pins), and a renamed dev-dependency by its package',
-              patches, {'sibling': (f'{owner}/sibling', sibling_rev),
+              '(not the one another dependency pins), a renamed dev-dependency by its package, and '
+              'an optional one', patches, {'sibling': (f'{owner}/sibling', sibling_rev),
+                        'optional_sibling': (f'{owner}/optional_sibling', optional_rev),
                         'middle': (f'{owner}/middle', middle_rev),
                         'tester': (f'{owner}/tester', tester_rev)})
         check('crates.io is asked once per versioned crate of the organization', sorted(asked),
-              ['middle', 'published_sibling', 'sibling', 'tester'])
+              ['middle', 'optional_sibling', 'published_sibling', 'sibling', 'tester'])
         check('a versioned git dependency of another owner is named', skipped,
               [f'stranger (file://{other}/stranger)'])
         check('a trailing slash on the owner changes nothing',
@@ -299,8 +341,13 @@ def main(argv):
         print(f'unpublished_siblings: {e}; not guessing', file=sys.stderr)
         return 1
     for entry in skipped:
+        hint = ''
+        if entry.lower().partition('(')[2].startswith(owner_url.rstrip('/').lower() + '/'):
+            hint = ' Its URL differs from the owner only in case; write the owner as GitHub does.'
         print(f'::notice::{entry} is a git dependency from outside {owner_url}; the rehearsal leaves '
-              'it to crates.io.')
+              f'it to crates.io.{hint}')
+    if os.path.exists(out):
+        os.remove(out)
     if not patches:
         print('==> every git dependency of the organization is on crates.io, or there is none')
         return 0
