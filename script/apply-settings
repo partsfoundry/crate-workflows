@@ -3,7 +3,11 @@
 
     script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--dry-run]
 
-`--crate` fills the docs.rs homepage; `--topic` appends one more topic. The topics set are the shared ones, the repository's own entry in the file's `extra_topics` table (helpers/settings_topics.py), and each `--topic`; setting topics replaces the list, so a crate's own topics must be in the table. The description is
+`--crate` fills the docs.rs homepage; `--topic` appends one more topic.
+The topics set are the shared ones, the repository's own entry in the file's `extra_topics` table
+(helpers/settings_topics.py), and each `--topic`. Setting topics replaces the list, so a crate's own
+topics must be in the table; a `--topic` that is not in the table is reported as drift by the next
+check-settings run. `--dry-run` prints the topic list. The description is
 the `description` of the repository's Cargo.toml `[package]` on its default branch, read through the
 API, or the repository's own entry in the file's `descriptions` table (helpers/settings_description.py);
 a crate with neither is refused. `--cargo-toml PATH` reads a local Cargo.toml instead, for a new
@@ -67,6 +71,11 @@ def installed_on_all(installations, slug):
     return False
 
 
+def topics_body(s, repo, extra):
+    """The body of the topics call: shared, the repository's own, then `extra`."""
+    return {'names': settings_topics.wanted(s, repo, extra)}
+
+
 def selftest():
     on_all = {'installations': [{'app_slug': 'a', 'repository_selection': 'all'}]}
     selected = {'installations': [{'app_slug': 'a', 'repository_selection': 'selected'}]}
@@ -80,6 +89,13 @@ def selftest():
         if got != want:
             ok = False
             print(f'FAIL {name}: expected {want}, got {got}')
+    cfg = {'metadata': {'topics': ['rust']}, 'extra_topics': {'own': ['usb']}}
+    for name, got, want in (('own topics are kept', topics_body(cfg, 'o/own', []), {'names': ['rust', 'usb']}),
+                            ('a repository with none', topics_body(cfg, 'o/plain', []), {'names': ['rust']}),
+                            ('--topic is added', topics_body(cfg, 'o/plain', ['x']), {'names': ['rust', 'x']})):
+        if got != want:
+            ok = False
+            print(f'FAIL topics, {name}: expected {want}, got {got}')
     print('apply-settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -238,8 +254,10 @@ def main(argv):
             except json.JSONDecodeError:
                 pass
 
-    topics = settings_topics.wanted(s, repo, args.topic)
-    step('topics', f'repos/{repo}/topics', method='PUT', json_body={'names': topics})
+    body = topics_body(s, repo, args.topic)
+    if args.dry_run:
+        print(f'apply-settings: (dry run) topics will be {body["names"]}')
+    step('topics', f'repos/{repo}/topics', method='PUT', json_body=body)
 
     if refusals:
         print(f'\napply-settings: {len(refusals)} setting(s) refused; a person owes these:')

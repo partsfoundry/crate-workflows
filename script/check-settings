@@ -10,7 +10,8 @@ differ by organization come from the file's `owners` entry for the repository's 
 changed by hand in the web interface is a red run, not a surprise; the run's output names the
 setting, the value the file rules, and the value the repository now has.
 
-What this reads: features, merging, the description, the topics, security toggles, the Actions permission set (including sha_pinning_required and the fork pull request approval
+What this reads: features, merging, the description, the topics, security toggles, the Actions
+permission set (including sha_pinning_required and the fork pull request approval
 policy) and allowlist (patterns compared exactly), the `crates-io` environment's reviewers, both rulesets (target, conditions, bypass actors, and every
 rule with its parameters), and the label set. What it does not read: team membership and app
 installation permissions, which need organization scopes; those drift silently, and this is the BUGS
@@ -114,6 +115,12 @@ def description_diffs(repo, live, s, cargo_toml=None):
         return [f'metadata.description: {e}']
     got = live.get('description')
     return [] if got == want else [f'metadata.description: file says {want!r}, repository has {got!r}']
+
+
+def metadata_diffs(repo, live, s, cargo_toml=None):
+    """The description and the topics of the live repository read against the file."""
+    return (description_diffs(repo, live, s, cargo_toml)
+            + settings_topics.differences(s, repo, live.get('topics')))
 
 
 def forbidden(err):
@@ -234,6 +241,16 @@ def selftest():
         if len(found) != n:
             ok = False
             print(f'FAIL description, {name}: expected {n} finding(s), got {found}')
+    topics = {'metadata': {'topics': ['rust']}, 'extra_topics': {'own': ['usb']},
+              'descriptions': {'own': 'Its own words', 'plain': 'Plain words'}}
+    for name, repo, live, n in (('shared and own read back', 'o/own', ['rust', 'usb'], 0),
+                                ('a lost own topic is drift', 'o/own', ['rust'], 1),
+                                ('an unlisted live topic is drift', 'o/plain', ['rust', 'usb'], 1)):
+        text = 'Its own words' if repo == 'o/own' else 'Plain words'
+        found = metadata_diffs(repo, {'description': text, 'topics': live}, topics)
+        if len(found) != n:
+            ok = False
+            print(f'FAIL topics, {name}: expected {n} finding(s), got {found}')
     omitted = repo_read_diffs('o/r', {}, wanted)
     if not omitted or 'Contents' not in omitted[0] or 'None' in omitted[0]:
         ok = False
@@ -275,8 +292,7 @@ def main(argv):
         print(f'check-settings: could not read {repo}: {err}', file=sys.stderr)
         return 2
     diffs.extend(repo_read_diffs(repo, live, {**s['features'], **s['merging']}))
-    diffs.extend(description_diffs(repo, live, s))
-    diffs.extend(settings_topics.differences(s, repo, live.get('topics')))
+    diffs.extend(metadata_diffs(repo, live, s))
 
     ssa = (live.get('security_and_analysis') or {})
     if not ssa:

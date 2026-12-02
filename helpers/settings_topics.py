@@ -59,12 +59,17 @@ def file_findings(settings):
         if not isinstance(topics, list):
             out.append(f'extra_topics.{name} is not a list')
             continue
+        if name != name.split('/')[-1]:
+            out.append(f'extra_topics.{name} names an owner; the key is the repository name alone')
         for t in topics:
-            if not isinstance(t, str) or not TOPIC.match(t):
+            if not isinstance(t, str) or not TOPIC.fullmatch(t):
                 out.append(f'extra_topics.{name} holds {t!r}, which GitHub refuses as a topic')
             elif t in shared:
                 out.append(f'extra_topics.{name} repeats the shared topic {t!r}')
-        if len(set(shared) | set(topics)) > GITHUB_LIMIT:
+        strings = [t for t in topics if isinstance(t, str)]
+        if len(set(strings)) != len(strings):
+            out.append(f'extra_topics.{name} lists a topic twice')
+        if len(set(shared) | set(strings)) > GITHUB_LIMIT:
             out.append(f'extra_topics.{name} makes more than {GITHUB_LIMIT} topics')
     return out
 
@@ -90,6 +95,10 @@ def selftest():
     expect('a good file', file_findings(s | {'extra_topics': {'_readme': 'x', 'own': ['usb']}}), [])
     expect('a bad topic', len(file_findings(s | {'extra_topics': {'own': ['Bad Topic']}})), 1)
     expect('a repeat of a shared topic', len(file_findings(s | {'extra_topics': {'own': ['rust']}})), 1)
+    expect('a key with an owner', len(file_findings(s | {'extra_topics': {'o/own': ['usb']}})), 1)
+    expect('a repeat in one list', len(file_findings(s | {'extra_topics': {'own': ['usb', 'usb']}})), 1)
+    expect('a trailing newline', len(file_findings(s | {'extra_topics': {'own': ['usb\n']}})), 1)
+    expect('a non-string topic', len(file_findings(s | {'extra_topics': {'own': [['x']]}})), 1)
     expect('over the limit',
            len(file_findings(s | {'extra_topics': {'own': [f't{i}' for i in range(19)]}})), 1)
     expect('the real settings file', file_findings(json.loads(SETTINGS.read_text())), [])
