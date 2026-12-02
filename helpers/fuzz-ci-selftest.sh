@@ -198,6 +198,14 @@ scan manifest-target 1
 scan forbid-in-module 1
 scan bracket-before-path 1
 scan macro-drops-cfg 1
+scan path-after-left-to-right-mark 1
+scan lone-carriage-return 1
+scan shebang-with-quote 1
+scan raw-after-string 1
+scan raw-after-character 1
+scan raw-lifetime 1
+scan raw-after-raw-identifier 1
+scan raw-c-string-prefix 1
 scan macro-drops-inline-cfg 1
 scan string-after-number 1
 scan attributes-on-generic-parameter 1

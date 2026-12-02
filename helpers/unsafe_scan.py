@@ -23,8 +23,8 @@ A file is skipped when it is declared (`#[cfg(test)] mod tests;`) and no shipped
 directly or through another shipped module. A file nothing declares counts as shipped, since the
 scan may have missed its declaration, and so does a target the manifest names by `path`. Every file
 is searched when the source has `path =`, the word `include`, an attribute a macro
-fills in, a `mod x;` inside brackets, or `mod` followed by anything but a name and `;` or
-`{`, because the scan does not resolve those. A module that another crate's macro writes is not seen.
+fills in, a `mod x;` inside brackets, `mod` followed by anything but a name and `;` or
+`{`, or text the scan may split into tokens unlike Rust (`HARD_TO_LEX`), because the scan does not resolve those. A module that another crate's macro writes is not seen.
 
 Exit codes: 0 clean; 1 `unsafe` found; 2 a mistake in the arguments or no source to read.
 """
@@ -39,6 +39,10 @@ CFG_TEST = re.compile(r'#\s*(!?)\s*\[\s*cfg\s*\(\s*(?:test|kani)\s*\)\s*\]')
 MOD_FILE = re.compile(r'\bmod\s+(?:r#)?(\w+)\s*;')
 MACRO_HEAD = re.compile(r'!\s*\w*\s*\Z')
 UNRESOLVED = re.compile(r'\binclude\b|#\s*!?\s*\[\s*\$|\bpath\s*=')
+# A lone carriage return, a byte order mark, a shebang, white space that only Rust or only Python
+# counts as such, or a raw string whose prefix may belong to the token before it.
+HARD_TO_LEX = re.compile(r'\r(?!\n)|[\x1c-\x1f\x85\xa0\ufeff\u1680\u2000-\u200f\u2028\u2029\u202f\u205f\u3000]|'
+                         r'\A\s*#!(?!\[)|["\'#][bc]?r#*"|cr#*"')
 MOD_WORD = re.compile(r'\bmod\b')
 MOD_PLAIN = re.compile(r'mod\s+(?:r#)?\w+\s*[;{]')
 INNER_ATTRS = re.compile(r'(?:\s|#\s*!\s*\[[^\]]*\])*')
@@ -201,8 +205,12 @@ def drop_test_items(text):
 
 
 def blanked(path):
-    with open(path, encoding='utf-8', errors='replace') as f:
-        return blank(f.read())
+    return blank(text_of(path))
+
+
+def text_of(path):
+    with open(path, encoding='utf-8', errors='replace', newline='') as f:
+        return f.read()
 
 
 def code_of(path):
@@ -228,8 +236,9 @@ def shipped_files(files, roots):
     """
     declared, edges = set(), {}
     for path in files:
-        whole = blanked(path)
-        if UNRESOLVED.search(whole) or any(not MOD_PLAIN.match(whole, m.start())
+        raw = text_of(path)
+        whole = blank(raw)
+        if HARD_TO_LEX.search(raw) or UNRESOLVED.search(whole) or any(not MOD_PLAIN.match(whole, m.start())
                                            for m in MOD_WORD.finditer(whole)) \
                 or any(depth_at(whole, m.start()) for m in MOD_FILE.finditer(whole)):
             return files
