@@ -173,4 +173,41 @@ scan forbid 0
 scan unsafe-only-in-tests 0
 scan unsafe-fn-after-test-module 1
 scan forbid-only-in-lib 1
+# A module file is judged by its declaration: skipped when only cfg(test) or cfg(kani) reaches it.
+scan test-module-files 0
+scan test-module-files-and-shipped 1
+grep -q '/src/data.rs:' "$work/scan.out" || fail "the shipped file is not named"
+[ "$(grep -c ': .unsafe. in' "$work/scan.out")" -eq 1 ] || fail "a test-only file was counted: $(cat "$work/scan.out")"
+scan module-shipped-and-tested 1
+scan undeclared-file 1
+scan path-attribute 1
+scan included-file 1
+scan shipped-mod-in-braces 1
+scan cfg-any-module 1
+scan cfg-on-field 1
+scan cfg-on-tuple-field 1
+scan cfg-on-parameter 1
+scan cfg-on-tail-expression 1
+scan cfg-inner-in-block 1
+scan cfg-in-macro-body 1
+scan cfg-on-generic-parameter 1
+scan macro-supplies-semicolon 1
+scan macro-strips-attribute 1
+scan aliased-include 1
+scan manifest-target 1
+scan forbid-in-module 1
+scan bracket-before-path 1
+scan macro-drops-cfg 1
+scan path-after-left-to-right-mark 1
+scan lone-carriage-return 1
+scan shebang-with-quote 1
+scan raw-after-string 1
+scan raw-after-character 1
+scan raw-lifetime 1
+scan raw-after-combining-mark 1
+scan raw-after-raw-identifier 1
+scan raw-c-string-prefix 1
+scan macro-drops-inline-cfg 1
+scan string-after-number 1
+scan attributes-on-generic-parameter 1
 echo "fuzz-ci-selftest: ok"

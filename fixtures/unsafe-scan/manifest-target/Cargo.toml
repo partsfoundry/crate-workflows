@@ -1,0 +1,11 @@
+[package]
+name = "manifest_target"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "x"
+path = "src/x.rs"
+
+[workspace]
