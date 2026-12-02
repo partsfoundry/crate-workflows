@@ -8,7 +8,7 @@ name: fuzz watch
 
 on:
   schedule:
-    # Daily 14:00 UTC, after the Tuesday morning fuzz crons end.
+    # Daily. GitHub may start a Tuesday fuzz run many hours late, so no one hour sees them all.
     - cron: '0 14 * * *'
   workflow_dispatch:
 

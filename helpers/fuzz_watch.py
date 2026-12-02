@@ -10,14 +10,16 @@ token that can write issues in this repository alone, and runs no crate's code.
 
 For each public repository of ORG that is not archived and has the workflow in WATCHED, it looks at
 the newest scheduled or dispatched run on the default branch that ended in a verdict. A cancelled or
-skipped run is no verdict and is passed over. A failure, a timeout or a startup failure is listed
+skipped run is no verdict and is passed over. While a run or a new attempt is still going, a
+repository keeps the row it had. A failure, a timeout or a startup failure is listed
 with a link to the run, and so is a workflow GitHub or a person has disabled, which no longer runs.
 The issue holds links and outcomes only, never a run's output.
 
 The issue is found by its label and the marker on the body's first line. It is opened when the list
 is not empty, rewritten with a comment when the list changes, left alone when it does not, and
 closed when the list is empty. A repository that could not be read keeps the row it had, the issue
-is not closed, and the exit code is 1.
+is not closed, and the exit code is 1. Closing the issue by hand, or taking its label off, opens a new
+one the next day while anything is red.
 
 Exit codes: 0 done; 1 something could not be read or the issue could not be written; 2 a mistake in
 the arguments. Workflow, label, marker and file names are provisional.
@@ -71,36 +73,38 @@ def every_page(api, path):
 
 
 def newest_verdict(api, full_name, branch, workflow):
-    """The newest run with a verdict, or None."""
+    """(the newest run with a verdict or None, whether a newer one or a new attempt still runs)."""
     runs = []
     for event in EVENTS:
         got = api('GET', f'repos/{full_name}/actions/workflows/{workflow}/runs?branch={branch}'
-                  f'&event={event}&status=completed&per_page=20') or {}
-        runs += [r for r in got.get('workflow_runs', []) if r['conclusion'] in VERDICTS]
-    return max(runs, key=lambda r: r['created_at'], default=None)
+                  f'&event={event}&per_page=20') or {}
+        runs += got.get('workflow_runs', [])
+    runs.sort(key=lambda r: r['created_at'])
+    verdicts = [r for r in runs if r['conclusion'] in VERDICTS]
+    return (verdicts[-1] if verdicts else None), bool(runs) and runs[-1]['status'] != 'completed'
 
 
 def row_of(api, repo, workflow):
-    """This repository's row, or None when it has no such workflow or its newest run is green."""
+    """(this repository's row or None, whether its newest run is still going)."""
     name, branch = repo['full_name'], repo['default_branch']
     try:
         state = api('GET', f'repos/{name}/actions/workflows/{workflow}')['state']
     except ApiError as e:
         if e.missing:
-            return None
+            return None, False
         raise
     if state != 'active':
-        return f'- {name}: `{workflow}` is `{state}`, so it does not run'
-    run = newest_verdict(api, name, branch, workflow)
+        return f'- {name}: `{workflow}` is `{state}`, so it does not run', False
+    run, going = newest_verdict(api, name, branch, workflow)
     if run is None or run['conclusion'] == 'success':
-        return None
+        return None, going
     return (f'- {name}: [{workflow} of {run["created_at"][:10]}]({run["html_url"]}) ended '
-            f'`{run["conclusion"]}`')
+            f'`{run["conclusion"]}`'), going
 
 
 def collect(api, owner):
-    """(rows, problems): the rows to list, and {repository: why it could not be read}."""
-    rows, problems = [], {}
+    """(rows, problems, going): the rows, {repository: why unread}, and the ones still running."""
+    rows, problems, going = [], {}, set()
     repos = every_page(api, f'orgs/{owner}/repos?type=public')
     if not repos:
         problems[owner] = 'lists no public repository'
@@ -109,13 +113,15 @@ def collect(api, owner):
             continue
         for workflow in WATCHED:
             try:
-                row = row_of(api, repo, workflow)
+                row, running = row_of(api, repo, workflow)
             except (ApiError, KeyError, TypeError) as e:
                 problems[repo['full_name']] = str(e)
                 continue
+            if running:
+                going.add(repo['full_name'])
             if row:
                 rows.append(row)
-    return rows, problems
+    return rows, problems, going
 
 
 def render(rows):
@@ -138,7 +144,11 @@ def rows_in(body):
             if x.startswith('- ')]
 
 
-def act(api, repository, rows, unread=()):
+def name_in(row):
+    return row[2:].split(':')[0]
+
+
+def act(api, repository, rows, unread=(), going=()):
     """What the list asks of the issue. Returns a line saying what was done."""
     issues = every_page(api, f'repos/{repository}/issues?labels={LABEL}&state=open')
     mine = [i for i in issues if 'pull_request' not in i
@@ -146,7 +156,9 @@ def act(api, repository, rows, unread=()):
     issue = min(mine, key=lambda i: i['number'], default=None)
     path = f'repos/{repository}/issues'
     before = rows_in(issue['body']) if issue else []
-    kept = [r for r in before if r[2:].split(':')[0] in unread]
+    listed = {name_in(r) for r in rows}
+    kept = [r for r in before if name_in(r) not in listed
+            and (name_in(r) in unread or name_in(r) in going)]
     rows = sorted(rows + kept)
     if rows:
         if issue is None:
@@ -186,13 +198,13 @@ def main(argv, api=gh_api):
     p.add_argument('--dry-run', action='store_true', help='print the list; write nothing')
     args = p.parse_args(argv[1:])
     try:
-        rows, problems = collect(api, args.owner)
+        rows, problems, going = collect(api, args.owner)
         for row in rows:
             print(row)
         if args.dry_run:
             print(f'==> {len(rows)} row(s); dry run, nothing written')
         else:
-            print(f'==> fuzz watch: {act(api, args.repository, rows, problems)}')
+            print(f'==> fuzz watch: {act(api, args.repository, rows, problems, going)}')
     except ApiError as e:
         problems = {args.owner: str(e)}
     for name, why in problems.items():
@@ -211,8 +223,8 @@ def selftest():
             ok = False
             print(f'FAIL {label}: got {got!r} want {want!r}', file=sys.stderr)
 
-    def run(conclusion, day, event='schedule'):
-        return {'conclusion': conclusion, 'created_at': f'2026-11-{day:02}T00:00:00Z', 'event': event,
+    def run(conclusion, day, event='schedule', status='completed'):
+        return {'status': status, 'conclusion': conclusion, 'created_at': f'2026-11-{day:02}T00:00:00Z', 'event': event,
                 'html_url': f'https://example.invalid/{day}'}
 
     class Fake:
@@ -288,6 +300,9 @@ def selftest():
     rc, out = go(fake)
     expect('a change: one comment, one issue', (len(fake.issues), len(fake.issues[1]['comments'])), (1, 1))
     expect('the comment names the one gone', 'No longer listed:\n\n- o/cut' in fake.issues[1]['comments'][0], True)
+    fake.runs['red'][-1].update(status='in_progress', conclusion=None)
+    rc, out = go(fake)
+    expect('a new attempt of the red run hides nothing', rows_in(fake.issues[1]['body']), rows[1:])
     fake.runs['red'].append(run('success', 27))
     fake.unread = {'red', 'green'}
     rc, out = go(fake)

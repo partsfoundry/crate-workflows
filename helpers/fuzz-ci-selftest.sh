@@ -184,4 +184,16 @@ scan path-attribute 1
 scan included-file 1
 scan shipped-mod-in-braces 1
 scan cfg-any-module 1
+scan cfg-on-field 1
+scan cfg-on-tuple-field 1
+scan cfg-on-parameter 1
+scan cfg-on-tail-expression 1
+scan cfg-inner-in-block 1
+scan cfg-in-macro-body 1
+scan cfg-on-generic-parameter 1
+scan macro-supplies-semicolon 1
+scan macro-strips-attribute 1
+scan aliased-include 1
+scan manifest-target 1
+scan forbid-in-module 1
 echo "fuzz-ci-selftest: ok"
