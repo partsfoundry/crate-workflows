@@ -206,6 +206,7 @@ echo "ok"
 
 echo "==> mutation-diff exempts only the caller's own app on its own branch"
 sh helpers/mutation-diff-exempt-selftest.sh
+sh helpers/release-gate-selftest.sh
 echo "ok"
 
 echo "==> the coverage floor reads exemptions relative to the repository root"
