@@ -9,7 +9,6 @@
 set -eu
 
 cd "$(dirname "$0")/.."
-root="$PWD"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fail=0
