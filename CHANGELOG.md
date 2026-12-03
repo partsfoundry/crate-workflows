@@ -13,9 +13,11 @@ call that sits more than one release behind, or behind a release older than 7 da
   weekly caller already grants; without it the job ends in a warning.
 - `check.yml` gains `miri build`, which compiles every test binary for Miri on a pull request and
   interprets only the test listing, so no test runs (`--no-run` would not compile the tests). On a
-  large crate it took about 70 seconds from a cold cache, after the toolchain install. A build error is red; a nightly with no miri
-  component is a notice and the job passes. It is not one of the required checks. The Miri run stays
-  in `weekly.yml`.
+  large crate it took about 70 seconds from a cold cache, after the toolchain install. A build
+  error is red. Doc tests are not compiled there; only the weekly Miri run covers them. If nightly
+  cannot be installed with the miri component (missing that day, or a network failure), the job
+  gives a notice and passes. It is not one of the required checks. The Miri run stays in
+  `weekly.yml`.
 - The `fmt` job also checks a crate's `fuzz/` (its own workspace, which the existing check does not
   reach). A crate whose fuzz sources are not formatted turns red on this release.
 - `check / mutation-diff` refuses an entry of `.github/mutants-exempts` that a pull request's diff leaves
