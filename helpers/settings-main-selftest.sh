@@ -33,7 +33,14 @@ printf '[package]\nname = "rsext4"\ndescription = "A stand-in description"\n' >"
 # check <label> <live topics as a JSON list> <live description> <metadata.topics wanted: yes|no> <metadata.description wanted: yes|no>
 check() {
 	printf '{"topics": %s, "description": "%s"}\n' "$2" "$3" >"$work/live.json"
-	out="$(STUB_DIR="$work" PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1 || true)"
+	rc=0
+	out="$(STUB_DIR="$work" PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+	# Exit 0 is a match and 1 is a difference; anything else, or a traceback, is a crash.
+	if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s' "$out" | grep -q 'Traceback'; then
+		echo "settings-main selftest: $1: check-settings crashed (exit $rc):" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
 	for pair in "topics:$4" "description:$5"; do
 		key="metadata.${pair%%:*}"
 		want="${pair##*:}"
@@ -56,7 +63,14 @@ apply() {
 	label="$1"
 	want="$2"
 	shift 2
-	out="$(python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" "$@" 2>&1 || true)"
+	rc=0
+	out="$(python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" "$@" 2>&1)" || rc=$?
+	# A dry run refuses nothing, so it must exit 0 and show no traceback.
+	if [ "$rc" != 0 ] || printf '%s' "$out" | grep -q 'Traceback'; then
+		echo "settings-main selftest: apply-settings, $label: exit $rc, wanted a clean dry run:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
 	if ! printf '%s\n' "$out" | grep -qF "topics will be $want"; then
 		echo "settings-main selftest: apply-settings, $label: wanted 'topics will be $want' in:" >&2
 		printf '%s\n' "$out" >&2

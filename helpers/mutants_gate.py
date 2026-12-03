@@ -2,6 +2,7 @@
 """A mutation survivor fails the run unless the caller exempted it with a reason.
 
     python3 mutants_gate.py [--diff] [--shards N] [--prefix DIR/] [--findings FILE] <mutants.out-dir> [<exempts-file>]
+    python3 mutants_gate.py [--prefix DIR/] --listed LIST.json <exempts-file>
 
 cargo-mutants writes `outcomes.json` in its `mutants.out` directory. The directory given here is
 either one such directory, or a directory whose subdirectories each hold one: the shards of one
@@ -31,6 +32,11 @@ generates the mutants of the changed lines only, so an exemption that names no s
 not stale, only out of reach, and the stale-exemption check is skipped. A survivor or a timeout
 that is not exempted fails the same way. The full mutation run, without `--diff`, is the one that
 calls an exemption stale.
+
+`--listed LIST.json` judges the exempts file alone, against `cargo mutants --list --json`, with
+nothing tested: an entry on a line that holds no mutant fails, as does a malformed one. An entry
+that has shifted onto another mutant's line is not seen here; helpers/mutants_exempts_moved.py
+refuses the pull request that shifts it.
 
 `--findings FILE` also writes what the gate refused as JSON, for helpers/mutation_issue.py to
 list in the crate's issue: `refused` ([{verdict, where, mutant}]), `stale` and `malformed` (the
@@ -130,6 +136,32 @@ def write_summary(refused):
             f.write(text + '\n')
 
 
+def judge_listed(list_path, exempt_path, prefix):
+    """`--listed`: 1 if an entry under `prefix` sits on no listed mutant's line, else 0."""
+    try:
+        mutants = json.loads(Path(list_path).read_text())
+        if not isinstance(mutants, list):
+            raise TypeError('not a list')
+        listed = {f"{m['file']}:{m['span']['start']['line']}" for m in mutants}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f'mutants_gate: {list_path} is not a list of mutants: {e!r}', file=sys.stderr)
+        return 1
+    try:
+        exempts, problems = parse_exempts(Path(exempt_path).read_text())
+    except FileNotFoundError:
+        exempts, problems = {}, []
+    for p in problems:
+        print(f'mutants_gate: {exempt_path}:{p}', file=sys.stderr)
+    shifted = sorted(k for k in exempts if k.startswith(prefix) and k not in listed)
+    for key in shifted:
+        print(f'mutants_gate: {exempt_path}: {key} is exempted but no mutant is on that line',
+              file=sys.stderr)
+    if problems or shifted:
+        return 1
+    print(f'==> mutation exemptions: {len(exempts)} in {exempt_path}, none on a line without a mutant')
+    return 0
+
+
 def write_findings(path, findings):
     """The `--findings` file: what the gate refused, for helpers/mutation_issue.py."""
     if path:
@@ -160,6 +192,13 @@ def main(argv):
             print('mutants_gate: --prefix wants a directory', file=sys.stderr)
             return 2
         del args[i:i + 2]
+    if '--listed' in args:
+        i = args.index('--listed')
+        rest = args[:i] + args[i + 2:]
+        if len(args) < i + 2 or len(rest) != 1 or diff_only or findings_path:
+            print('mutants_gate: want [--prefix DIR/] --listed LIST.json <exempts-file>', file=sys.stderr)
+            return 2
+        return judge_listed(args[i + 1], rest[0], prefix)
     if '--shards' in args:
         i = args.index('--shards')
         try:
@@ -337,6 +376,32 @@ def selftest():
         exempt.write_text(every + 'no reason here\n')
         expect('--diff still refuses a bad line', run(['gate', '--diff', str(shards), str(exempt)]), 1)
         expect('--diff with no outcomes fails', run(['gate', '--diff', str(Path(tmp) / 'nothing')]), 1)
+
+        # --listed: judged against `cargo mutants --list --json`, with nothing tested. An entry on a
+        # line that holds no mutant has gone stale, as every entry below an inserted line does.
+        listed = Path(tmp) / 'listed.json'
+        listed.write_text(json.dumps([{'file': f, 'name': 'x', 'span': {'start': {'line': n, 'column': 5}}}
+                                      for f, n in (('a/src/a.rs', 3), ('a/src/a.rs', 3), ('a/src/b.rs', 5))]))
+        exempt.write_text('a/src/a.rs:3 # equivalent\na/src/b.rs:5 # loops forever\n')
+        expect('--listed: every entry is on a mutant', run(['gate', '--listed', str(listed), str(exempt)]), 0)
+        exempt.write_text('a/src/a.rs:4 # equivalent\na/src/b.rs:5 # loops forever\n')
+        expect('--listed: a shifted entry fails', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        exempt.write_text('a/src/a.rs:5 # the line is in b.rs\n')
+        expect('--listed: the file counts too', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        exempt.write_text('b/src/lib.rs:2 # another crate\n')
+        expect('--listed: another crate is out of reach',
+               run(['gate', '--prefix', 'a/', '--listed', str(listed), str(exempt)]), 0)
+        expect('--listed: without a prefix it is stale', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        exempt.write_text('a/src/a.rs:3\n')
+        expect('--listed: an entry without a reason fails', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        expect('--listed: no exempts file passes', run(['gate', '--listed', str(listed), str(Path(tmp) / 'none')]), 0)
+        exempt.write_text('')
+        for label, text in (('empty', ''), ('not JSON', 'x'), ('not a list', '{}'), ('a list without spans', '[{}]')):
+            listed.write_text(text)
+            expect(f'--listed: {label} is refused', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        listed.write_text('[]')
+        expect('--listed: no mutants and no entries passes', run(['gate', '--listed', str(listed), str(exempt)]), 0)
+        expect('--listed wants a file', run(['gate', str(exempt), '--listed']), 2)
 
         # --findings: written on every path, naming what was refused and nothing that passed.
         found = Path(tmp) / 'findings.json'
