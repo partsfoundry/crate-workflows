@@ -55,6 +55,13 @@ on:
           and the full run judge a mutant with the same tests.
         type: string
         default: cargo
+      mutation-diff-mutants-per-shard:
+        description: >-
+          The most mutants one mutation-diff job tests before the changed lines are split over
+          another, up to 8 jobs, whose shares then grow past it. A crate whose mutants are slow to build or test lowers it, so a
+          share ends well inside the 20-minute cap.
+        type: number
+        default: 32
 
 permissions:
   contents: read
@@ -555,32 +562,37 @@ jobs:
 
   # The pull request's changed lines, mutated (helpers/mutation-diff.sh): a survivor or a timeout
   # on a line this pull request changed fails unless .github/mutants-exempts lists it with a
-  # reason. The cargo-mutants run has a 20-minute cap. Reaching it fails unless the caller's full
+  # reason. mutation-diff-plan counts the mutants, `mutation-diff` tests one shard each, and
+  # mutation-diff-verdict judges the plan and every shard together. The verdict job carries the name
+  # `mutation-diff`, so `check / mutation-diff` stays the one required check. The shard job keeps
+  # the id `mutation-diff`, so a caller's budget line for it still applies.
+  #
+  # Each shard's cargo-mutants run has a 20-minute cap. Reaching it fails unless the caller's full
   # mutation workflow (mutation.yml) has a green run at the pull request's exact head commit, which
-  # judged every mutant; the failure names the dispatch command. The run listing is read with this
+  # judged every mutant; the failure names the dispatch command. The run listing is read with the
   # job's token, which reads a public repository's Actions runs with contents: read (the mutation
-  # plan and the release gate read them the same way), so the caller grants nothing more. On a push
-  # or a dispatch on main there is no pull request diff, so the job is skipped. A dispatch anywhere
-  # else fails: a skip would count as passed for a pull request with that head. A pull
-  # request that the caller's own app opened from the caller's exempt branch prefix
-  # (mutation-diff-exempt-author and mutation-diff-exempt-branch-prefix; helpers/mutation-diff-exempt.sh holds the conditions) passes
-  # without mutating: the job still runs and ends green, with the reason in its log, rather than
-  # being skipped.
-  mutation-diff:
-    name: mutation-diff
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+  # plan and the release gate read them the same way), so the caller grants nothing more.
+  #
+  # On a push or a dispatch on main there is no pull request diff, so all three jobs are skipped. A
+  # dispatch anywhere else fails the verdict: a skip would count as passed for a pull request with
+  # that head. A pull request that the caller's own app opened from the caller's exempt branch
+  # prefix (mutation-diff-exempt-author and mutation-diff-exempt-branch-prefix;
+  # helpers/mutation-diff-exempt.sh holds the conditions) passes without mutating: the plan says so
+  # and why in its log, the shards are skipped, and the verdict still runs and ends green.
+  mutation-diff-plan:
+    name: mutation-diff plan (count the mutants)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
+    outputs:
+      decision: ${{ steps.exemption.outputs.exempt == 'true' && 'exempt' || steps.plan.outputs.decision }}
+      count: ${{ steps.plan.outputs.count || '0' }}
+      shards: ${{ steps.plan.outputs.shards || '[0]' }}
     env:
       RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - name: a dispatch off main judges no pull request
-        if: github.event_name == 'workflow_dispatch'
-        run: |
-          echo "A dispatch of this workflow counts on main only. This run has no pull request diff to mutate."
-          exit 1
       # Full history: the diff's base is the merge ref's first parent.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -608,16 +620,14 @@ jobs:
         uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
           tool: cargo-mutants@27.1.0
-      - if: steps.exemption.outputs.exempt != 'true' && inputs.mutation-diff-test-tool == 'nextest'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
-        with:
-          tool: cargo-nextest@0.9.152
       # A pull request's checkout is the merge of its head into its base, so the first parent is
       # the base the pull request is read against. A checkout with one parent cannot say what
-      # changed, and fails rather than guesses. Debug information is off (CARGO_PROFILE_*_DEBUG),
-      # as in mutation.yml: nothing reads it here, and writing it costs build time.
-      - name: mutate the changed lines (20-minute cap)
+      # changed, and fails rather than guesses. Every job of the run checks out the same commit.
+      - name: count the changed lines' mutants
+        id: plan
         if: steps.exemption.outputs.exempt != 'true'
+        env:
+          PER_SHARD: ${{ inputs.mutation-diff-mutants-per-shard }}
         run: |
           set -e
           parents=$(( $(git rev-list --parents -n 1 HEAD | wc -w) - 1 ))
@@ -625,15 +635,90 @@ jobs:
             echo "::error::the checkout has $parents parent(s), not a pull request's merge; no diff to mutate"
             exit 1
           fi
-          .crate-workflows/helpers/mutation-diff.sh "$MANIFEST" HEAD^1 "$GITHUB_WORKSPACE/.github/mutants-exempts" 20
+          .crate-workflows/helpers/mutation-diff-plan.sh "$MANIFEST" HEAD^1 "$PER_SHARD"
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
+  mutation-diff:
+    name: mutation-diff shard ${{ matrix.shard }} of ${{ needs.mutation-diff-plan.outputs.count }}
+    needs: mutation-diff-plan
+    if: needs.mutation-diff-plan.outputs.decision == 'shards'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.mutation-diff-plan.outputs.shards) }}
+    env:
+      RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      # Full history: the diff's base is the merge ref's first parent.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      - run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-mutants@27.1.0
+      - if: inputs.mutation-diff-test-tool == 'nextest'
+        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        with:
+          tool: cargo-nextest@0.9.152
+      # Debug information is off (CARGO_PROFILE_*_DEBUG), as in mutation.yml: nothing reads it here,
+      # and writing it costs build time.
+      - name: mutate this shard of the changed lines (20-minute cap)
+        run: .crate-workflows/helpers/mutation-diff.sh "$MANIFEST" HEAD^1 "$GITHUB_WORKSPACE/.github/mutants-exempts" 20
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_PROFILE_TEST_DEBUG: 0
+          MUTATION_DIFF_SHARD: ${{ matrix.shard }}/${{ needs.mutation-diff-plan.outputs.count }}
           MUTATION_DIFF_TEST_TOOL: ${{ inputs.mutation-diff-test-tool }}
           GH_TOKEN: ${{ github.token }}
           MUTATION_DIFF_REPOSITORY: ${{ github.repository }}
           MUTATION_DIFF_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           MUTATION_DIFF_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
+  # It runs on always(), so a failed or cancelled plan or shard makes this job red rather than
+  # skipped, since a skipped job would satisfy a required status.
+  mutation-diff-verdict:
+    name: mutation-diff
+    needs: [mutation-diff-plan, mutation-diff]
+    if: always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      - name: a dispatch off main judges no pull request
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          echo "A dispatch of this workflow counts on main only. This run has no pull request diff to mutate."
+          exit 1
+      - name: the plan and every shard passed
+        env:
+          PLAN: ${{ needs.mutation-diff-plan.result }}
+          DECISION: ${{ needs.mutation-diff-plan.outputs.decision }}
+          SHARDS: ${{ needs.mutation-diff.result }}
+          COUNT: ${{ needs.mutation-diff-plan.outputs.count }}
+        run: .crate-workflows/helpers/mutation-diff-verdict.sh "$PLAN" "$DECISION" "$SHARDS" "$COUNT"
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

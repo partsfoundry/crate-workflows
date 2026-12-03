@@ -29,6 +29,10 @@
 # value fails. A mutant's timeout is three times the run's own unmutated test pass, measured on the
 # same machine, and never under 20 seconds, as in the full run.
 #
+# MUTATION_DIFF_SHARD, `<k>/<n>` with k from 0, tests one shard of the mutants, taken round-robin, and
+# the cap is the shard's. helpers/mutation-diff-plan.sh makes n at most the count of mutants, so a
+# shard that tests none disagrees with the plan and fails. Unset, the run tests every mutant.
+#
 # Exit 0: no survivor, or every survivor exempted with a reason, or a reached cap with a green full
 # run at the head. Exit 1: anything else, including a broken run, since a required check that fails
 # open examined nothing.
@@ -58,6 +62,8 @@ nextest) set -- --test-tool nextest --cargo-test-arg=--max-fail=1:immediate ;;
 	exit 1
 	;;
 esac
+shard="${MUTATION_DIFF_SHARD:-}"
+[ -z "$shard" ] || set -- "$@" --shard "$shard" --sharding round-robin
 crate_dir="$(dirname "$manifest")"
 root="$(python3 "$(dirname "$gate")/crate_info.py" workspace-root "$manifest")"
 work="$(mktemp -d)"
@@ -75,7 +81,7 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
 	echo "mutation-diff: the base $base does not resolve; the check cannot guess the diff" >&2
 	exit 1
 }
-git -C "$root" diff --relative "$base" HEAD >"$work/pr.diff"
+git -C "$root" diff --text --no-ext-diff --relative "$base" HEAD >"$work/pr.diff"
 rm -rf mutants.out mutants.out.old
 
 rc=0
@@ -102,6 +108,10 @@ esac
 # cargo-mutants writes outcomes.json whenever it had a mutant to test, so a clean exit without one
 # means the diff made none: no Rust on the changed lines.
 if [ ! -f mutants.out/outcomes.json ]; then
+	if [ -n "$shard" ]; then
+		summary "Shard $shard tested no mutant, though the plan gives each shard at least one."
+		exit 1
+	fi
 	summary "The diff made no mutants: no Rust on its changed lines. This pass is not a mutation result."
 	exit 0
 fi
