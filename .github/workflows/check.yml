@@ -219,6 +219,40 @@ jobs:
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
+  # Compiles every test binary for Miri and interprets only the test listing (`-- --list`), so a
+  # change that stops the tests from compiling under Miri is seen on the pull request instead of
+  # at the next weekly run. `cargo miri test --no-run` is not enough: it writes a stub per test
+  # binary and never runs rustc on the test crates. The run itself stays in weekly.yml. Nightly may lack the miri component on a given day; that is a
+  # notice and the job passes, so a nightly outage never blocks a merge. A build error is red.
+  miri-build:
+    name: miri build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      - name: install nightly with miri
+        id: toolchain
+        run: |
+          if rustup toolchain install nightly --profile minimal --component miri; then
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::nightly has no miri component today; the Miri build check is skipped"
+          fi
+      - name: build the tests for Miri
+        if: steps.toolchain.outputs.installed == 'true'
+        run: cargo +nightly miri test --manifest-path "$MANIFEST" -- --list
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
   coverage:
     name: coverage
     runs-on: ubuntu-latest
