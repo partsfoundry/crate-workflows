@@ -634,6 +634,13 @@ jobs:
             exit 1
           fi
           .crate-workflows/helpers/mutation-diff-plan.sh "$MANIFEST" HEAD^1 "$PER_SHARD"
+      # The changed-lines run cannot call an exemption stale. A failure here fails this job, and
+      # with it the verdict. An upstream merge skips it, as it skips the rest of the job.
+      - name: every mutation exemption is on its mutant's line
+        if: steps.exemption.outputs.exempt != 'true'
+        run: |
+          python3 .crate-workflows/helpers/mutants_exempts_moved.py "$MANIFEST" HEAD^1 .github/mutants-exempts
+          .crate-workflows/helpers/mutants-exempts-listed.sh "$MANIFEST" .github/mutants-exempts
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
