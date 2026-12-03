@@ -50,9 +50,10 @@ printf '%s' "$json" | jq -r "$jq_filter"
 STUB
 chmod +x "$work/bin/gh"
 
-# Two weekly releases, one release, and three releases inside two days after a weekly one.
+# Two weekly releases, one release, two a day apart, and three releases inside two days after a weekly one.
 two='[{"tag_name":"v9","published_at":"2026-11-23T00:00:00Z"},{"tag_name":"v8","published_at":"2026-11-16T00:00:00Z"}]'
 one='[{"tag_name":"v9","published_at":"2026-11-23T00:00:00Z"}]'
+pair='[{"tag_name":"v9","published_at":"2026-11-23T00:00:00Z"},{"tag_name":"v8","published_at":"2026-11-22T00:00:00Z"}]'
 burst='[{"tag_name":"v9","published_at":"2026-11-23T00:00:00Z"},{"tag_name":"v8","published_at":"2026-11-22T00:00:00Z"},{"tag_name":"v7","published_at":"2026-11-21T00:00:00Z"},{"tag_name":"v6","published_at":"2026-11-14T00:00:00Z"}]'
 day=86400
 tag_time=1795392000 # 2026-11-23T00:00:00Z
@@ -102,7 +103,7 @@ says "the failure names the oldest missed release and the one to pin" "lacks v7,
 says "the failure names the newest release" "the commit of v9"
 expect pass "a burst, only the newest missed, the first one 8 days old" "$burst" "v9=behind v8=identical" 6
 expect fail "a burst behind a missed weekly release" "$burst" "v9=behind v8=behind v7=behind v6=behind" 1
-expect fail "an older release cannot be compared" "$burst" "v9=behind" 1
+expect fail "an older release cannot be compared" "$pair" "v9=behind" 1
 says "the failure names the release it could not compare" "with release v8"
 expect fail "diverged from the release line" "$two" "v9=diverged v8=diverged" 1
 expect pass "behind the only release, inside the grace" "$one" "v9=behind" 2
