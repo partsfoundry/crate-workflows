@@ -7,6 +7,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
+  name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
+  a crate's own; `script/check-settings` reports a topic difference (it compared none before). A
+  crate repository on a release with this change needs its entry in the table to stay green.
 - `ci.yml` and `proofs.yml` callers gain `workflow_dispatch`, which recovers a push event GitHub lost.
   The release gate accepts only a push or dispatch run on main at the exact commit. A release that
   relied on a pull request run at its head commit, or was dispatched off main, is now refused. A
