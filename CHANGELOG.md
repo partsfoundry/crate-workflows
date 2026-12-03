@@ -7,6 +7,8 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- The settings file allows `partsfoundry/crate-workflows` reusable workflows for every owner, so
+  `settings drift` no longer reports that pattern in a crate repository outside partsfoundry.
 - `weekly.yml` gains `weekly issue`: a red scheduled or dispatched weekly run on the default branch
   files one `weekly-failure` issue in the caller's repository (a job cancelled at its time limit
   counts as red), and a later green run closes it. It needs `issues: write`, which the scaffold's

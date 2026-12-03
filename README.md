@@ -403,9 +403,9 @@ never merges: a person reads the checks, and a release that renames a required c
 - The repository's Actions allowlist is `patterns_allowed` in the settings file, and each pattern
   needs the `@*` suffix: `taiki-e/install-action` alone matches no reference. Every caller
   workflow using a third-party action then ends in `startup_failure` with empty `referenced_workflows`
-  (measured on the canary; the same patterns with `@*` run). The file must name every third-party
-  action the template itself uses: `taiki-e/install-action`. `check-settings` compares the list
-  exactly.
+  (measured on the canary). The file must name
+  `taiki-e/install-action` and the template's reusable workflows, whichever organization owns the
+  crate. `check-settings` compares the list exactly.
 - `proofs / loom` cannot see whether a model reaches the code it checks; the crate asserts
   that itself.
 - Kani is installed with `cargo install --locked kani-verifier` at the version in `.kani-version`.

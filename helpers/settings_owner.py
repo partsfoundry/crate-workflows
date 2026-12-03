@@ -10,13 +10,14 @@ owner, the settings are returned as they are.
 
 The file's `owners` table maps an organization to the values that differ there. While the crate
 repositories move from one organization to another, the two hold different values for the team's
-organization, the release app and its bypass actor id, and the Actions allowlist. A dictionary
-merges key by key, `rulesets` merges by ruleset name, and any other value, a list included,
-replaces the shared one. An override for a ruleset the file does not name is an error, never
-silently dropped.
+organization, the release app and its bypass actor id. A dictionary merges key by key, `rulesets`
+merges by ruleset name, and any other value, a list included, replaces the shared one. An override
+for a ruleset the file does not name is an error, never silently dropped.
 """
 
 import copy
+import json
+import os
 import sys
 
 
@@ -97,6 +98,14 @@ def selftest():
         print('FAIL an override of a ruleset the file does not hold was accepted')
     except ValueError:
         pass
+    # Every crate repository calls the reusable workflows, whichever organization owns it.
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, '..', 'settings', 'repository-settings.json'), encoding='utf-8') as f:
+        real = json.load(f)
+    for owner in ('nifeos', *(o for o in real['owners'] if not o.startswith('_'))):
+        expect(f'{owner} may call the reusable workflows',
+               'partsfoundry/crate-workflows/.github/workflows/*@*'
+               in for_owner(real, owner)['actions']['patterns_allowed'], True)
     print('settings_owner selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
