@@ -35,8 +35,8 @@ calls an exemption stale.
 
 `--listed LIST.json` judges the exempts file alone, against `cargo mutants --list --json`, with
 nothing tested: an entry on a line that holds no mutant fails, as does a malformed one. An entry
-that has shifted onto another mutant's line is not seen here; the full run calls it stale unless
-that mutant survives too.
+that has shifted onto another mutant's line is not seen here; helpers/mutants_exempts_moved.py
+refuses the pull request that shifts it.
 
 `--findings FILE` also writes what the gate refused as JSON, for helpers/mutation_issue.py to
 list in the crate's issue: `refused` ([{verdict, where, mutant}]), `stale` and `malformed` (the

@@ -12,8 +12,9 @@
 #   diff must be taken from there too, or it matches nothing and the check passes having tested
 #   nothing. The survivors must fail it.
 #
-# First, helpers/mutants-exempts-listed.sh passes the sample and fails it once a line is inserted above
-# the exempted one.
+# First, helpers/mutants-exempts-listed.sh passes the sample and fails it once lines inserted above
+# the exempted one leave its number on a line without a mutant. Then one inserted line, which leaves that
+# number on the neighbour's mutant: the list passes it, and helpers/mutants_exempts_moved.py refuses it.
 #
 # Then the untested function again under nextest, which must also fail, in mutants and not in a
 # broken run, from a run whose log shows nextest; and a test tool that is neither, which must be
@@ -59,16 +60,27 @@ case_of() {
 	echo "==> mutation-diff selftest: $1 exited $rc, as it should"
 }
 
-# helpers/mutants-exempts-listed.sh: the sample's exemption is on a mutant, and one inserted line
-# above it, in a commit that leaves the exemption behind, fails the check by its name.
+# The sample's exemption is on a mutant. Two inserted lines above it leave its number on none.
 sh "$root/helpers/mutants-exempts-listed.sh" sample/Cargo.toml .github/mutants-exempts
-sed -i '1i // one more line' sample/src/lib.rs
+sed -i '1i // one more line\n// and another' sample/src/lib.rs
 rc=0
 sh "$root/helpers/mutants-exempts-listed.sh" sample/Cargo.toml .github/mutants-exempts >"$work/out" 2>&1 || rc=$?
 git reset -q --hard HEAD
 cat "$work/out"
 if [ "$rc" -ne 1 ] || ! grep -q 'src/lib.rs:16 is exempted but no mutant is on that line' "$work/out"; then
 	echo "mutation-diff selftest: a shifted exemption exited $rc, want 1 and its name" >&2
+	exit 1
+fi
+python3 "$root/helpers/mutants_exempts_moved.py" sample/Cargo.toml HEAD
+sed -i '1i // one more line' sample/src/lib.rs
+git -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false commit -qam "one more line"
+sh "$root/helpers/mutants-exempts-listed.sh" sample/Cargo.toml .github/mutants-exempts
+rc=0
+python3 "$root/helpers/mutants_exempts_moved.py" sample/Cargo.toml HEAD^ >"$work/out" 2>&1 || rc=$?
+git reset -q --hard HEAD^
+cat "$work/out"
+if [ "$rc" -ne 1 ]; then
+	echo "mutation-diff selftest: an exemption on the neighbour's mutant exited $rc, want 1" >&2
 	exit 1
 fi
 sh "$root/helpers/mutants-exempts-listed.sh" sample-workspace/workspace_sample_contract/Cargo.toml .github/mutants-exempts
