@@ -6,11 +6,15 @@
 
 Run from the repository root. An entry of `.github/mutants-exempts` is keyed by `file:line`, the file
 named from the workspace root, so a line added above moves the code and leaves the entry behind, where
-it may sit on another mutant and exempt that one instead. An entry present at both revisions is refused
-when git's diff carries its line to another number, unless the line now at that number came from a line
-the base exempted too.
-An entry the base does not have, or whose own line the diff rewrote, is not judged here:
-`mutants_gate.py --listed` and the full run judge those.
+it may sit on another mutant and exempt that one instead. An entry whose line and reason are the same at
+both revisions is refused when the diff shows it left behind:
+
+- unchanged code from another line now sits at its number, and the base did not exempt that code with
+  the same reason;
+- the diff wrote the line now at its number, and its own line moved to a number with no entry.
+
+An entry the base does not have, one with a new reason, and one whose line the diff rewrote in place are
+not judged here: `mutants_gate.py --listed` and the full run judge those.
 
 Exit 0 when every entry followed its line, 1 otherwise.
 """
@@ -54,18 +58,26 @@ def line_map(diff):
     return (lambda n: walk(n, 0, 1, 2, 3)), (lambda n: walk(n, 2, 3, 0, 1))
 
 
-def moved(base_keys, head_keys, diff_of):
-    """[(key, head line its code is on now)] for every entry left behind."""
+def moved(base, head, diff_of):
+    """[(key, head line its code is on now, or None)] for every entry left behind.
+
+    `base` and `head` are each revision's entries, {file:line: reason}.
+    """
     out = []
-    for key in sorted(base_keys & head_keys):
+    for key in sorted(k for k in base if head.get(k) == base[k]):
         file, line = key.rsplit(':', 1)
         forward, back = line_map(diff_of(file))
-        now = forward(int(line))
-        if now is None or now == int(line):
+        now, source = forward(int(line)), back(int(line))
+        if now == int(line):
             continue
-        if f'{file}:{back(int(line))}' in base_keys:
-            continue
-        out.append((key, now))
+        if source is None:
+            # The diff wrote the line at this number: the old entry must have moved, if its line did.
+            left = now is not None and f'{file}:{now}' not in head
+        else:
+            # Unchanged code now sits at this number: the entry must be that code's own.
+            left = base.get(f'{file}:{source}') != head[key]
+        if left:
+            out.append((key, now))
     return out
 
 
@@ -83,15 +95,16 @@ def main(argv):
         # A file the base does not have holds no entry there.
         old = git('show', f'{base}:{path}') if git('ls-tree', base, '--', path) else ''
         new = git('show', f'HEAD:{path}') if git('ls-tree', 'HEAD', '--', path) else ''
-        left = moved(set(parse_exempts(old)[0]), set(parse_exempts(new)[0]),
+        left = moved(parse_exempts(old)[0], parse_exempts(new)[0],
                      lambda file: git('diff', '-U0', '--text', '--no-ext-diff', '--no-textconv',
                                       '--no-renames', '--no-color', base, 'HEAD', '--', ':(top,literal)' + os.path.normpath(os.path.join(root, file))))
     except subprocess.CalledProcessError as e:
         print(f'mutants_exempts_moved: {e.stderr.strip()}', file=sys.stderr)
         return 1
     for key, now in left:
-        print(f'mutants_exempts_moved: {path}: {key} was left behind, its line is now line {now}; move the '
-              'entry, or remove it', file=sys.stderr)
+        where = 'the diff removed or rewrote its line' if now is None else f'its line is now line {now}'
+        print(f'mutants_exempts_moved: {path}: {key} was left behind, {where}; move the entry, remove it, '
+              'or write the reason that fits the line now there', file=sys.stderr)
     if not left:
         print('==> mutation exemptions: every entry followed its line through the diff')
     return 1 if left else 0
