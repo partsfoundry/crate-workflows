@@ -43,11 +43,16 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
 }
 # --text: an attribute that marks Rust as binary must not hide its lines from the diff.
 git -C "$root" diff --text --no-ext-diff --relative "$base" HEAD >"$work/pr.diff"
-"$helpers/cargo-mutants.sh" --list --json --in-diff "$work/pr.diff" >"$work/mutants.json"
-# cargo-mutants prints nothing for a diff with no Rust in it, and a list otherwise, so nothing for a
-# diff that does touch Rust is a lister that failed quietly.
-if [ ! -s "$work/mutants.json" ] && grep -q '^+++ .*\.rs' "$work/pr.diff"; then
-	echo "mutation-diff plan: the diff changes Rust, and cargo-mutants listed nothing for it" >&2
+"$helpers/cargo-mutants.sh" --list --json --in-diff "$work/pr.diff" >"$work/mutants.json" 2>"$work/stderr" || {
+	cat "$work/stderr" >&2
+	exit 1
+}
+cat "$work/stderr" >&2
+# cargo-mutants prints no list in three cases, and says which on stderr (its messages as of the
+# pinned 27.1.0). Printing neither is a lister that failed quietly.
+if [ ! -s "$work/mutants.json" ] &&
+	! grep -qE 'Diff changes no Rust source files|Diff file is empty|No mutants to filter' "$work/stderr"; then
+	echo "mutation-diff plan: cargo-mutants listed nothing and did not say why" >&2
 	exit 1
 fi
 mutants="$(jq -s 'add // [] | length' "$work/mutants.json")"

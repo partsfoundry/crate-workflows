@@ -104,6 +104,26 @@ printf '\nOne more line.\n' >>sample/README.md
 git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: no Rust"
 plan_case "the plan of a diff with no Rust" 1 8 none
 git reset -q --hard HEAD^
+git apply "$root/fixtures/mutation-diff/untested-workspace-member.patch"
+git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: another member"
+GITHUB_OUTPUT="$work/plan" sh "$root/helpers/mutation-diff-plan.sh" sample-workspace/workspace_sample_fixture/Cargo.toml HEAD^ 1
+grep -qx 'decision=none' "$work/plan" || {
+	echo "mutation-diff selftest: Rust in another workspace member was not planned as none" >&2
+	exit 1
+}
+rm "$work/plan"
+git reset -q --hard HEAD^
+printf '\n// A comment.\n' >>sample/src/lib.rs
+git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: a comment"
+plan_case "the plan of a Rust comment" 1 8 none
+git reset -q --hard HEAD^
+mkdir "$work/quiet"
+printf '#!/bin/sh\n[ "$1" = mutants ] && exit 0\nexec "%s" "$@"\n' "$(command -v cargo)" >"$work/quiet/cargo"
+chmod +x "$work/quiet/cargo"
+PATH="$work/quiet:$PATH" sh "$root/helpers/mutation-diff-plan.sh" sample/Cargo.toml HEAD^ 1 2>/dev/null && {
+	echo "mutation-diff selftest: the plan took a list that was empty without a reason" >&2
+	exit 1
+}
 git apply "$root/fixtures/mutation-diff/untested.patch"
 git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: untested"
 plan_case "the plan at one mutant a shard" 1 100 shards
