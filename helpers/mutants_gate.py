@@ -338,6 +338,32 @@ def selftest():
         expect('--diff still refuses a bad line', run(['gate', '--diff', str(shards), str(exempt)]), 1)
         expect('--diff with no outcomes fails', run(['gate', '--diff', str(Path(tmp) / 'nothing')]), 1)
 
+        # --listed: judged against `cargo mutants --list --json`, with nothing tested. An entry on a
+        # line that holds no mutant has gone stale, as every entry below an inserted line does.
+        listed = Path(tmp) / 'listed.json'
+        listed.write_text(json.dumps([{'file': f, 'name': 'x', 'span': {'start': {'line': n, 'column': 5}}}
+                                      for f, n in (('a/src/a.rs', 3), ('a/src/a.rs', 3), ('a/src/b.rs', 5))]))
+        exempt.write_text('a/src/a.rs:3 # equivalent\na/src/b.rs:5 # loops forever\n')
+        expect('--listed: every entry is on a mutant', run(['gate', '--listed', str(listed), str(exempt)]), 0)
+        exempt.write_text('a/src/a.rs:4 # equivalent\na/src/b.rs:5 # loops forever\n')
+        expect('--listed: a shifted entry fails', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        exempt.write_text('a/src/a.rs:5 # the line is in b.rs\n')
+        expect('--listed: the file counts too', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        exempt.write_text('b/src/lib.rs:2 # another crate\n')
+        expect('--listed: another crate is out of reach',
+               run(['gate', '--prefix', 'a/', '--listed', str(listed), str(exempt)]), 0)
+        expect('--listed: without a prefix it is stale', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        exempt.write_text('a/src/a.rs:3\n')
+        expect('--listed: an entry without a reason fails', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        expect('--listed: no exempts file passes', run(['gate', '--listed', str(listed), str(Path(tmp) / 'none')]), 0)
+        exempt.write_text('')
+        for label, text in (('empty', ''), ('not JSON', 'x'), ('not a list', '{}'), ('a list without spans', '[{}]')):
+            listed.write_text(text)
+            expect(f'--listed: {label} is refused', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        listed.write_text('[]')
+        expect('--listed: no mutants and no entries passes', run(['gate', '--listed', str(listed), str(exempt)]), 0)
+        expect('--listed wants a file', run(['gate', str(exempt), '--listed']), 2)
+
         # --findings: written on every path, naming what was refused and nothing that passed.
         found = Path(tmp) / 'findings.json'
         exempt.write_text('src/a.rs:7 # equivalent\nsrc/c.rs:1 # gone\nno reason here\n')
