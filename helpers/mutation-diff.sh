@@ -25,6 +25,14 @@
 # MUTATION_DIFF_HEAD_REF, read with GH_TOKEN; without the first two a reached cap fails. A diff with
 # no Rust on its changed lines generates no mutants and passes, saying so.
 #
+# MUTATION_DIFF_TEST_TOOL, `cargo` (the default) or `nextest`, runs each mutant's tests; any other
+# value fails. A mutant's timeout is three times the run's own unmutated test pass, measured on the
+# same machine, and never under 20 seconds, as in the full run.
+#
+# MUTATION_DIFF_SHARD, `<k>/<n>` with k from 0, tests one shard of the mutants, taken round-robin, and
+# the cap is the shard's. helpers/mutation-diff-plan.sh makes n at most the count of mutants, so a
+# shard that tests none disagrees with the plan and fails. Unset, the run tests every mutant.
+#
 # Exit 0: no survivor, or every survivor exempted with a reason, or a reached cap with a green full
 # run at the head. Exit 1: anything else, including a broken run, since a required check that fails
 # open examined nothing.
@@ -44,6 +52,18 @@ case "$exempts" in
 /*) ;;
 *) exempts="$(pwd)/$exempts" ;;
 esac
+# cargo-mutants' arguments for the test tool. nextest stops at the first failure on its own;
+# `immediate` also ends the tests still running then, rather than waiting for them.
+case "${MUTATION_DIFF_TEST_TOOL-cargo}" in
+cargo) set -- ;;
+nextest) set -- --test-tool nextest --cargo-test-arg=--max-fail=1:immediate ;;
+*)
+	echo "mutation-diff: the test tool is $MUTATION_DIFF_TEST_TOOL; it takes cargo or nextest" >&2
+	exit 1
+	;;
+esac
+shard="${MUTATION_DIFF_SHARD:-}"
+[ -z "$shard" ] || set -- "$@" --shard "$shard" --sharding round-robin
 crate_dir="$(dirname "$manifest")"
 root="$(python3 "$(dirname "$gate")/crate_info.py" workspace-root "$manifest")"
 work="$(mktemp -d)"
@@ -61,11 +81,11 @@ git rev-parse --verify --quiet "$base^{commit}" >/dev/null || {
 	echo "mutation-diff: the base $base does not resolve; the check cannot guess the diff" >&2
 	exit 1
 }
-git -C "$root" diff --relative "$base" HEAD >"$work/pr.diff"
+git -C "$root" diff --text --no-ext-diff --relative "$base" HEAD >"$work/pr.diff"
 rm -rf mutants.out mutants.out.old
 
 rc=0
-timeout --kill-after=30s "${cap}m" "$(dirname "$gate")/cargo-mutants.sh" --output "$(pwd)" --in-diff "$work/pr.diff" --jobs 2 --timeout 300 || rc=$?
+timeout --kill-after=30s "${cap}m" "$(dirname "$gate")/cargo-mutants.sh" --output "$(pwd)" --in-diff "$work/pr.diff" --jobs 2 --timeout-multiplier 3 "$@" || rc=$?
 case "$rc" in
 0 | 2 | 3) ;;
 124 | 137)
@@ -88,6 +108,10 @@ esac
 # cargo-mutants writes outcomes.json whenever it had a mutant to test, so a clean exit without one
 # means the diff made none: no Rust on the changed lines.
 if [ ! -f mutants.out/outcomes.json ]; then
+	if [ -n "$shard" ]; then
+		summary "Shard $shard tested no mutant, though the plan gives each shard at least one."
+		exit 1
+	fi
 	summary "The diff made no mutants: no Rust on its changed lines. This pass is not a mutation result."
 	exit 0
 fi

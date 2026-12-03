@@ -113,6 +113,8 @@ jobs:
     uses: ./.github/workflows/check.yml
     with:
       manifest-path: sample-workspace/workspace_sample_contract/Cargo.toml
+      # mutation-diff installs nextest here; its run on fixed diffs is the mutation-diff job below.
+      mutation-diff-test-tool: nextest
 
   check-fixture:
     name: selftest (check, workspace, unpublished crate)
@@ -194,7 +196,8 @@ jobs:
 
   # check.yml's mutation-diff job sees this repository's own pull request diffs, which rarely touch
   # the fixture's Rust. So its script runs here on fixed diffs (fixtures/mutation-diff/): an
-  # exempted survivor passes, an untested function fails, and a diff with no Rust passes. A reached
+  # exempted survivor passes, an untested function fails (under nextest too), a diff with no Rust
+  # passes, an unknown test tool is refused, and the plan, shards and verdict agree. A reached
   # cap passes only beside a green full run at the head commit, read from a stand-in for the API.
   mutation-diff:
     name: selftest (mutation of changed lines)
@@ -211,7 +214,7 @@ jobs:
           persist-credentials: false
       - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
         with:
-          tool: cargo-mutants@27.1.0
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.152
       - run: sh helpers/mutation-diff-selftest.sh
       - name: budget
         if: always()

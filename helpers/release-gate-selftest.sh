@@ -62,12 +62,21 @@ for order in '[.red, .green]' '[.green, .red]'; do
 	}
 done
 
-# A dispatch off main must fail mutation-diff, since GitHub counts a skipped required check as passed.
+# A dispatch off main must fail the mutation-diff verdict, since GitHub counts a skipped required check as passed.
 python3 - <<'PYTHON'
 import pathlib, re
 text = pathlib.Path("../.github/workflows/check.yml").read_text()
-job = re.search(r"\n  mutation-diff:\n(.*?)(?=\n  [a-z-]+:\n|\Z)", text, re.S).group(1)
+job = re.search(r"\n  mutation-diff-verdict:\n(.*?)(?=\n  [a-z-]+:\n|\Z)", text, re.S).group(1)
 assert "(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')" in job
+# The verdict must run whatever its jobs ended as, and judge their real results.
+assert job.startswith("    name: mutation-diff\n")
+assert "\n    needs: [mutation-diff-plan, mutation-diff]\n" in job
+assert "\n    if: always() && (github.event_name == 'pull_request' || " in job
+for line in ("PLAN: ${{ needs.mutation-diff-plan.result }}",
+             "DECISION: ${{ needs.mutation-diff-plan.outputs.decision }}",
+             "SHARDS: ${{ needs.mutation-diff.result }}",
+             'mutation-diff-verdict.sh "$PLAN" "$DECISION" "$SHARDS" "$COUNT"'):
+    assert line in job, line
 assert re.search(r"if: github.event_name == 'workflow_dispatch'\n\s+run: \|\n.*\n\s+exit 1\n", job)
 assert re.search(
     r"if: github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'"
