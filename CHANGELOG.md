@@ -7,6 +7,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `check.yml` gains `miri build`, which builds the tests for Miri on a pull request without running them
+  (about 20 seconds after the toolchain install). A build error is red; a nightly with no miri
+  component is a notice and the job passes. It is not one of the required checks. The Miri run stays
+  in `weekly.yml`.
 - `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
   name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
   a crate's own; `script/check-settings` reports a topic difference (it compared none before). A
