@@ -55,5 +55,6 @@ mod triple_tests {
     fn triples() {
         assert_eq!(super::triple_percent(2), 6);
         assert_eq!(super::double_percent(0), 0);
+        assert_eq!(super::double_percent(2), 4);
     }
 }
