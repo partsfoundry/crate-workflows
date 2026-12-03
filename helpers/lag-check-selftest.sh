@@ -3,7 +3,8 @@
 #
 # helpers/lag-check-selftest.sh: proves helpers/lag-check.sh against a stand-in `gh`, so no network
 # and no release are needed. Each case sets the releases, the compare status against each of them
-# and the clock, then names the verdict the check must reach. Run it from the repository root: sh helpers/lag-check-selftest.sh
+# and the clock, then names the verdict the check must reach. Run it from the repository root:
+# sh helpers/lag-check-selftest.sh
 
 set -eu
 
@@ -101,7 +102,8 @@ says "the failure names the oldest missed release and the one to pin" "lacks v7,
 says "the failure names the newest release" "the commit of v9"
 expect pass "a burst, only the newest missed, the first one 8 days old" "$burst" "v9=behind v8=identical" 6
 expect fail "a burst behind a missed weekly release" "$burst" "v9=behind v8=behind v7=behind v6=behind" 1
-expect fail "an older release cannot be compared" "$two" "v9=behind" 1
+expect fail "an older release cannot be compared" "$burst" "v9=behind" 1
+says "the failure names the release it could not compare" "with release v8"
 expect fail "diverged from the release line" "$two" "v9=diverged v8=diverged" 1
 expect pass "behind the only release, inside the grace" "$one" "v9=behind" 2
 expect fail "behind the only release, past the grace" "$one" "v9=behind" 9

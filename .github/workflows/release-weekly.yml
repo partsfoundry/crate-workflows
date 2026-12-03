@@ -116,7 +116,7 @@ jobs:
             echo
             python3 helpers/changelog_fold.py notes released-changelog.md
             echo
-            echo "A pin passes the lag check until the oldest release it lacks is more than a week old; bump it with the Dependabot pull request. Supersedes $PREVIOUS."
+            echo "Dependabot opens each crate's bump once a week, and the lag check allows that week: bump the pin with the Dependabot pull request. Supersedes $PREVIOUS."
           } > notes.md
           gh release create "$TAG" --verify-tag --latest --title "$TAG" --notes-file notes.md
         env:

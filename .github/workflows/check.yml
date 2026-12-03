@@ -82,7 +82,7 @@ env:
 
 jobs:
   # The first job of every reusable workflow: a call behind the newest release is red before
-  # anything else runs. No checkout of the caller here; the check is four gh api calls.
+  # anything else runs. No checkout of the caller here; the check is a few gh api calls.
   lag:
     name: lag (template release)
     runs-on: ubuntu-latest

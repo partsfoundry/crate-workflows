@@ -49,8 +49,9 @@ if [ -z "$pin" ]; then
 	exit 1
 fi
 
-# The newest releases, newest first, as tag and publication time. One page is enough: a pin that
-# contains none of them is judged by the oldest one listed.
+# The newest releases, newest first, as tag and publication time. One page is enough while
+# fewer than 30 releases land inside the grace: a pin that contains none of them is judged by the
+# oldest one listed.
 releases="$(gh api "repos/$repo/releases?per_page=30" --jq '.[] | [.tag_name, .published_at] | @tsv' 2>/dev/null)" || releases=""
 if [ -z "$releases" ]; then
 	echo "lag: $repo has no release yet; failing closed." >&2
