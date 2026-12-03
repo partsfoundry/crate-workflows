@@ -7,8 +7,8 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
-- `check / standalone` refuses a tracked `mutants.out` or `mutants.out.old` (cargo-mutants' output) even
-  in a repository whose `.gitignore` lacks the rule. Callers change nothing.
+- The `fmt` job also checks a crate's `fuzz/` (its own workspace, which the existing check does not
+  reach). A crate whose fuzz sources are not formatted turns red on this release.
 - `check / mutation-diff` refuses an entry of `.github/mutants-exempts` that a pull request's diff leaves
   behind (`helpers/mutants_exempts_moved.py`), or that names a line with no mutant
   (`helpers/mutants-exempts-listed.sh`). A caller whose file already holds an entry on such a line is red on
@@ -38,6 +38,8 @@ call that sits more than one release behind, or behind a release older than 7 da
   by the measured seconds in `.github/kani-harness-seconds` beside the manifest. Above 1, `kani-args`
   may hold only `--jobs`, `-j` and `--output-format`. `proofs / kani` is now the verdict over the
   shards; its name and the required check are unchanged.
+- `check / standalone` refuses a tracked `mutants.out` or `mutants.out.old` (cargo-mutants' output) even
+  in a repository whose `.gitignore` lacks the rule. Callers change nothing.
 
 ## v14 (2026-12-02)
 
