@@ -13,8 +13,9 @@ nobody: a Miri job cancelled at its time limit sat unread for days.
 
 - `--needs-json` is the `needs` context of the job (`toJSON(needs)`): each job's name and result.
   A job that ended `failure` or `cancelled` is red. `cancelled` counts because a job that reaches
-  its `timeout-minutes` ends `cancelled`, and a person's `gh run cancel` stops this job as well, so
-  when this job runs at all, a `cancelled` job timed out. A `skipped` job is not red.
+  its `timeout-minutes` ends `cancelled` without cancelling the run. The job's `if:` uses
+  `!cancelled()`, so a person's `gh run cancel`, which leaves every job `cancelled`, skips this job
+  and files nothing. A `skipped` job is not red.
 - One open issue for each crate, labeled `weekly-failure` (provisional) and told apart by the marker
   `<!-- weekly-issue: <manifest-path> -->` on the body's first line. A red run opens it, or rewrites
   its body and adds one comment that links the run. A green run comments and closes it.
@@ -223,6 +224,34 @@ def selftest():
     expect('green: closed', ('closed issue #1' in out, fake.issues[1]['state']), (True, 'closed'))
     rc, out = go(fake, green)
     expect('green, none open', 'no issue is open' in out, True)
+    other = Fake()
+    go(other, red, manifest='b_crate/Cargo.toml')
+    rc, out = go(other, red)
+    expect('a second crate gets its own issue', ('opened issue #2' in out, len(other.issues)), (True, 2))
+    rc, out = go(other, green)
+    expect('green closes only its own', (other.issues[1]['state'], other.issues[2]['state']),
+           ('open', 'closed'))
+
+    class Paged(Fake):
+        def __call__(self, method, path, body=None):
+            if method == 'GET' and 'issues?' in path:
+                page = int(path.rsplit('page=', 1)[1])
+                filler = [{'number': 1000 + n, 'body': 'x', 'state': 'open'} for n in range(100)]
+                mine = [{'number': 5, 'body': marker('Cargo.toml') + '\n', 'state': 'open'}]
+                return filler if page == 1 else mine
+            return super().__call__(method, path, body)
+
+    paged = Paged()
+    paged.issues[5] = {'number': 5, 'state': 'open', 'comments': [], 'body': 'x'}
+    rc, out = go(paged, red)
+    expect('an issue on page two is found', 'updated issue #5' in out, True)
+
+    class Broken(Fake):
+        def __call__(self, method, path, body=None):
+            raise KeyError('boom')
+
+    rc, out = go(Broken(), red)
+    expect('any fault is a warning, exit 0', (rc, '::warning::weekly issue' in out), (0, True))
     rc, out = go(Fake(refuse=True), red)
     expect('refused: a warning, exit 0', (rc, '::warning::weekly issue' in out), (0, True))
     return 0 if ok else 1
