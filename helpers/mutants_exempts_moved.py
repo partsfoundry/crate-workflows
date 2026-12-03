@@ -184,6 +184,10 @@ def selftest():
             expect('the line was deleted, the entry kept', judge(lines.replace('line 3\n', ''), one), 1)
             expect('the same, with the reason written anew',
                    judge(lines.replace('line 3\n', ''), 'src/a.rs:3 # now line 4\n'), 0)
+            run = 'src/a.rs:3 # r\nsrc/a.rs:4 # r\n'
+            base = commit(lines, run)
+            expect('a new line before a run of one reason, no entry moved', judge(inserted(lines, 3), run), 1)
+            expect('the same, every entry moved', judge(inserted(lines, 3), added), 0)
             base = commit(lines, 'src/a.rs:3 # a\nsrc/a.rs:4 # b\n')
             expect('another entry\'s reason is left behind', judge('new\n' + lines, 'src/a.rs:4 # b\n'), 1)
             expect('the reason moved with its line', judge('new\n' + lines, 'src/a.rs:4 # a\n'), 0)
