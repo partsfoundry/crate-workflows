@@ -2,11 +2,13 @@
 
 Dates are UTC. The template's releases are tags on one commit each (`v1`, `v2`, ...); a crate
 repository pins a release by its commit SHA and Dependabot opens the bump. The lag check fails a
-call that sits more than one release behind, or behind a release older than 7 days. Releases up to
+call that lacks a release older than 7 days. Releases up to
 `v8` are in [CHANGELOG-v8-and-earlier.md](CHANGELOG-v8-and-earlier.md).
 
 ## Unreleased
 
+- The lag grace counts 7 days from the oldest release a pin lacks, however many releases it lacks. A
+  pin more than one release behind no longer fails inside that week.
 - `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
   name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
   a crate's own; `script/check-settings` reports a topic difference (it compared none before). A
