@@ -12,6 +12,12 @@ call that sits more than one release behind, or behind a release older than 7 da
   large crate it took about 70 seconds from a cold cache, after the toolchain install. A build error is red; a nightly with no miri
   component is a notice and the job passes. It is not one of the required checks. The Miri run stays
   in `weekly.yml`.
+- The `fmt` job also checks a crate's `fuzz/` (its own workspace, which the existing check does not
+  reach). A crate whose fuzz sources are not formatted turns red on this release.
+- `check / mutation-diff` refuses an entry of `.github/mutants-exempts` that a pull request's diff leaves
+  behind (`helpers/mutants_exempts_moved.py`), or that names a line with no mutant
+  (`helpers/mutants-exempts-listed.sh`). A caller whose file already holds an entry on such a line is red on
+  adoption until it moves or removes the entry.
 - `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
   name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
   a crate's own; `script/check-settings` reports a topic difference (it compared none before). A
