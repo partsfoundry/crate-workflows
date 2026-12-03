@@ -7,6 +7,8 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `check / standalone` refuses a tracked `mutants.out` or `mutants.out.old` (cargo-mutants' output) even
+  in a repository whose `.gitignore` lacks the rule. Callers change nothing.
 - `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
   name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
   a crate's own; `script/check-settings` reports a topic difference (it compared none before). A

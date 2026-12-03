@@ -444,8 +444,8 @@ PY
 echo "ok"
 
 echo "==> tracked-but-ignored files"
-litter="$(git ls-files -ci --exclude-standard)"
-[ -z "$litter" ] || fail "tracked but ignored: $litter"
+sh helpers/tracked-litter-selftest.sh || fail "the tracked-but-ignored selftest"
+sh helpers/tracked_litter.sh || fail "this repository tracks output"
 echo "ok"
 
 echo "==> prose style"
