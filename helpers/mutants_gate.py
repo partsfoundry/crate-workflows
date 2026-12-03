@@ -2,6 +2,7 @@
 """A mutation survivor fails the run unless the caller exempted it with a reason.
 
     python3 mutants_gate.py [--diff] [--shards N] [--prefix DIR/] [--findings FILE] <mutants.out-dir> [<exempts-file>]
+    python3 mutants_gate.py [--prefix DIR/] --listed LIST.json <exempts-file>
 
 cargo-mutants writes `outcomes.json` in its `mutants.out` directory. The directory given here is
 either one such directory, or a directory whose subdirectories each hold one: the shards of one
@@ -31,6 +32,11 @@ generates the mutants of the changed lines only, so an exemption that names no s
 not stale, only out of reach, and the stale-exemption check is skipped. A survivor or a timeout
 that is not exempted fails the same way. The full mutation run, without `--diff`, is the one that
 calls an exemption stale.
+
+`--listed LIST.json` judges the exempts file alone, against `cargo mutants --list --json`, with
+nothing tested: an entry on a line that holds no mutant fails, as does a malformed one. An entry
+that has shifted onto another mutant's line is not seen here; the full run calls it stale unless
+that mutant survives too.
 
 `--findings FILE` also writes what the gate refused as JSON, for helpers/mutation_issue.py to
 list in the crate's issue: `refused` ([{verdict, where, mutant}]), `stale` and `malformed` (the
@@ -130,6 +136,32 @@ def write_summary(refused):
             f.write(text + '\n')
 
 
+def judge_listed(list_path, exempt_path, prefix):
+    """`--listed`: 1 if an entry under `prefix` sits on no listed mutant's line, else 0."""
+    try:
+        mutants = json.loads(Path(list_path).read_text())
+        if not isinstance(mutants, list):
+            raise TypeError('not a list')
+        listed = {f"{m['file']}:{m['span']['start']['line']}" for m in mutants}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        print(f'mutants_gate: {list_path} is not a list of mutants: {e!r}', file=sys.stderr)
+        return 1
+    try:
+        exempts, problems = parse_exempts(Path(exempt_path).read_text())
+    except FileNotFoundError:
+        exempts, problems = {}, []
+    for p in problems:
+        print(f'mutants_gate: {exempt_path}:{p}', file=sys.stderr)
+    shifted = sorted(k for k in exempts if k.startswith(prefix) and k not in listed)
+    for key in shifted:
+        print(f'mutants_gate: {exempt_path}: {key} is exempted but no mutant is on that line',
+              file=sys.stderr)
+    if problems or shifted:
+        return 1
+    print(f'==> mutation exemptions: {len(exempts)} in {exempt_path}, none on a line without a mutant')
+    return 0
+
+
 def write_findings(path, findings):
     """The `--findings` file: what the gate refused, for helpers/mutation_issue.py."""
     if path:
@@ -160,6 +192,13 @@ def main(argv):
             print('mutants_gate: --prefix wants a directory', file=sys.stderr)
             return 2
         del args[i:i + 2]
+    if '--listed' in args:
+        i = args.index('--listed')
+        rest = args[:i] + args[i + 2:]
+        if len(args) < i + 2 or len(rest) != 1 or diff_only or findings_path:
+            print('mutants_gate: want [--prefix DIR/] --listed LIST.json <exempts-file>', file=sys.stderr)
+            return 2
+        return judge_listed(args[i + 1], rest[0], prefix)
     if '--shards' in args:
         i = args.index('--shards')
         try:
