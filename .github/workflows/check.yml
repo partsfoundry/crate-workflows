@@ -122,6 +122,14 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal --component rustfmt
       - run: cargo +"$TOOLCHAIN" fmt --all --manifest-path "$MANIFEST" -- --check
+      # A crate's fuzz/ is its own workspace, so the check above does not reach it.
+      - name: fmt (fuzz crate)
+        run: |
+          set -e
+          fuzz="$(dirname "$MANIFEST")/fuzz/Cargo.toml"
+          if [ -f "$fuzz" ]; then
+            cargo +"$TOOLCHAIN" fmt --all --manifest-path "$fuzz" -- --check
+          fi
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

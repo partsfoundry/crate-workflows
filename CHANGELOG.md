@@ -7,6 +7,8 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- The `fmt` job also checks a crate's `fuzz/` (its own workspace, which the existing check does not
+  reach). A crate whose fuzz sources are not formatted turns red on this release.
 - `check / mutation-diff` refuses an entry of `.github/mutants-exempts` that a pull request's diff leaves
   behind (`helpers/mutants_exempts_moved.py`), or that names a line with no mutant
   (`helpers/mutants-exempts-listed.sh`). A caller whose file already holds an entry on such a line is red on
