@@ -11,10 +11,12 @@ both revisions is refused when the diff shows it left behind:
 
 - unchanged code from another line now sits at its number, and the base did not exempt that code with
   the same reason;
-- the diff wrote the line now at its number, and its own line moved to a number with no entry.
+- the diff wrote the line now at its number, and its own line moved to a number with no entry, or to one
+  whose unmoved entry leaves its own line without one in turn.
 
 An entry the base does not have, one with a new reason, and one whose line the diff rewrote in place are
-not judged here: `mutants_gate.py --listed` and the full run judge those.
+not judged here: `mutants_gate.py --listed` and the full run judge those. A new entry worded exactly as
+the one that moved off its number reads as left behind; give it its own reason.
 
 Exit 0 when every entry followed its line, 1 otherwise.
 """
@@ -72,6 +74,12 @@ def moved(base, head, diff_of):
             continue
         if source is None:
             # The diff wrote the line at this number: the old entry must have moved, if its line did.
+            # An unmoved entry at that line's new number is not proof: its own line must have one too.
+            while now is not None and base.get(f'{file}:{now}', '') == head.get(f'{file}:{now}'):
+                then = forward(now)
+                if then in (None, now):
+                    break
+                now = then
             left = now is not None and f'{file}:{now}' not in head
         else:
             # Unchanged code now sits at this number: the entry must be that code's own.
