@@ -75,12 +75,13 @@ def moved(base, head, diff_of):
         if source is None:
             # The diff wrote the line at this number: the old entry must have moved, if its line did.
             # An unmoved entry at that line's new number is not proof: its own line must have one too.
-            while now is not None and base.get(f'{file}:{now}', '') == head.get(f'{file}:{now}'):
-                then = forward(now)
-                if then in (None, now):
+            end = now
+            while end is not None and base.get(f'{file}:{end}', '') == head.get(f'{file}:{end}'):
+                then = forward(end)
+                if then in (None, end):
                     break
-                now = then
-            left = now is not None and f'{file}:{now}' not in head
+                end = then
+            left = end is not None and f'{file}:{end}' not in head
         else:
             # Unchanged code now sits at this number: the entry must be that code's own.
             left = base.get(f'{file}:{source}') != head[key]
