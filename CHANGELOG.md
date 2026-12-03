@@ -7,6 +7,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `check / mutation-diff` refuses an entry of `.github/mutants-exempts` that a pull request's diff leaves
+  behind (`helpers/mutants_exempts_moved.py`), or that names a line with no mutant
+  (`helpers/mutants-exempts-listed.sh`). A caller whose file already holds an entry on such a line is red on
+  adoption until it moves or removes the entry.
 - `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
   name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
   a crate's own; `script/check-settings` reports a topic difference (it compared none before). A
