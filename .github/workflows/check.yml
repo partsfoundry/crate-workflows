@@ -483,9 +483,7 @@ jobs:
             if head -1 "$f" | grep -q '#!/bin/sh'; then sh -n "$f"; fi
           done
       - name: tracked-but-ignored files
-        run: |
-          litter=$(git ls-files -ci --exclude-standard)
-          [ -z "$litter" ] || { echo "tracked but ignored: $litter"; exit 1; }
+        run: sh .crate-workflows/helpers/tracked_litter.sh
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

@@ -38,6 +38,8 @@ call that sits more than one release behind, or behind a release older than 7 da
   by the measured seconds in `.github/kani-harness-seconds` beside the manifest. Above 1, `kani-args`
   may hold only `--jobs`, `-j` and `--output-format`. `proofs / kani` is now the verdict over the
   shards; its name and the required check are unchanged.
+- `check / standalone` refuses a tracked `mutants.out` or `mutants.out.old` (cargo-mutants' output) even
+  in a repository whose `.gitignore` lacks the rule. Callers change nothing.
 
 ## v14 (2026-12-02)
 
