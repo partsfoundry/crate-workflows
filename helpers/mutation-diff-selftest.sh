@@ -14,7 +14,7 @@
 #
 # First, helpers/mutants-exempts-listed.sh passes the sample and fails it once lines inserted above
 # the exempted one leave its number on a line without a mutant. Then one inserted line, which leaves that
-# number on the neighbour's mutant: the list passes it, and helpers/mutants_exempts_moved.py refuses it.
+# number on the neighbor's mutant: the list passes it, and helpers/mutants_exempts_moved.py refuses it.
 #
 # Then the untested function again under nextest, which must also fail, in mutants and not in a
 # broken run, from a run whose log shows nextest; and a test tool that is neither, which must be
@@ -80,7 +80,7 @@ python3 "$root/helpers/mutants_exempts_moved.py" sample/Cargo.toml HEAD^ >"$work
 git reset -q --hard HEAD^
 cat "$work/out"
 if [ "$rc" -ne 1 ]; then
-	echo "mutation-diff selftest: an exemption on the neighbour's mutant exited $rc, want 1" >&2
+	echo "mutation-diff selftest: an exemption on the neighbor's mutant exited $rc, want 1" >&2
 	exit 1
 fi
 sh "$root/helpers/mutants-exempts-listed.sh" sample-workspace/workspace_sample_contract/Cargo.toml .github/mutants-exempts
