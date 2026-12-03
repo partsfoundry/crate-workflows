@@ -222,8 +222,11 @@ jobs:
   # Compiles every test binary for Miri and interprets only the test listing (`-- --list`), so a
   # change that stops the tests from compiling under Miri is seen on the pull request instead of
   # at the next weekly run. `cargo miri test --no-run` is not enough: it writes a stub per test
-  # binary and never runs rustc on the test crates. The run itself stays in weekly.yml. Nightly may lack the miri component on a given day; that is a
-  # notice and the job passes, so a nightly outage never blocks a merge. A build error is red.
+  # binary and never runs rustc on the test crates. Doc tests are not compiled here; only the
+  # weekly run covers them. The run itself stays in weekly.yml. If the nightly toolchain cannot be
+  # installed with the miri component (the component is missing that day, or the network failed),
+  # that is a notice and the job passes, so a nightly outage never blocks a merge. A build error
+  # is red.
   miri-build:
     name: miri build
     runs-on: ubuntu-latest
@@ -244,7 +247,7 @@ jobs:
           if rustup toolchain install nightly --profile minimal --component miri; then
             echo "installed=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::nightly has no miri component today; the Miri build check is skipped"
+            echo "::notice::could not install nightly with the miri component (missing that day, or a network failure); the Miri build check is skipped"
           fi
       - name: build the tests for Miri
         if: steps.toolchain.outputs.installed == 'true'
