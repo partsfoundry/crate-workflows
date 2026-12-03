@@ -98,6 +98,8 @@ def main(argv):
 
 
 def selftest():
+    import contextlib
+    import io
     import tempfile
     ok = True
 
@@ -132,13 +134,18 @@ def selftest():
                     'commit', '-q', '--allow-empty', '-m', 'x')
                 return git('rev-parse', 'HEAD').strip()
 
+            def quiet(rev, path):
+                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    return main(['moved', 'crate/Cargo.toml', rev, path])
+
+            def inserted(text, line):
+                parts = text.splitlines(True)
+                return ''.join(parts[:line - 1] + ['new\n'] + parts[line - 1:])
+
             def judge(source, exempts):
-                import contextlib
-                import io
                 git('checkout', '-q', '--detach', base)
                 commit(source, exempts)
-                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                    return main(['moved', 'crate/Cargo.toml', base, 'exempts'])
+                return quiet(base, 'exempts')
 
             lines = ''.join(f'line {n}\n' for n in range(1, 9))
             one, two = 'src/a.rs:3 # r\n', 'src/a.rs:3 # r\nsrc/a.rs:4 # r\n'
@@ -155,11 +162,22 @@ def selftest():
             expect('a shifted run, one entry moved', judge('new\n' + lines, 'src/a.rs:3 # r\nsrc/a.rs:5 # r\n'), 1)
             expect('a shifted run, the second removed', judge('new\n' + lines, 'src/a.rs:4 # r\n'), 0)
             expect('a shifted run, none moved', judge('new\n' + lines, two), 1)
-            expect('no such base', main(['moved', 'crate/Cargo.toml', 'no-such-rev', 'exempts']), 1)
+            git('checkout', '-q', '--detach', base)
+            expect('no such base', quiet('no-such-rev', 'exempts'), 1)
+            added = ''.join(f'src/a.rs:{n} # r\n' for n in (3, 4, 5))
+            expect('a new exempted line at the old number, all moved', judge(inserted(lines, 3), added), 0)
+            expect('a new line at the old number, its entry not moved', judge(inserted(lines, 3), one), 1)
+            base = commit(lines, one)
+            expect('the line was deleted, the entry kept', judge(lines.replace('line 3\n', ''), one), 1)
+            expect('the same, with the reason written anew',
+                   judge(lines.replace('line 3\n', ''), 'src/a.rs:3 # now line 4\n'), 0)
+            base = commit(lines, 'src/a.rs:3 # a\nsrc/a.rs:4 # b\n')
+            expect('another entry\'s reason is left behind', judge('new\n' + lines, 'src/a.rs:4 # b\n'), 1)
+            expect('the reason moved with its line', judge('new\n' + lines, 'src/a.rs:4 # a\n'), 0)
             base = commit(lines, '')
             expect('an entry the base lacks', judge('new\n' + lines, one), 0)
             git('checkout', '-q', '--detach', base)
-            expect('no exempts file', main(['moved', 'crate/Cargo.toml', base, 'absent']), 0)
+            expect('no exempts file', quiet(base, 'absent'), 0)
         finally:
             os.chdir(here)
     print('mutants_exempts_moved selftest: %s' % ('ok' if ok else 'FAILED'))
