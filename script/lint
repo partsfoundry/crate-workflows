@@ -82,6 +82,7 @@ for f in rust_names spelled_out unit_symbols abbreviations register_names britis
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest
+sh helpers/settings-main-selftest.sh
 "$py" script/apply-settings --selftest
 "$py" script/apply-settings --help >/dev/null && echo "apply-settings --help ok"
 echo "ok"
