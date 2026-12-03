@@ -7,6 +7,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `weekly.yml` gains `weekly issue`: a red scheduled or dispatched weekly run on the default branch
+  files one `weekly-failure` issue in the caller's repository (a job cancelled at its time limit
+  counts as red), and a later green run closes it. It needs `issues: write`, which the scaffold's
+  weekly caller already grants; without it the job ends in a warning.
 - `check.yml` gains `miri build`, which compiles every test binary for Miri on a pull request and
   interprets only the test listing, so no test runs (`--no-run` would not compile the tests). On a
   large crate it took about 70 seconds from a cold cache, after the toolchain install. A build
