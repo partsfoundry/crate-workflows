@@ -10,10 +10,9 @@ owner, the settings are returned as they are.
 
 The file's `owners` table maps an organization to the values that differ there. While the crate
 repositories move from one organization to another, the two hold different values for the team's
-organization, the release app and its bypass actor id. A dictionary
-merges key by key, `rulesets` merges by ruleset name, and any other value, a list included,
-replaces the shared one. An override for a ruleset the file does not name is an error, never
-silently dropped.
+organization, the release app and its bypass actor id. A dictionary merges key by key, `rulesets`
+merges by ruleset name, and any other value, a list included, replaces the shared one. An override
+for a ruleset the file does not name is an error, never silently dropped.
 """
 
 import copy
