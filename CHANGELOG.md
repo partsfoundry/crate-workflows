@@ -7,6 +7,10 @@ call that sits more than one release behind, or behind a release older than 7 da
 
 ## Unreleased
 
+- `weekly.yml` gains `weekly issue`: a red scheduled or dispatched weekly run on the default branch
+  files one `weekly-failure` issue in the caller's repository (a job cancelled at its time limit
+  counts as red), and a later green run closes it. It needs `issues: write`, which the scaffold's
+  weekly caller already grants; without it the job ends in a warning.
 - `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
   name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
   a crate's own; `script/check-settings` reports a topic difference (it compared none before). A

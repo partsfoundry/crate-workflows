@@ -33,6 +33,8 @@ INHERITS_CALLER = {
     'weekly.yml': {
         'compared-crates': 'files the crate\'s compared-crates issue with issues: write when the caller '
                            'grants it, and warns when it does not, without failing the run',
+        'weekly-issue': 'files the crate\'s issue for a red weekly with issues: write when the caller '
+                        'grants it, and warns when it does not, without failing the run',
     },
     'label.yml': {
         'label': 'reruns the hold runs it failed with actions: write after it removes a needs-architect '
