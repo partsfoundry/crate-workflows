@@ -4,10 +4,11 @@
     python3 mutants_exempts_moved.py <manifest-path> <base-rev> [<exempts-file>]
     python3 mutants_exempts_moved.py --selftest
 
-Run from the repository root. An entry of `.github/mutants-exempts` is keyed by `file:line`, the file
-named from the workspace root, so a line added above moves the code and leaves the entry behind, where
-it may sit on another mutant and exempt that one instead. An entry whose line and reason are the same at
-both revisions is refused when the diff shows it left behind:
+Run from the repository root. An entry of `.github/mutants-exempts` keyed by `file:line` (the file
+named from the workspace root) is left behind when a line added above moves the code, and may then sit on
+another mutant and exempt that one instead. An entry keyed by the mutation follows its mutant without
+help and is not judged here. A line entry whose line and reason are the same at both revisions is
+refused when the diff shows it left behind:
 
 - unchanged code from another line now sits at its number, and the base did not exempt that code with
   the same reason;
@@ -113,7 +114,8 @@ def main(argv):
     for key, now in left:
         where = 'the diff removed or rewrote its line' if now is None else f'its line is now line {now}'
         print(f'mutants_exempts_moved: {path}: {key} was left behind, {where}; move the entry, remove it, '
-              'or write the reason that fits the line now there', file=sys.stderr)
+              'write the reason that fits the line now there, or name the mutation, which does not move',
+              file=sys.stderr)
     if not left:
         print('==> mutation exemptions: every entry followed its line through the diff')
     return 1 if left else 0

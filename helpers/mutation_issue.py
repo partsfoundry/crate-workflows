@@ -19,8 +19,8 @@ survivors wait for the release gate to read the run.
   one shared issue would be edited by every call at once, and could close only when every crate
   was green.
 - A red verdict (`failure`) opens the issue, or rewrites the open one's body and adds one comment
-  that links the new run. The body names each SURVIVOR, TIMEOUT, stale exemption and malformed
-  exemption line from the `--findings` file (helpers/mutants_gate.py writes it), links the run, and
+  that links the new run. The body names each SURVIVOR, TIMEOUT, stale or ambiguous exemption and
+  malformed exemption line from the `--findings` file (helpers/mutants_gate.py writes it), links the run, and
   says how each is resolved. Over BODY_LIMIT characters, the rows that do not fit are counted
   instead; the run's log names every one. No findings file means the judge never ran: the plan or
   a shard failed first, and the body says so.
@@ -119,11 +119,15 @@ def render(findings, manifest_path, run_url, branch, sha, limit=BODY_LIMIT):
             'that ends with a failure under it, or exempt it as below when the mutation can only '
             'loop.',
             f'- **An equivalent mutant**, one no test can tell apart from the code: add '
-            f'`<file>:<line> # <reason>` to `{EXEMPTS}`. One line covers every mutant on that '
-            'source line, and the reason is required.',
-            f'- **A stale exemption**: delete its line from `{EXEMPTS}`; no mutant on that line '
-            'survives now.',
-            f'- **A malformed exemption line**: rewrite it as `<file>:<line> # <reason>`.', '',
+            f'`<file>: <mutation> # <reason>` to `{EXEMPTS}`, the mutation as the table names it '
+            'past its `file:line:column: `. The entry holds while lines above it change; the '
+            'reason is required.',
+            f'- **A stale exemption**: delete its line from `{EXEMPTS}`; nothing it names survives '
+            'now. An entry by `<file>:<line>` goes stale when a line is added above its mutant; '
+            'name the mutation instead.',
+            f'- **An ambiguous exemption**: more than one survivor in its file has that mutation; '
+            'exempt each by `<file>:<line> # <reason>`.',
+            '- **A malformed exemption line**: rewrite it as `<file>: <mutation> # <reason>`.', '',
             'A dispatched run of the mutation workflow on the default branch checks the fix; a '
             'green one closes this issue.']
     body = []
@@ -135,8 +139,10 @@ def render(findings, manifest_path, run_url, branch, sha, limit=BODY_LIMIT):
                  'failing job\'s log in the run says why.']
     refused = (findings or {}).get('refused') or []
     stale = (findings or {}).get('stale') or []
+    ambiguous = (findings or {}).get('ambiguous') or []
     malformed = (findings or {}).get('malformed') or []
-    if findings is not None and not findings.get('error') and not (refused or stale or malformed):
+    if findings is not None and not findings.get('error') and not (refused or stale or ambiguous
+                                                                   or malformed):
         body += ['', 'The judge refused the run but named no mutant or exemption. The judge step\'s '
                  'log in the run says why.']
 
@@ -150,6 +156,10 @@ def render(findings, manifest_path, run_url, branch, sha, limit=BODY_LIMIT):
         sections.append((f'### Stale exemptions ({len(stale)})',
                          [f'In `{EXEMPTS}`, naming no mutant that survives now:', ''],
                          [f'- {code(s)}' for s in stale]))
+    if ambiguous:
+        sections.append((f'### Ambiguous exemptions ({len(ambiguous)})',
+                         [f'In `{EXEMPTS}`, each matching more than one survivor:', ''],
+                         [f'- {code(a)}' for a in ambiguous]))
     if malformed:
         sections.append((f'### Malformed exemption lines ({len(malformed)})', [],
                          [f'- {code(m)}' for m in malformed]))
@@ -287,7 +297,8 @@ def selftest():
         {'verdict': 'SURVIVOR', 'where': 'src/lib.rs:9', 'mutant': 'src/lib.rs:9:12: replace > with >='},
         {'verdict': 'TIMEOUT', 'where': 'src/lib.rs:20',
          'mutant': 'src/lib.rs:20:5: replace f -> Vec<u8> with vec![] | `x`'}],
-        'stale': ['src/old.rs:3'], 'malformed': ['.github/mutants-exempts:4: want a reason'],
+        'stale': ['src/old.rs:3'], 'ambiguous': ['src/x.rs: replace + with - in f'],
+        'malformed': ['.github/mutants-exempts:4: want a reason'],
         'error': None}
     url = 'https://github.com/o/r/actions/runs/7'
     body = render(findings, './Cargo.toml', url, 'main', 'a' * 40)
@@ -295,7 +306,8 @@ def selftest():
     expect('run linked', f'({url})' in body, True)
     for want in ('| SURVIVOR | `src/lib.rs:9` | `src/lib.rs:9:12: replace > with >=` |',
                  '`` src/lib.rs:20:5: replace f -> Vec<u8> with vec![] \\| `x` ``',
-                 '### Stale exemptions (1)', '- `src/old.rs:3`', '### Malformed exemption lines (1)',
+                 '### Stale exemptions (1)', '- `src/old.rs:3`', '### Ambiguous exemptions (1)',
+                 '- `src/x.rs: replace + with - in f`', '### Malformed exemption lines (1)',
                  'Write a test that fails', '.github/mutants-exempts', 'aaaaaaaaaaaa'):
         expect(f'body holds {want!r}', want in body, True)
     expect('nothing omitted', 'more not listed' in body, False)
