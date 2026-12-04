@@ -7,6 +7,9 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- The acronym gate accepts an acronym joined by a hyphen to the word before it as part of that word:
+  `Alternative Routing-ID Interpretation (ARI)` is expanded. `Routing ID` without the hyphen still
+  gives both letters, and every other expansion is judged as before.
 - The spelled-out check refuses `identifier`, `identifiers` and `identification` in a name and asks
   for `id` or `ids`, except in the name of a test or a proof harness (`#[test]`, `#[kani::proof]`),
   a sentence only its own file reads (`[spelled_out_not_in_tests]` in `helpers/naming_words.toml`).
