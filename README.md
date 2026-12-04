@@ -385,7 +385,7 @@ never merges: a person reads the checks, and a release that renames a required c
   included (`helpers/semver_baseline.py`), so a crate not yet on crates.io has one; a package
   renamed since that tag is compared under its new name (`helpers/semver_renamed.py`). With no tag
   the tool uses the last published version; with neither, nothing counts as major. A pre-release
-  release is checked as minor (`helpers/semver-run.sh`).
+  is checked as minor (`helpers/semver-run.sh`).
 - `weekly / semver` and `weekly / stranger` are reports: a semver break between releases is
   deliberate waiting, and the stranger run needs a person, so neither fails a release. The release gate refuses only a record that still reads `none`. The
   per-pull-request semver rule in the labeler is the one that holds a merge.
