@@ -7,6 +7,13 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- The spelled-out check refuses `identifier`, `identifiers` and `identification` in a name and asks
+  for `id` or `ids`, except in the name of a test or a proof harness (`#[test]`, `#[kani::proof]`),
+  a sentence only its own file reads (`[spelled_out_not_in_tests]` in `helpers/naming_words.toml`).
+  A name that mirrors a specification keeps its spelling in the kept form, as before. `asid`,
+  `asids` and `gpt` now name `address_space_id`, `address_space_ids` and
+  `globally_unique_id_partition_table`. A crate with such a name outside a test or proof turns red
+  on this release until it renames it.
 - The lag grace counts 7 days from the oldest release a pin lacks, however many releases it lacks. A
   pin more than one release behind no longer fails inside that week.
 - The settings file allows `partsfoundry/crate-workflows` reusable workflows for every owner, so
