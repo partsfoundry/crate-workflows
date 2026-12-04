@@ -252,8 +252,8 @@ jobs:
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
   # The labeler's semver rule against a throwaway crate repository: no break passes, a new break
-  # fires, a break already on the base does not hold a later pull request, and a `_typos.toml`-only
-  # diff never runs the tool. label.yml needs a pull request event to run, so the rule's helper is
+  # fires, a break already on the base does not hold a later pull request, a `_typos.toml`-only
+  # diff never runs the tool, and a pre-release crate runs the checks and fires on a break. label.yml needs a pull request event to run, so the rule's helper is
   # what this job drives.
   semver-rule:
     name: selftest (semver rule)

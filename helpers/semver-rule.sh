@@ -178,6 +178,41 @@ selftest() {
 	git commit -qam 'remove doomed'
 	expect 'a renamed package that removes a function fires' "$released" ran fires 'renamed_fixture::doomed'
 
+	# A crate held from crates.io carries only pre-release versions. The tool skips every check on
+	# a pre-release unless told the release type (helpers/semver-run.sh), so a history of its own,
+	# tagged v0.1.0-pre.1 and at 0.1.0-pre.2, must still run checks and fire on a removed function.
+	git checkout -q --orphan prerelease
+	cat >Cargo.toml <<-'EOF'
+		[package]
+		name = "fixture"
+		version = "0.1.0-pre.1"
+		edition = "2021"
+		publish = false
+	EOF
+	printf 'pub fn kept() {}\npub fn doomed() {}\npub fn other() {}\n' >src/lib.rs
+	git add Cargo.toml src/lib.rs
+	git commit -qm 'pre-release'
+	git tag v0.1.0-pre.1
+	sed 's/^version = "0.1.0-pre.1"/version = "0.1.0-pre.2"/' Cargo.toml >Cargo.toml.new
+	mv Cargo.toml.new Cargo.toml
+	git commit -qam 'next pre-release'
+	pre_next="$(git rev-parse HEAD)"
+	git checkout -q -b prerelease_trivial "$pre_next"
+	printf '/// Kept.\npub fn kept() {}\npub fn doomed() {}\npub fn other() {}\n' >src/lib.rs
+	git commit -qam 'document kept'
+	expect 'a pre-release pull request adding no break passes' "$pre_next" ran quiet
+	git checkout -q -b prerelease_breaking "$pre_next"
+	printf 'pub fn kept() {}\npub fn other() {}\n' >src/lib.rs
+	git commit -qam 'remove doomed'
+	expect 'a pre-release pull request adding a break fires' "$pre_next" ran fires 'fixture::doomed'
+	if grep -qE ' [1-9][0-9]* checks:' semver-report.txt; then
+		echo "ok a pre-release runs checks: $(grep -oE '[0-9]+ checks:[^,]*' semver-report.txt)"
+	else
+		echo "FAIL a pre-release ran no checks against v0.1.0-pre.1"
+		grep -E 'Checked|Summary' semver-report.txt
+		failed=1
+	fi
+
 	# The labeler checks out with `filter: blob:none`, so the release's files are not on disk and
 	# cargo-semver-checks, which clones the checkout locally, cannot read them unless they are
 	# fetched first. A partial clone of the fixture stands for that checkout.
