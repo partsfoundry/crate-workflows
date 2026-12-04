@@ -1,4 +1,9 @@
-# A mutant that survives goes here, one per line, with the reason it is equivalent behavior:
+# A mutant that survives goes here, one per line, with the reason it is equivalent behavior. Name
+# the file and the mutation as cargo-mutants prints it, past its `file:line:column: `:
+#   src/lib.rs: replace + with - in add # swapping the operand order is the same arithmetic
+# Such an entry holds while lines above the mutant change. One that matches two survivors (the
+# same operator twice in one function) is refused; exempt each of those by line instead, which
+# covers every mutant on that source line and must move when a line is added above it:
 #   src/lib.rs:4 # swapping the operand order is the same arithmetic
 # A line without a reason is refused, and a line naming a survivor that no longer exists is
 # refused too, so this list can only shrink by a diff that says why.

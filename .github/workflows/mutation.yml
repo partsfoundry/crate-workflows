@@ -265,7 +265,7 @@ jobs:
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
   # A report with a tooth: a survivor or a timeout in any shard fails the run unless the caller's
-  # .github/mutants-exempts lists it, one mutant per line with its reason. It runs on always(), so
+  # .github/mutants-exempts lists it, one entry per line with its reason. It runs on always(), so
   # a failed plan or shard makes this job red rather than skipped, since a skipped job would
   # satisfy a required status.
   #

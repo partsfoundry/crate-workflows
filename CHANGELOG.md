@@ -7,6 +7,14 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- An entry of `.github/mutants-exempts` may name the mutation instead of the line:
+  `src/lib.rs: replace | with ^ in ControlLines::to_bits # <reason>`, the text cargo-mutants prints
+  past `file:line:column: `. It is matched on the file and that text, so a line added above the mutant
+  no longer fails the full run. Such an entry must match exactly one survivor (and, under
+  `mutants-exempts-listed.sh`, exactly one listed mutant); one that matches two is refused as
+  ambiguous, and those are exempted by line. Every `file:line` entry works as before, so no caller
+  has to change; the scaffold's comment now shows the new form first. The `--findings` file gains
+  `ambiguous`, which the mutation issue lists.
 - The acronym gate accepts an acronym joined by a hyphen to the word before it as part of that word:
   `Alternative Routing-ID Interpretation (ARI)` is expanded. `Routing ID` without the hyphen still
   gives both letters, and every other expansion is judged as before.

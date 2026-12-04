@@ -17,10 +17,20 @@ left nothing cannot pass as a smaller run, and zero files is always an error.
 A mutant whose tests did not catch it is a survivor: either the tests do not cover the mutation,
 or the mutation is genuinely equivalent behavior, and only the second is worth keeping. A mutant
 whose tests ran past cargo-mutants' timeout is judged the same way, since a hang is not a catch.
-The exempt file carries one mutant per line, matched on its `file:line` prefix, with the reason in
-words on the same line after a `#`. One line covers every mutant on that source line. An exempt
-line without a reason is refused, and a mutant listed in the file that no longer exists is refused
-too, so the list can only shrink by a diff that says why.
+The exempt file carries one entry per line, with the reason in words on the same line after a `#`,
+in one of two forms:
+
+    src/lib.rs: replace | with ^ in ControlLines::to_bits # bit 0 and bit 1 never overlap
+    src/lib.rs:571 # bit 0 and bit 1 never overlap
+
+The first names the mutation as cargo-mutants prints it, past its `file:line:column: ` prefix, and
+holds no `#`. It is matched on the file and that text, so a line added above the mutant leaves it
+in force. It must match exactly one survivor: one that matches two (the same operator twice in one
+function) is refused, since it would exempt a survivor nobody gave a reason for. Exempt those by
+line instead. The second form is matched on the mutant's `file:line` and covers every mutant on that
+source line; a line added above moves the mutant away from it. An exempt line without a reason is
+refused, and an entry that matches no survivor is refused too, so the list can only shrink by a diff
+that says why.
 
 `--prefix DIR/` is for a repository of several crates, whose one exempts file holds every crate's
 entries, each named from the workspace root (`DIR/src/lib.rs:16`, which is how cargo-mutants names
@@ -34,13 +44,15 @@ that is not exempted fails the same way. The full mutation run, without `--diff`
 calls an exemption stale.
 
 `--listed LIST.json` judges the exempts file alone, against `cargo mutants --list --json`, with
-nothing tested: an entry on a line that holds no mutant fails, as does a malformed one. An entry
-that has shifted onto another mutant's line is not seen here; helpers/mutants_exempts_moved.py
-refuses the pull request that shifts it.
+nothing tested: an entry on a line that holds no mutant fails, as does a mutation entry that names
+no listed mutant or more than one, and a malformed one. A line entry that has shifted onto another
+mutant's line is not seen here; helpers/mutants_exempts_moved.py refuses the pull request that
+shifts it.
 
 `--findings FILE` also writes what the gate refused as JSON, for helpers/mutation_issue.py to
-list in the crate's issue: `refused` ([{verdict, where, mutant}]), `stale` and `malformed` (the
-exemption entries refused, each a string), and `error` (why no mutant could be judged, or null).
+list in the crate's issue: `refused` ([{verdict, where, mutant}]), `stale`, `ambiguous` and
+`malformed` (the exemption entries refused, each a string), and `error` (why no mutant could be
+judged, or null).
 The file is written on every path, green or red, so its absence means the gate never ran.
 
 There is no triage ledger or census here: survive, exempt with a reason, or fail.
@@ -87,19 +99,37 @@ def survivors(out_dir):
     return out
 
 
+def mutation_text(file, name):
+    """A mutant's name without the `file:line:column: ` that cargo-mutants puts before it."""
+    m = re.match(re.escape(file) + r':\d+:\d+: (.+)$', name)
+    return m.group(1) if m else name
+
+
+def mutation_key(file, text):
+    """How a mutation entry is named in a message and in the findings file."""
+    return f'{file}: {text}'
+
+
 def parse_exempts(text):
-    """{(file:line)} and problems. A line is `<file>:<line> <reason>`; a raise needs a reason."""
-    lines, problems = {}, []
+    """({file:line: reason}, {(file, mutation): reason}, problems); every entry needs a reason."""
+    lines, mutations, problems = {}, {}, []
     for n, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith('#'):
             continue
         m = re.match(r'^(\S+?):\s*(\d+)\s*#\s*(.+)$', line)
-        if not m:
-            problems.append(f'{n}: want `<file>:<line> # <reason>`, got {line!r}')
+        if m:
+            lines[f'{m.group(1)}:{m.group(2)}'] = m.group(3).strip()
             continue
-        lines[f'{m.group(1)}:{m.group(2)}'] = m.group(3).strip()
-    return lines, problems
+        # The mutation never starts with a digit (it is `replace ...` or `delete ...`), so a line
+        # entry missing its reason is refused above and not read as a mutation here.
+        m = re.match(r'^(\S+?):\s+(\D[^#]*?)\s*#\s*(.+)$', line)
+        if m:
+            mutations[(m.group(1), m.group(2))] = m.group(3).strip()
+            continue
+        problems.append(f'{n}: want `<file>: <mutation> # <reason>` or `<file>:<line> # <reason>`, '
+                        f'got {line!r}')
+    return lines, mutations, problems
 
 
 SUMMARY_LIMIT = 800_000  # bytes; GitHub refuses a step summary over 1 MiB
@@ -143,22 +173,36 @@ def judge_listed(list_path, exempt_path, prefix):
         if not isinstance(mutants, list):
             raise TypeError('not a list')
         listed = {f"{m['file']}:{m['span']['start']['line']}" for m in mutants}
+        named = {}
+        for m in mutants:
+            key = (m['file'], mutation_text(m['file'], m['name']))
+            named[key] = named.get(key, 0) + 1
     except (OSError, ValueError, KeyError, TypeError) as e:
         print(f'mutants_gate: {list_path} is not a list of mutants: {e!r}', file=sys.stderr)
         return 1
     try:
-        exempts, problems = parse_exempts(Path(exempt_path).read_text())
+        exempts, mutations, problems = parse_exempts(Path(exempt_path).read_text())
     except FileNotFoundError:
-        exempts, problems = {}, []
+        exempts, mutations, problems = {}, {}, []
     for p in problems:
         print(f'mutants_gate: {exempt_path}:{p}', file=sys.stderr)
     shifted = sorted(k for k in exempts if k.startswith(prefix) and k not in listed)
     for key in shifted:
         print(f'mutants_gate: {exempt_path}: {key} is exempted but no mutant is on that line',
               file=sys.stderr)
-    if problems or shifted:
+    # A mutation entry that names two mutants is refused here even when only one survives: the
+    # entry would follow whichever one survives, so a change in the tests could move it silently.
+    unnamed = sorted(k for k in mutations if k[0].startswith(prefix) and named.get(k, 0) != 1)
+    for key in unnamed:
+        count = named.get(key, 0)
+        print(f'mutants_gate: {exempt_path}: {mutation_key(*key)} is exempted but '
+              + ('no mutant has that name' if count == 0 else
+                 f'{count} mutants have that name; exempt each by `<file>:<line>`'),
+              file=sys.stderr)
+    if problems or shifted or unnamed:
         return 1
-    print(f'==> mutation exemptions: {len(exempts)} in {exempt_path}, none on a line without a mutant')
+    print(f'==> mutation exemptions: {len(exempts) + len(mutations)} in {exempt_path}, each on a '
+          'mutant\'s line or naming one mutant')
     return 0
 
 
@@ -211,14 +255,14 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     out_dir, exempt_path = args[0], (args[1] if len(args) > 1 else None)
-    exempts, problems = {}, []
+    exempts, mutations, problems = {}, {}, []
     if exempt_path:
         try:
-            exempts, problems = parse_exempts(open(exempt_path).read())
+            exempts, mutations, problems = parse_exempts(open(exempt_path).read())
         except FileNotFoundError:
             problems = []
-    findings = {'refused': [], 'stale': [], 'malformed': [f'{exempt_path}:{p}' for p in problems],
-                'error': None}
+    findings = {'refused': [], 'stale': [], 'ambiguous': [],
+                'malformed': [f'{exempt_path}:{p}' for p in problems], 'error': None}
     for p in problems:
         print(f'mutants_gate: {exempt_path}:{p}', file=sys.stderr)
     try:
@@ -238,10 +282,17 @@ def main(argv):
             write_findings(findings_path, findings)
             return 1
     used = set()
+    matched = {}
     refused = []
     for f, line, desc, verdict in live:
         key = f'{f}:{line}'
-        if key in exempts:
+        by_name = (f, mutation_text(f, desc))
+        if by_name in mutations:
+            print(f'==> mutant exempted: {key}: {desc} ({mutations[by_name]})')
+            matched[by_name] = matched.get(by_name, 0) + 1
+            if key in exempts:
+                used.add(key)
+        elif key in exempts:
             print(f'==> mutant exempted: {key}: {desc} ({exempts[key]})')
             used.add(key)
         else:
@@ -250,7 +301,16 @@ def main(argv):
             bad = True
     write_summary(refused)
     findings['refused'] = [{'verdict': v, 'where': k, 'mutant': d} for v, k, d in refused]
-    for key in ([] if diff_only else sorted(k for k in set(exempts) - used if k.startswith(prefix))):
+    for by_name in sorted(k for k, n in matched.items() if n > 1):
+        key = mutation_key(*by_name)
+        print(f'mutants_gate: {exempt_path}: {key} matches {matched[by_name]} survivors; exempt each '
+              'by `<file>:<line>`', file=sys.stderr)
+        findings['ambiguous'].append(key)
+        bad = True
+    stale = [] if diff_only else sorted(
+        [k for k in set(exempts) - used if k.startswith(prefix)]
+        + [mutation_key(*k) for k in mutations if k not in matched and k[0].startswith(prefix)])
+    for key in stale:
         print(f'mutants_gate: {exempt_path}: {key} is exempted but no such survivor exists now',
               file=sys.stderr)
         findings['stale'].append(key)
@@ -293,9 +353,16 @@ def selftest():
         ]}))
         expect('one survivor', survivors(out),
                [('src/lib.rs', 9, 'src/lib.rs:9:12: replace > with >=', 'SURVIVOR')])
-        lines, problems = parse_exempts('# c\n\nsrc/lib.rs:9 # equivalent arithmetic\nbad line\n')
+        lines, mutations, problems = parse_exempts(
+            '# c\n\nsrc/lib.rs:9 # equivalent arithmetic\nbad line\n'
+            'src/lib.rs: replace | with ^ in Lines::to_bits # bits never overlap\n'
+            'src/lib.rs:12\nsrc/lib.rs: replace | with ^ in f\n')
         expect('exempt parsed', list(lines), ['src/lib.rs:9'])
-        expect('bad line refused', len(problems), 1)
+        expect('mutation parsed', mutations,
+               {('src/lib.rs', 'replace | with ^ in Lines::to_bits'): 'bits never overlap'})
+        expect('bad lines refused, a reason wanted in both forms', len(problems), 3)
+        expect('the name loses its place', mutation_text('src/a.rs', 'src/a.rs:571:43: replace | with ^ in f'),
+               'replace | with ^ in f')
 
         # Shards: one directory per shard, judged as one run. A survivor in two shards, a timeout,
         # and two survivors on one line, in different shards, that one exempt line covers.
@@ -403,6 +470,66 @@ def selftest():
         expect('--listed: no mutants and no entries passes', run(['gate', '--listed', str(listed), str(exempt)]), 0)
         expect('--listed wants a file', run(['gate', str(exempt), '--listed']), 2)
 
+        # A mutation entry is matched on the file and the mutation, so a line added above the mutant
+        # (the survivor moving from line 570 to 571) leaves it in force where a line entry goes stale
+        # and lets the survivor through. It must match one survivor; two are refused, and none is
+        # stale, as for a line entry.
+        named = Path(tmp) / 'named'
+        named.mkdir()
+        by_name = 'src/cdc.rs: replace | with ^ in ControlLines::to_bits # bits 0 and 1 never overlap\n'
+
+        def survive(*mutants_at):
+            (named / 'outcomes.json').write_text(json.dumps({'outcomes': [
+                mutant('src/cdc.rs', n, f'src/cdc.rs:{n}:43: {what}', 'MissedMutant')
+                for n, what in mutants_at] + [
+                mutant('src/cdc.rs', 571, 'src/cdc.rs:571:76: replace << with >> in ControlLines::to_bits',
+                       'CaughtMutant')]}))
+
+        survive((570, 'replace | with ^ in ControlLines::to_bits'))
+        exempt.write_text(by_name)
+        expect('by mutation: passes', run(['gate', str(named), str(exempt)]), 0)
+        survive((571, 'replace | with ^ in ControlLines::to_bits'))
+        expect('by mutation: passes after a line is added above', run(['gate', str(named), str(exempt)]), 0)
+        exempt.write_text('src/cdc.rs:570 # bits 0 and 1 never overlap\n')
+        expect('by line: fails after a line is added above', run(['gate', str(named), str(exempt)]), 1)
+        exempt.write_text(by_name.replace('src/cdc.rs', 'src/other.rs'))
+        expect('by mutation: the file counts too', run(['gate', str(named), str(exempt)]), 1)
+        exempt.write_text(by_name + 'src/cdc.rs: replace | with & in ControlLines::to_bits # gone\n')
+        expect('by mutation: a stale entry fails', run(['gate', str(named), str(exempt)]), 1)
+        expect('by mutation: --diff does not call it stale', run(['gate', '--diff', str(named), str(exempt)]), 0)
+        exempt.write_text(by_name)
+        survive((571, 'replace | with ^ in ControlLines::to_bits'),
+                (572, 'replace | with ^ in ControlLines::to_bits'))
+        expect('by mutation: two survivors fail', run(['gate', str(named), str(exempt)]), 1)
+        expect('by mutation: two survivors fail under --diff', run(['gate', '--diff', str(named), str(exempt)]), 1)
+        exempt.write_text('src/cdc.rs:571 # bits 0 and 1 never overlap\nsrc/cdc.rs:572 # and here\n')
+        expect('by line: each of the two passes', run(['gate', str(named), str(exempt)]), 0)
+        exempt.write_text(by_name)
+        expect('findings: ambiguous', run(['gate', '--findings', str(Path(tmp) / 'f.json'), str(named), str(exempt)]), 1)
+        expect('findings: ambiguous named', json.loads((Path(tmp) / 'f.json').read_text())['ambiguous'],
+               ['src/cdc.rs: replace | with ^ in ControlLines::to_bits'])
+        exempt.write_text(by_name.replace('src/', 'a/src/') + 'b/src/x.rs: replace + with - in g # that crate\n')
+        (named / 'outcomes.json').write_text(json.dumps({'outcomes': [
+            mutant('a/src/cdc.rs', 9, 'a/src/cdc.rs:9:43: replace | with ^ in ControlLines::to_bits', 'MissedMutant')]}))
+        expect('by mutation: another crate is out of reach', run(['gate', '--prefix', 'a/', str(named), str(exempt)]), 0)
+        expect('by mutation: without a prefix it is stale', run(['gate', str(named), str(exempt)]), 1)
+
+        # --listed: a mutation entry names exactly one listed mutant.
+        listed.write_text(json.dumps([
+            {'file': 'a/src/cdc.rs', 'name': f'a/src/cdc.rs:{n}:{c}: {what}', 'span': {'start': {'line': n, 'column': c}}}
+            for n, c, what in ((571, 43, 'replace | with ^ in ControlLines::to_bits'),
+                               (571, 43, 'replace | with & in ControlLines::to_bits'),
+                               (580, 9, 'replace + with - in f'), (581, 9, 'replace + with - in f'))]))
+        exempt.write_text('a/src/cdc.rs: replace | with ^ in ControlLines::to_bits # never overlap\n')
+        expect('--listed: a mutation entry on one mutant passes', run(['gate', '--listed', str(listed), str(exempt)]), 0)
+        exempt.write_text('a/src/cdc.rs: replace | with - in ControlLines::to_bits # no such mutant\n')
+        expect('--listed: a mutation entry on no mutant fails', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        exempt.write_text('a/src/cdc.rs: replace + with - in f # two mutants have this name\n')
+        expect('--listed: a mutation entry on two mutants fails', run(['gate', '--listed', str(listed), str(exempt)]), 1)
+        exempt.write_text('b/src/x.rs: replace + with - in g # another crate\n')
+        expect('--listed: a mutation entry of another crate is out of reach',
+               run(['gate', '--prefix', 'a/', '--listed', str(listed), str(exempt)]), 0)
+
         # --findings: written on every path, naming what was refused and nothing that passed.
         found = Path(tmp) / 'findings.json'
         exempt.write_text('src/a.rs:7 # equivalent\nsrc/c.rs:1 # gone\nno reason here\n')
@@ -416,7 +543,7 @@ def selftest():
         exempt.write_text(every)
         expect('findings: green', run(['gate', '--findings', str(found), str(shards), str(exempt)]), 0)
         expect('findings: green is empty', json.loads(found.read_text()),
-               {'refused': [], 'stale': [], 'malformed': [], 'error': None})
+               {'refused': [], 'stale': [], 'ambiguous': [], 'malformed': [], 'error': None})
         expect('findings: a missing shard', run(['gate', '--findings', str(found), '--shards', '4',
                                                  str(shards), str(exempt)]), 1)
         expect('findings: the error is named', 'shards left' in (json.loads(found.read_text())['error'] or ''), True)
