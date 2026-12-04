@@ -170,6 +170,10 @@ def tokens(text):
     return out
 
 
+class _Mark(str):
+    """An attribute that makes a `fn` a test, carried in the alias list so it resets with it."""
+
+
 class Definition:
     """One name the crate chose: `name`, `kind`, `line`, the doc comment lines above it (`docs`)
     and the `#[doc(alias)]` strings it carries (`aliases`). A definition inside inline modules also
@@ -178,7 +182,10 @@ class Definition:
 
     def __init__(self, name, kind, line, docs=(), aliases=(), returns_bool=False, takes_mut=False):
         self.name, self.kind, self.line = name, kind, line
-        self.docs, self.aliases = list(docs), list(aliases)
+        self.docs = list(docs)
+        self.aliases = [a for a in aliases if not isinstance(a, _Mark)]
+        # A test or a proof harness (`#[test]`, `#[kani::proof]`): a name only its own file reads.
+        self.is_test = any(isinstance(a, _Mark) for a in aliases)
         # For a `fn`: whether it returns `bool`, and whether it takes any `&mut`.
         self.returns_bool, self.takes_mut = returns_bool, takes_mut
         self.module, self.type_name, self.value = (), '', ()
@@ -208,10 +215,29 @@ def _is(t, kind, text=None):
     return t is not None and t.kind == kind and (text is None or t.text == text)
 
 
+def _is_test_attribute(body):
+    """Whether the attribute body is `test`, `x::test`, `kani::proof` or one of them inside
+    `cfg_attr(..., ...)`."""
+    if body and _is(body[0], 'ident', 'cfg_attr'):
+        for k, t in enumerate(body):
+            if _is(t, 'punct', ',') and _is_test_attribute(body[k + 1:-1]):
+                return True
+        return False
+    path = []
+    for t in body:
+        if t.kind == 'ident':
+            path.append(t.text)
+        elif not (t.kind == 'punct' and t.text in (':', '::')):
+            break
+    return bool(path) and path[-1] in ('test', 'proof')
+
+
 def _attribute(toks, i, docs, aliases):
     """Read the `#[...]` at `i` into `docs` and `aliases`; the index past it."""
     end = _match(toks, i + 1)
     body = toks[i + 2:end - 1]
+    if _is_test_attribute(body):
+        aliases.append(_Mark('test'))
     if body and _is(body[0], 'ident', 'doc'):
         if len(body) > 2 and _is(body[1], 'punct', '=') and body[2].kind == 'str':
             docs.extend(body[2].text.split('\n'))
