@@ -1,8 +1,7 @@
 # The template's weekly release: on Sunday evening, tag the newest main commit that is green as the
 # next v<N>, create the GitHub release as the latest, and let canary-adopt open the canary's pull
-# request. It runs a few hours before the crate repositories' weekly Dependabot run (Monday morning
-# UTC), so each crate's bump pull request lands on the release just made, and the lag check's grace
-# (helpers/lag-check.sh) covers the days until it merges.
+# request. Each crate repository's Dependabot runs weekly on the day GitHub chooses for it, and the
+# lag check's grace (helpers/lag-check.sh) covers the days until its bump pull request merges.
 #
 # It tags nothing when main has no commit since the newest tag, or when no commit since the newest
 # tag has a green selftest run on main. A green commit is one whose `selftest` push run on main
@@ -17,7 +16,7 @@ name: release weekly
 
 on:
   schedule:
-    # Sundays 22:00 UTC: seven hours before Dependabot's weekly run (Mondays 05:00 UTC by default).
+    # Sundays 22:00 UTC.
     - cron: '0 22 * * 0'
   workflow_dispatch:
 
@@ -117,7 +116,7 @@ jobs:
             echo
             python3 helpers/changelog_fold.py notes released-changelog.md
             echo
-            echo "A pin behind $TAG passes the lag check for a week when it is at $PREVIOUS or later; bump it with the Dependabot pull request. Supersedes $PREVIOUS."
+            echo "Dependabot opens each crate's bump once a week, and the lag check allows that week: bump the pin with the Dependabot pull request. Supersedes $PREVIOUS."
           } > notes.md
           gh release create "$TAG" --verify-tag --latest --title "$TAG" --notes-file notes.md
         env:

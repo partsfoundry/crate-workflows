@@ -21,12 +21,12 @@
 # on the release line is a fork of the template wearing its name.
 #
 # A pin behind the newest release gets a grace of one Dependabot cycle, so a release does not turn
-# every crate red before its bump pull request can be merged. The pin passes, with a notice, when
-# both hold: the newest release was published at most LAG_GRACE_DAYS (default 7) days ago, and the
-# pin is at the release before the newest or later (behind by one release at most). Behind by more,
-# or the newest release older than the grace, fails. The template tags weekly just before the
-# crates' weekly Dependabot run, so the newest release is always inside the grace for a week and a
-# pin that misses a whole cycle goes red. LAG_NOW (epoch seconds) replaces the clock for the selftest.
+# every crate red before its bump pull request can be merged. The grace counts from the oldest
+# release the pin does not contain: the pin passes, with a notice, while that release was published
+# at most LAG_GRACE_DAYS (default 7) days ago, and fails once it is older. How many releases were
+# made since does not matter, because Dependabot runs once a week however many there are. GitHub
+# chooses the day per repository, so a week holds one run of each repository and a pin that misses a
+# whole cycle goes red. LAG_NOW (epoch seconds) replaces the clock for the selftest.
 
 set -eu
 
@@ -49,15 +49,15 @@ if [ -z "$pin" ]; then
 	exit 1
 fi
 
-# The two newest releases, newest first, as tag and publication time.
-releases="$(gh api "repos/$repo/releases?per_page=2" --jq '.[] | [.tag_name, .published_at] | @tsv' 2>/dev/null)" || releases=""
+# The newest releases, newest first, as tag and publication time. One page is enough while
+# fewer than 30 releases land inside the grace: a pin that contains none of them is judged by the
+# oldest one listed.
+releases="$(gh api "repos/$repo/releases?per_page=30" --jq '.[] | [.tag_name, .published_at] | @tsv' 2>/dev/null)" || releases=""
 if [ -z "$releases" ]; then
 	echo "lag: $repo has no release yet; failing closed." >&2
 	exit 1
 fi
 newest_tag="$(printf '%s\n' "$releases" | sed -n 1p | cut -f1)"
-newest_at="$(printf '%s\n' "$releases" | sed -n 1p | cut -f2)"
-previous_tag="$(printf '%s\n' "$releases" | sed -n 2p | cut -f1)"
 newest_sha="$(gh api "repos/$repo/commits/$newest_tag" --jq .sha)"
 status="$(gh api "repos/$repo/compare/$newest_sha...$pin" --jq .status)" || {
 	echo "lag: could not compare the pinned commit $pin with release $newest_tag ($newest_sha)." >&2
@@ -69,29 +69,36 @@ identical | ahead)
 	echo "lag: pinned at $pin; newest release $newest_tag ($status)."
 	;;
 behind)
-	published="$(printf '%s' "$newest_at" | jq -Rr 'fromdateiso8601')"
+	# Walk from the newest release to the first one the pin contains; what is left is the oldest
+	# release it misses.
+	missed=0
+	missed_tag=""
+	missed_at=""
+	while IFS="$(printf '\t')" read -r tag published_at; do
+		if [ "$tag" != "$newest_tag" ]; then
+			sha="$(gh api "repos/$repo/commits/$tag" --jq .sha)" &&
+				status="$(gh api "repos/$repo/compare/$sha...$pin" --jq .status)" || {
+				echo "lag: could not compare the pinned commit $pin with release $tag." >&2
+				exit 1
+			}
+		fi
+		case "$status" in
+		identical | ahead) break ;;
+		esac
+		missed=$((missed + 1))
+		missed_tag="$tag"
+		missed_at="$published_at"
+	done <<EOF
+$releases
+EOF
+	published="$(printf '%s' "$missed_at" | jq -Rr 'fromdateiso8601')"
 	age_days=$(((now - published) / 86400))
 	if [ "$age_days" -gt "$grace_days" ]; then
-		echo "lag: this call is pinned at $pin, behind $newest_tag, which is $age_days days old (grace: $grace_days)." >&2
+		echo "lag: this call is pinned at $pin, which lacks $missed_tag, released $age_days days ago (grace: $grace_days)." >&2
 		echo "lag: bump the pin in the caller's workflow files to the commit of $newest_tag." >&2
 		exit 1
 	fi
-	if [ -z "$previous_tag" ]; then
-		echo "lag: pinned at $pin, behind the only release $newest_tag; inside the grace ($age_days of $grace_days days)."
-		exit 0
-	fi
-	previous_sha="$(gh api "repos/$repo/commits/$previous_tag" --jq .sha)"
-	previous_status="$(gh api "repos/$repo/compare/$previous_sha...$pin" --jq .status)" || previous_status="unknown"
-	case "$previous_status" in
-	identical | ahead)
-		echo "lag: notice: pinned at $pin, one release behind $newest_tag ($previous_tag or later); inside the grace ($age_days of $grace_days days). Merge the bump."
-		;;
-	*)
-		echo "lag: this call is pinned at $pin, more than one release behind $newest_tag (older than $previous_tag)." >&2
-		echo "lag: bump the pin in the caller's workflow files to the commit of $newest_tag." >&2
-		exit 1
-		;;
-	esac
+	echo "lag: notice: pinned at $pin, $missed release(s) behind $newest_tag; the oldest it lacks is $missed_tag, inside the grace ($age_days of $grace_days days). Merge the bump."
 	;;
 *)
 	echo "lag: the pinned commit $pin is not on the release line of $newest_tag ($status)." >&2

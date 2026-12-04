@@ -111,16 +111,16 @@ rules.
 ## The lag check
 
 Every reusable workflow's first job is `lag`. It compares the commit the caller pinned
-(`job.workflow_sha`) with this repository's newest release. It fails on a diverged line, on a pin
-behind by more than one release, and on a pin behind once the newest release is more than 7 days
-old (`LAG_GRACE_DAYS`). A pin one release behind passes with a notice inside that week, so a release
-does not turn every crate red before Dependabot's pull request can merge. The weekly schedule runs
+(`job.workflow_sha`) with this repository's newest release. It fails on a diverged line, and on a
+pin that lacks a release more than 7 days old (`LAG_GRACE_DAYS`). Inside that week a pin behind
+passes with a notice, however many releases it lacks, so a release does not turn every crate red
+before Dependabot's weekly pull request can merge. The weekly schedule runs
 the same check, so an untouched repository still finds out. With no release yet it fails closed.
 
 ## The weekly release
 
-`release-weekly.yml` runs Sundays at 22:00 UTC, seven hours before the crates' weekly Dependabot run
-(Mondays, 05:00 UTC by default). It tags the newest main commit since the newest tag whose
+`release-weekly.yml` runs Sundays at 22:00 UTC. Each crate's Dependabot run follows within a week, on
+the day GitHub chooses for that repository. It tags the newest main commit since the newest tag whose
 `selftest` push run is green as the next `v<N>`, a lightweight tag. It creates
 the release as latest, with the `## Unreleased` entries of `CHANGELOG.md` as notes, which starts
 `canary-adopt`, and opens a pull request that folds those entries under `## v<N>`. With no green
