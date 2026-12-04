@@ -372,3 +372,44 @@ jobs:
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
+  # One issue for a red weekly (helpers/weekly_issue.py has the rules): a red job, including one
+  # cancelled at its time limit, opens it or rewrites the open one and comments with the run's link;
+  # a green run comments and closes it. The weekly is not a pull request gate, so without this a red
+  # run reaches nobody. `!cancelled()` runs after a failed job but not after a person cancels the run,
+  # which would leave every job `cancelled`; a job that hit its time limit does not cancel the run. compared-crates is not a verdict and is left out of `needs`.
+  #
+  # Scheduled and dispatched runs on the default branch only, with caller-checks on (off for the
+  # template's selftest). Filing never sets the run's conclusion: an API refusal is a warning and
+  # continue-on-error keeps any other fault off the run. It names no permissions, so it holds what
+  # the caller's weekly job grants; it needs `issues: write`, which the scaffold grants.
+  weekly-issue:
+    name: weekly issue
+    needs: [lag, drift, msrv, semver, miri, settings-drift, crates-io-badges, stranger]
+    if: >-
+      !cancelled() && inputs.caller-checks && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      - name: open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEEDS: ${{ toJSON(needs) }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .crate-workflows/helpers/weekly_issue.py file --needs-json "$NEEDS" \
+            --manifest-path "$MANIFEST" --repository "$GITHUB_REPOSITORY" --run-url "$RUN_URL" \
+            --branch "$GITHUB_REF_NAME" --sha "$GITHUB_SHA"
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

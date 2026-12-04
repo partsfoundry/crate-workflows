@@ -9,6 +9,25 @@ call that lacks a release older than 7 days. Releases up to
 
 - The lag grace counts 7 days from the oldest release a pin lacks, however many releases it lacks. A
   pin more than one release behind no longer fails inside that week.
+- The settings file allows `partsfoundry/crate-workflows` reusable workflows for every owner, so
+  `settings drift` no longer reports that pattern in a crate repository outside partsfoundry.
+- `weekly.yml` gains `weekly issue`: a red scheduled or dispatched weekly run on the default branch
+  files one `weekly-failure` issue in the caller's repository (a job cancelled at its time limit
+  counts as red), and a later green run closes it. It needs `issues: write`, which the scaffold's
+  weekly caller already grants; without it the job ends in a warning.
+- `check.yml` gains `miri build`, which compiles every test binary for Miri on a pull request and
+  interprets only the test listing, so no test runs (`--no-run` would not compile the tests). On a
+  large crate it took about 70 seconds from a cold cache, after the toolchain install. A build
+  error is red. Doc tests are not compiled there; only the weekly Miri run covers them. If nightly
+  cannot be installed with the miri component (missing that day, or a network failure), the job
+  gives a notice and passes. It is not one of the required checks. The Miri run stays in
+  `weekly.yml`.
+- The `fmt` job also checks a crate's `fuzz/` (its own workspace, which the existing check does not
+  reach). A crate whose fuzz sources are not formatted turns red on this release.
+- `check / mutation-diff` refuses an entry of `.github/mutants-exempts` that a pull request's diff leaves
+  behind (`helpers/mutants_exempts_moved.py`), or that names a line with no mutant
+  (`helpers/mutants-exempts-listed.sh`). A caller whose file already holds an entry on such a line is red on
+  adoption until it moves or removes the entry.
 - `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
   name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
   a crate's own; `script/check-settings` reports a topic difference (it compared none before). A
@@ -34,6 +53,8 @@ call that lacks a release older than 7 days. Releases up to
   by the measured seconds in `.github/kani-harness-seconds` beside the manifest. Above 1, `kani-args`
   may hold only `--jobs`, `-j` and `--output-format`. `proofs / kani` is now the verdict over the
   shards; its name and the required check are unchanged.
+- `check / standalone` refuses a tracked `mutants.out` or `mutants.out.old` (cargo-mutants' output) even
+  in a repository whose `.gitignore` lacks the rule. Callers change nothing.
 
 ## v14 (2026-12-02)
 

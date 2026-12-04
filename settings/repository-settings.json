@@ -50,12 +50,12 @@
   },
 
   "actions": {
-    "_readme": "Every third-party action the template itself uses is named in patterns_allowed, with an @* version suffix. A pattern without @ matches no reference: every caller workflow that uses a third-party action ends in startup_failure with empty referenced_workflows (measured on the canary with the bare names), and the same patterns with @* run. The template's one third-party action is taiki-e/install-action (check, weekly). sha_pinning_required makes GitHub refuse any workflow step that names an action by tag, the same rule script/lint holds for this repository; approval_policy is who needs a maintainer's click before a fork pull request runs workflows (measured on the canary and on this repository: first_time_contributors, the default).",
+    "_readme": "Every third-party action the template itself uses is named in patterns_allowed, with an @* version suffix. A pattern without @ matches no reference: every caller workflow that uses a third-party action ends in startup_failure with empty referenced_workflows (measured on the canary with the bare names), and the same patterns with @* run. The template's one third-party action is taiki-e/install-action (check, weekly). A crate repository in any organization calls the reusable workflows of partsfoundry/crate-workflows, which a selected-actions allowlist admits only by a pattern. sha_pinning_required makes GitHub refuse any workflow step that names an action by tag, the same rule script/lint holds for this repository; approval_policy is who needs a maintainer's click before a fork pull request runs workflows (measured on the canary and on this repository: first_time_contributors, the default).",
     "enabled": true,
     "allowed_actions": "selected",
     "github_owned_allowed": true,
     "verified_allowed": true,
-    "patterns_allowed": ["taiki-e/install-action@*"],
+    "patterns_allowed": ["taiki-e/install-action@*", "partsfoundry/crate-workflows/.github/workflows/*@*"],
     "sha_pinning_required": true,
     "approval_policy": "all_external_contributors",
     "default_workflow_permissions": "read",
@@ -82,10 +82,7 @@
   "owners": {
     "_readme": "The values that differ by the organization that owns the repository, merged over the ones above by helpers/settings_owner.py: a dictionary key by key, rulesets by name, anything else replaced. An owner with no entry here takes the values above as they are.",
     "partsfoundry": {
-      "_readme": "A crate repository in partsfoundry calls the reusable workflows of partsfoundry/crate-workflows, which a selected-actions allowlist admits only by a pattern. The team lives in partsfoundry, and the release app there is partsfoundry-smelter (actor_id 5911990, read from GET /apps/partsfoundry-smelter), which partsfoundry owns and which is installed on all of its repositories.",
-      "actions": {
-        "patterns_allowed": ["taiki-e/install-action@*", "partsfoundry/crate-workflows/.github/workflows/*@*"]
-      },
+      "_readme": "The team lives in partsfoundry, and the release app there is partsfoundry-smelter (actor_id 5911990, read from GET /apps/partsfoundry-smelter), which partsfoundry owns and which is installed on all of its repositories.",
       "team": {
         "org": "partsfoundry"
       },

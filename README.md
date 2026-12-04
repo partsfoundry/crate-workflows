@@ -16,9 +16,9 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 
 | workflow | called on | jobs |
 |---|---|---|
-| `.github/workflows/check.yml` | every pull request | `lag`, `fmt`, `clippy`, `tests`, `coverage`, `standalone`, `supply-chain`, `mutation-diff` |
+| `.github/workflows/check.yml` | every pull request | `lag`, `fmt`, `clippy`, `tests`, `miri build`, `coverage`, `standalone`, `supply-chain`, `mutation-diff` |
 | `.github/workflows/proofs.yml` | every pull request | `lag`, `kani-plan`, `kani` (one per shard), `kani-verdict` (named `kani`), `falsify-plan`, `falsify` (one per shard), `falsify-verdict` (named `falsify`), `loom-plan` (named `loom plan`), `loom` |
-| `.github/workflows/weekly.yml` | a weekly schedule, no pull request open | `lag`, `drift`, `msrv`, `semver`, `miri`, `settings-drift`, `crates-io-badges`, `stranger`, `compared-crates` |
+| `.github/workflows/weekly.yml` | a weekly schedule, no pull request open | `lag`, `drift`, `msrv`, `semver`, `miri`, `settings-drift`, `crates-io-badges`, `stranger`, `compared-crates`, `weekly-issue` |
 | `.github/workflows/mutation.yml` | a schedule and a dispatch, no pull request open | `lag`, `mutation-plan`, `mutation` (one per shard), `mutation-verdict` (named `mutation`), `mutation-record`, `mutation-issue` |
 | `.github/workflows/fuzz.yml` | a weekly schedule, no pull request open | `lag`, `fuzz` |
 | `.github/workflows/release.yml` | a dispatch naming a version | `gate`, `tag`, `publish` |
@@ -165,8 +165,9 @@ hand, with no credential, and publishes nothing.
 | host tests | `cargo test` | `check / tests` |
 | coverage, 85% per file | cargo-llvm-cov, per-file floor; the caller's `.github/coverage-exemptions` names a file from the repository root with its figure and reason after a `#`, and an entry for a file at the floor or not in the report fails | `check / coverage` |
 | fuzz (cargo-fuzz) | nightly, weekly, a bounded time per target, only when the caller opts in; see below | `fuzz / fuzz` |
+| Miri build, every pull request | `cargo +nightly miri test -- --list`: compiles every test binary for Miri and runs no test; doc tests are covered only by the weekly run; a nightly that cannot be installed with the miri component is a notice and the job passes | `check / miri build` |
 | Miri, weekly | `cargo +nightly miri test` | `weekly / miri` |
-| mutation | cargo-mutants on a pull request's changed lines (up to 8 shards, 20-minute cap each; a reached cap fails unless `mutation.yml` has a green run at the pull request's head commit, which `gh workflow run mutation.yml -R <owner>/<name> --ref <branch>` dispatches; a pull request the caller's own app opens from `mutation-diff-exempt-branch-prefix`, named by `mutation-diff-exempt-author`, passes without mutating), and weekly over every mutant in shards; a survivor or a timeout fails unless `.github/mutants-exempts` lists it with a reason | `check / mutation-diff`, `mutation / mutation` |
+| mutation | cargo-mutants on a pull request's changed lines (up to 8 shards, 20-minute cap each; a reached cap fails unless `mutation.yml` has a green run at the pull request's head commit, which `gh workflow run mutation.yml -R <owner>/<name> --ref <branch>` dispatches; a pull request the caller's own app opens from `mutation-diff-exempt-branch-prefix`, named by `mutation-diff-exempt-author`, passes without mutating), and weekly over every mutant in shards; a survivor or a timeout fails unless `.github/mutants-exempts` lists it with a reason; an entry the pull request's diff leaves behind, or on a line that holds no mutant, fails too | `check / mutation-diff`, `mutation / mutation` |
 | `script/verify` (Kani) | `cargo kani` at the version in `.kani-version`, on every pull request; with `kani-shards` above 1, split across that many jobs by the seconds in `.github/kani-harness-seconds` (`helpers/kani_shards.py`; `kani-args` may then hold only `--jobs`, `-j` and `--output-format`), which the `kani` verdict judges together | `proofs / kani` |
 | falsification sweep | every patch applied with `-p1` must turn its harness red at its own assertion; the form check (every harness carries a patch or a reason) runs once in `falsify-plan`, and the replays run in ceil(replayable records / `harnesses-per-shard`) shards, round-robin in file order, which the `falsify` verdict judges together | `proofs / falsify` |
 | kani-reach | dropped: a dispatch-only measurement of nife's reach | |
@@ -402,9 +403,9 @@ never merges: a person reads the checks, and a release that renames a required c
 - The repository's Actions allowlist is `patterns_allowed` in the settings file, and each pattern
   needs the `@*` suffix: `taiki-e/install-action` alone matches no reference. Every caller
   workflow using a third-party action then ends in `startup_failure` with empty `referenced_workflows`
-  (measured on the canary; the same patterns with `@*` run). The file must name every third-party
-  action the template itself uses: `taiki-e/install-action`. `check-settings` compares the list
-  exactly.
+  (measured on the canary). The file must name
+  `taiki-e/install-action` and the template's reusable workflows, whichever organization owns the
+  crate. `check-settings` compares the list exactly.
 - `proofs / loom` cannot see whether a model reaches the code it checks; the crate asserts
   that itself.
 - Kani is installed with `cargo install --locked kani-verifier` at the version in `.kani-version`.
