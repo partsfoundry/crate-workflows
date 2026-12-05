@@ -270,7 +270,7 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-llvm-cov
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal --component llvm-tools
@@ -501,7 +501,7 @@ jobs:
       # exact version, which checks the release archive against the checksum its manifest holds at
       # the pinned action commit; a bump is a new version here and a new action pin together.
       # helpers/typos_gate.sh refuses a crate without its own _typos.toml or with another locale.
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: typos@1.51.1
       - name: typos (en-us spelling over the tree)
@@ -554,7 +554,7 @@ jobs:
               | grep -vE 'uses:[[:space:]]+\./' \
               | grep -vE 'uses:[[:space:]]+[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$)' || true)"
           [ -z "$unpinned" ] || { echo "$unpinned"; exit 1; }
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-deny@0.20.2
       # nife's policy without its exceptions: no rayon skip, no advisory ignore, no vendored tree.
@@ -660,7 +660,7 @@ jobs:
       - if: steps.exemption.outputs.exempt != 'true'
         run: rustup toolchain install "$TOOLCHAIN" --profile minimal
       - if: steps.exemption.outputs.exempt != 'true'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-mutants@27.1.0
       # A pull request's checkout is the merge of its head into its base, so the first parent is
@@ -716,11 +716,11 @@ jobs:
           path: .crate-workflows
           persist-credentials: false
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-mutants@27.1.0
       - if: inputs.mutation-diff-test-tool == 'nextest'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-nextest@0.9.152
       # Debug information is off (CARGO_PROFILE_*_DEBUG), as in mutation.yml: nothing reads it here,

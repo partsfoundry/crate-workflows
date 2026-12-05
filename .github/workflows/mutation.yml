@@ -133,7 +133,7 @@ jobs:
         run: |
           python3 .crate-workflows/helpers/mutation_plan.py window --event "$EVENT" \
             --repository "$GITHUB_REPOSITORY" --now "$RUN_CLOCK" --stagger "$STAGGER"
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         if: steps.window.outputs.mode == 'run'
         with:
           tool: cargo-mutants@27.1.0
@@ -206,11 +206,11 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
-      - uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-mutants@27.1.0
       - if: inputs.test-tool == 'nextest'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-nextest@0.9.152
       # cargo-mutants exits 2 when a mutant survives and 3 when one times out. Both are verdicts
