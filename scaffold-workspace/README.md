@@ -19,7 +19,7 @@ What differs from a repository of one crate:
   The repository root keeps `deny.toml`, `.github/` and `Cargo.lock`.
 - **Exemption lists.** `.github/mutants-exempts` stays one file for the repository. Each entry's file
   is named from the workspace root, the way cargo-mutants prints a mutant:
-  `first_crate/src/lib.rs: replace >= with < in clamp` or `first_crate/src/lib.rs:16`.
+  `first_crate/src/lib.rs: replace >= with < in clamp`.
   A crate's full run calls only the entries under its own directory stale. Keep the proof modules
   out of the mutants in a `.cargo/mutants.toml` at the workspace root (`exclude_globs`).
 - **Tags name the crate.** A release is tagged `first_crate-v0.1.0`, and the semver baseline is
