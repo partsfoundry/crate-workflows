@@ -122,11 +122,12 @@ def render(findings, manifest_path, run_url, branch, sha, limit=BODY_LIMIT):
             f'`<file>: <mutation> # <reason>` to `{EXEMPTS}`, the mutation as the table names it '
             'past its `file:line:column: `. The entry holds while lines above it change; the '
             'reason is required.',
-            f'- **A stale exemption**: delete its line from `{EXEMPTS}`; nothing it names survives '
-            'now. An entry by `<file>:<line>` goes stale when a line is added above its mutant; '
-            'name the mutation instead.',
-            f'- **An ambiguous exemption**: more than one survivor in its file has that mutation; '
-            'exempt each by `<file>:<line> # <reason>`.',
+            f'- **A stale exemption**: delete its line from `{EXEMPTS}`, or lower its '
+            '`(N mutants)` count; fewer survive now than it names. An entry by `<file>:<line>` goes '
+            'stale when a line is added above its mutant; name the mutation instead.',
+            f'- **An ambiguous exemption**: more survivors in its function have that mutation than '
+            'the entry counts; write a test for the new one, or end the mutation with `(N mutants)` '
+            'when the one reason covers every one.',
             '- **A malformed exemption line**: rewrite it as `<file>: <mutation> # <reason>`.', '',
             'A dispatched run of the mutation workflow on the default branch checks the fix; a '
             'green one closes this issue.']

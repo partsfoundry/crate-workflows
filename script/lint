@@ -78,7 +78,7 @@ fi
 # The helpers that carry their own tests, named here so a helper without a selftest is a visible
 # gap in this list rather than an invisible gap in a grep.
 for f in rust_names spelled_out unit_symbols abbreviations register_names british_spelling service_model contract_names question_shape standalone prose_caps passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length exemptions_file orphan_modules check_links falsify kani_shards architect-label-rules \
-	mutants_gate mutants_exempts_moved mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers mutation_plan job_budget workflow_shape kani_bump publish_mode unpublished_siblings existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_fold naming_exempt_paths feature_args; do
+	mutants_gate mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers mutation_plan job_budget workflow_shape kani_bump publish_mode unpublished_siblings existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_fold naming_exempt_paths feature_args; do
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest

@@ -2,7 +2,7 @@
 # shellcheck shell=sh
 #
 # helpers/mutants-exempts-listed.sh: every mutation exemption names a line that holds a mutant, or
-# names exactly one mutant.
+# names as many mutants as it counts.
 #
 #     helpers/mutants-exempts-listed.sh <manifest-path> <exempts-file>
 #
@@ -12,7 +12,7 @@
 # list comes through helpers/cargo-mutants.sh, so it is the set the other runs see; an entry of another
 # crate of the repository is left to that crate's own run.
 #
-# Exit 0 when every entry is on a mutant's line or names one mutant, 1 when one does not or the list
+# Exit 0 when every entry is on a mutant's line or names its mutants, 1 when one does not or the list
 # cannot be read.
 
 set -eu
