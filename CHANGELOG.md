@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+Nothing yet.
+
+## v16 (2026-12-07)
+
 - A mutation entry of `.github/mutants-exempts` may end its mutation with `(N mutants)`, N of 2 or
   more: `src/lib.rs: replace | with ^ in Flags::bits (2 mutants) # <reason>`. It covers exactly N
   survivors with that mutation in that function, wherever they move. More survivors than N fail as
