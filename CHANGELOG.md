@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+Nothing yet.
+
+## v15 (2026-12-07)
+
 - An entry of `.github/mutants-exempts` may name the mutation instead of the line:
   `src/lib.rs: replace | with ^ in ControlLines::to_bits # <reason>`, the text cargo-mutants prints
   past `file:line:column: `. It is matched on the file and that text, so a line added above the mutant
