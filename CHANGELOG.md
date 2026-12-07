@@ -7,6 +7,23 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- A mutation entry of `.github/mutants-exempts` may end its mutation with `(N mutants)`, N of 2 or
+  more: `src/lib.rs: replace | with ^ in Flags::bits (2 mutants) # <reason>`. It covers exactly N
+  survivors with that mutation in that function, wherever they move. More survivors than N fail as
+  ambiguous; fewer fail the full run as stale (the changed-lines run cannot count them all). A
+  count, not an occurrence index, because an index is an order: a reason given for the first
+  occurrence would pass to another without a word when an edit to the function reorders them. Under
+  `mutants-exempts-listed.sh` an entry now passes when cargo-mutants lists at least as many mutants
+  as it counts, since the caught ones are listed too; until now one with two listed was refused.
+- Each `<file>:<line>` entry prints a warning in the job log of every run that reads the file, and
+  is still judged as before. `helpers/mutants_exempts_convert.py` rewrites them by mutation:
+  `python3 <template checkout>/helpers/mutants_exempts_convert.py --mutate Cargo.toml
+  .github/mutants-exempts`, from the repository root, runs cargo-mutants over the exempted lines and
+  rewrites the file in place; given a full run's downloaded `mutants.out` shards instead of
+  `--mutate`, it reads those. An entry it cannot rewrite is kept and named, with exit 1.
+- An entry pasted with cargo-mutants' `:line:column` after the file, or naming one mutation twice,
+  is refused with the fix, where until now the first read as an entry for a file that does not exist.
+
 - An entry of `.github/mutants-exempts` may name the mutation instead of the line:
   `src/lib.rs: replace | with ^ in ControlLines::to_bits # <reason>`, the text cargo-mutants prints
   past `file:line:column: `. It is matched on the file and that text, so a line added above the mutant
