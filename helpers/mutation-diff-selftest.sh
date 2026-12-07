@@ -88,6 +88,8 @@ sh "$root/helpers/mutants-exempts-listed.sh" sample-workspace/workspace_sample_c
 # helpers/mutants_exempts_convert.py rewrites the sample's line entry by its mutation, from a run
 # over that line alone. The rewritten entry stays on its mutant when lines are added above it, in
 # the list and in a changed-lines run that reaches the mutant, where the line entry was left behind.
+# cargo-mutants prints a warning of its own for each missed mutant under Actions, so only the
+# gate's line-form warning is looked for.
 cp .github/mutants-exempts "$work/by-mutation"
 python3 "$root/helpers/mutants_exempts_convert.py" --mutate sample/Cargo.toml "$work/by-mutation"
 grep -qx 'src/lib.rs: replace > with >= in saturating_add_percent # >= is equivalent: sum == 100 returns 100 under both operators' "$work/by-mutation" || {
@@ -103,9 +105,9 @@ git -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false
 rc=0
 sh "$root/helpers/mutation-diff.sh" sample/Cargo.toml HEAD^ "$work/by-mutation" 5 >"$work/out" 2>&1 || rc=$?
 git reset -q --hard HEAD~2
-if [ "$rc" -ne 0 ] || grep -q '::warning' "$work/out"; then
+if [ "$rc" -ne 0 ] || grep -q 'mutation exemption keyed by line' "$work/out"; then
 	cat "$work/out"
-	echo "mutation-diff selftest: an entry by mutation, moved down two lines, exited $rc, want 0 and no warning" >&2
+	echo "mutation-diff selftest: an entry by mutation, moved down two lines, exited $rc, want 0 and no line-form warning" >&2
 	exit 1
 fi
 echo "==> mutation-diff selftest: an entry by mutation followed its mutant down two lines"
