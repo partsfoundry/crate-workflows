@@ -7,6 +7,11 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- The architect label no longer holds a dependency on one of our own crates. A git dependency on a
+  `partsfoundry` repository or on `nifeos/moho_abi` passes, and so does a plain crates.io
+  requirement for a package named in `helpers/own-crates.txt`, the one list of our crates' names.
+  A third-party crate, and a name that only resembles ours (`moho_abi2`, `partsfoundry-fork`),
+  still holds. A change of source on a package already in the graph was never new and still is not.
 - A mutation entry of `.github/mutants-exempts` may end its mutation with `(N mutants)`, N of 2 or
   more: `src/lib.rs: replace | with ^ in Flags::bits (2 mutants) # <reason>`. It covers exactly N
   survivors with that mutation in that function, wherever they move. More survivors than N fail as

@@ -35,9 +35,18 @@ whose package has `publish = false` (or `publish = []`) and `[package.metadata] 
 In its `[dependencies]` table, `libfuzzer-sys` from crates.io with a requirement inside 0.4 (`0.4`,
 `0.4.N`, with an optional `^`, `~` or `=`) is approved, and so is a path dependency on `<dir>`
 itself, the crate under test, when its name matches the package `<dir>/Cargo.toml` declares. Any
-other dependency of a fuzz crate fires, as does `libfuzzer-sys` anywhere else. A dependency on
-another crate of the organization outside a fuzz crate still fires: its approval asks for a git pin
-on that repository's main branch, which the labeler cannot check from the diff alone.
+other dependency of a fuzz crate fires, as does `libfuzzer-sys` anywhere else. 
+A third standing approval covers the organizations' own crates, in any manifest and any table.
+A dependency is our own when it is a git dependency on a repository of `partsfoundry`
+(`https://github.com/partsfoundry/<repository>`, a trailing `.git` or `/` allowed) or on
+`https://github.com/nifeos/moho_abi`, whatever `rev`, `branch` or `tag` it names; or when it is a
+plain crates.io requirement (only `version`, `features`, `default-features` and `optional` keys)
+whose package is named in `helpers/own-crates.txt`, the one list of our crates' names, kept beside
+this file. Any other key naming where cargo fetches code (`registry`, `path`, a foreign `git`)
+takes a dependency out of the approval. The list is read from the template checkout the caller
+pinned, never from the pull request. A third-party crate fires, and so does one whose name only
+resembles ours: `partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. A change of source on
+a package the base already depends on adds nothing to the graph and never fires.
 
 The second rule (a semver break new against the last release) is not here:
 it needs `cargo-semver-checks` run against the crate twice, which helpers/semver-rule.sh does as
@@ -71,6 +80,40 @@ def workspace_member_dirs(path):
         return {os.path.dirname(os.path.realpath(m['manifest'])) for m in crate_info.members(path)}
     except (ImportError, RuntimeError, OSError):
         return set()
+
+
+# The packages of the organizations' own crates, one per line, `#` begins a comment.
+OWN_CRATES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'own-crates.txt')
+# A git dependency on one of our own repositories: every repository of partsfoundry, and
+# nifeos/moho_abi. The whole URL must match, so a look-alike organization or repository does not.
+OWN_GIT_URL = re.compile(r'https://github\.com/(?:partsfoundry/[A-Za-z0-9_.-]+?|nifeos/moho_abi)'
+                         r'(?:\.git)?/?')
+# The keys that leave a dependency a plain crates.io requirement.
+PLAIN_REQUIREMENT_KEYS = frozenset({'version', 'features', 'default-features', 'default_features',
+                                    'optional'})
+
+
+def own_crate_names(path=OWN_CRATES_FILE):
+    """The package names in the own-crates list; empty when the file cannot be read."""
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return frozenset()
+    return frozenset(n for n in (line.split('#')[0].strip() for line in lines) if n)
+
+
+def own_dependency(spec, package, own):
+    """True when this dependency is one of our own crates: from one of our git repositories, or a
+    plain crates.io requirement for a package in `own`."""
+    if isinstance(spec, str):
+        return package in own
+    if not isinstance(spec, dict) or 'path' in spec:
+        return False
+    git_url = spec.get('git')
+    if git_url is not None:
+        return isinstance(git_url, str) and OWN_GIT_URL.fullmatch(git_url) is not None
+    return package in own and set(spec) - {'package'} <= PLAIN_REQUIREMENT_KEYS
 
 
 LIBFUZZER_REQUIREMENT = re.compile(r'[\^~=]?0\.4(\.\d+)?')
@@ -133,11 +176,15 @@ def dependency_tables(data):
     return [(table, node) for table, node in out if isinstance(node, dict)]
 
 
-def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None):
+def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None):
     """{Dependency} from one manifest's dependency tables, or () when it parses to nothing.
 
     A path dependency that resolves to a directory in `member_dirs` is left out, and so is one a
-    standing approval covers in an unpublished fuzz crate, whose crate under test is `crate_name`."""
+    standing approval covers in an unpublished fuzz crate, whose crate under test is `crate_name`.
+    With `own` a set of package names, a dependency on one of our own crates is left out too: a git
+    dependency on one of our repositories, or a plain crates.io requirement for a package in `own`.
+    With `own` None nothing is approved, which is how the base graph is read: a package present in
+    the base counts as present however it was fetched."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
@@ -157,7 +204,10 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None):
             else:
                 req = spec.get('version', '*') if isinstance(spec, dict) else '*'
             package = spec.get('package') if isinstance(spec, dict) else None
-            out.add(Dependency(name, req, package if isinstance(package, str) else name))
+            package = package if isinstance(package, str) else name
+            if own is not None and own_dependency(spec, package, own):
+                continue
+            out.add(Dependency(name, req, package))
     return out
 
 
@@ -203,6 +253,7 @@ def run(base_rev, diff_text):
     changed = changed_tomls(diff_text)
     if not changed:
         return []
+    own = own_crate_names()
     base = set()
     for path, text in base_manifests(base_rev).items():
         base |= manifest_deps(text, path)
@@ -213,7 +264,7 @@ def run(base_rev, diff_text):
         except FileNotFoundError:
             continue  # deleted in this diff; a deletion adds nothing to the graph
         crate_name = package_name(os.path.join(os.path.dirname(os.path.dirname(path)), 'Cargo.toml'))
-        head_deps = manifest_deps(head, path, workspace_member_dirs(path), crate_name)
+        head_deps = manifest_deps(head, path, workspace_member_dirs(path), crate_name, own)
         found.extend(finding(path, d) for d in new_dependencies(base, head_deps))
     return found
 
@@ -387,6 +438,63 @@ trybuild = "1"
     expect('libfuzzer-sys under a target of a fuzz crate fires', manifest_deps(
         fuzz_head + "[target.'cfg(unix)'.dependencies]\nlibfuzzer-sys = \"0.4\"\n",
         'fuzz/Cargo.toml', crate_name='c'), {('libfuzzer-sys', '0.4')})
+
+    # The organizations' own crates (partsfoundry/subtree_scope#12 was held for moho_abi).
+    own = frozenset({'moho_abi', 'byte_glob'})
+    git_own = 'https://github.com/partsfoundry/byte_glob'
+    for label, text in (
+            ('a git dependency on a partsfoundry repository', f'byte_glob = {{ git = "{git_own}", rev = "a" }}'),
+            ('the same with a .git suffix and a tag', f'byte_glob = {{ git = "{git_own}.git", tag = "v1" }}'),
+            ('a git dependency under another key', f'b = {{ git = "{git_own}", branch = "main" }}'),
+            ('a git dependency on nifeos/moho_abi',
+             'moho_abi = { git = "https://github.com/nifeos/moho_abi", version = "0.1.0-pre.1" }'),
+            ('a crates.io requirement for an own crate', 'moho_abi = "0.1.0-pre.1"'),
+            ('an own crate with features', 'byte_glob = { version = "0.1", features = ["x"] }'),
+            ('an own crate renamed from a key', 'm = { package = "moho_abi", version = "0.1" }')):
+        expect(f'{label} passes', manifest_deps(f'[dependencies]\n{text}\n', 'Cargo.toml', own=own), set())
+    expect('an own crate in a dev-dependency table passes', manifest_deps(
+        '[dev-dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own), set())
+    expect('an own crate in the workspace table passes', manifest_deps(
+        '[workspace.dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own), set())
+    # A git dependency that moves to crates.io, and the other way: a source change on a package
+    # the base has adds nothing, and so does a first move onto crates.io for an own crate.
+    expect('an own crate moving from git to crates.io is not new', [
+        finding('Cargo.toml', d) for d in new_dependencies(
+            manifest_deps(f'[dependencies]\nbyte_glob = {{ git = "{git_own}", rev = "a" }}\n', 'Cargo.toml'),
+            manifest_deps('[dependencies]\nbyte_glob = "0.1"\n', 'Cargo.toml', own=own))], [])
+    expect('an own crate moving from crates.io to git is not new', [
+        finding('Cargo.toml', d) for d in new_dependencies(
+            manifest_deps('[dependencies]\nbyte_glob = "0.1"\n', 'Cargo.toml'),
+            manifest_deps(f'[dependencies]\nbyte_glob = {{ git = "{git_own}", rev = "a" }}\n', 'Cargo.toml', own=own))], [])
+    held = {('byte_glob', '0.1')}
+    for label, text, want in (
+            ('a third-party crate still holds', 'log = "0.4"', {('log', '0.4')}),
+            ('a third-party git dependency still holds',
+             'log = { git = "https://github.com/example/log", version = "0.4" }', {('log', '0.4')}),
+            ('a crates.io crate that only resembles an own name holds', 'moho_abi2 = "0.1"', {('moho_abi2', '0.1')}),
+            ('a crate named like an own one with a hyphen holds', 'moho-abi = "0.1"', {('moho-abi', '0.1')}),
+            ('a look-alike organization holds',
+             'byte_glob = { git = "https://github.com/partsfoundry-fork/byte_glob", version = "0.1" }', held),
+            ('a look-alike organization prefix holds',
+             'byte_glob = { git = "https://github.com/partsfoundryx/byte_glob", version = "0.1" }', held),
+            ('another nifeos repository holds',
+             'byte_glob = { git = "https://github.com/nifeos/nife", version = "0.1" }', held),
+            ('a look-alike moho_abi repository holds',
+             'byte_glob = { git = "https://github.com/nifeos/moho_abi_fork", version = "0.1" }', held),
+            ('a host that only ends like github holds',
+             'byte_glob = { git = "https://evil.example/https://github.com/partsfoundry/byte_glob", version = "0.1" }', held),
+            ('an own name from another registry holds',
+             'byte_glob = { version = "0.1", registry = "other" }', held),
+            ('an own name by path holds', 'byte_glob = { version = "0.1", path = "../vendor/byte_glob" }', held),
+            ('a third-party package renamed to an own key holds',
+             'byte_glob = { package = "log", version = "0.4" }', {('byte_glob', '0.4')})):
+        expect(label, manifest_deps(f'[dependencies]\n{text}\n', 'Cargo.toml', own=own), want)
+    expect('without the list an own name from crates.io holds', manifest_deps(
+        '[dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml'), {('moho_abi', '0.1')})
+    shipped = own_crate_names()
+    expect('the shipped list names moho_abi and generational_table',
+           {'moho_abi', 'generational_table'} <= shipped, True)
+    expect('the shipped list names no look-alike', {'moho_abi2', 'moho-abi', 'log'} & shipped, set())
 
     report = 'dependency: Cargo.toml: log 0.4'
     expect('ask names the rule', asks(report).startswith('- A dependency is a decision'), True)
