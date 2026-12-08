@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+Nothing yet.
+
+## v17 (2026-12-08)
+
 - The architect label no longer holds a dependency on one of our own crates. A git dependency on a
   `partsfoundry` repository or on `nifeos/moho_abi` passes, and so does a plain crates.io
   requirement for a package named in `helpers/own-crates.txt`, the one list of our crates' names.
