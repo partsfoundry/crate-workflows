@@ -125,7 +125,9 @@ jobs:
           SHA: ${{ steps.choose.outputs.sha }}
           PREVIOUS: ${{ steps.choose.outputs.previous }}
       # The changelog on main still says Unreleased. A pull request moves the shipped entries
-      # under the new heading; nothing here merges it.
+      # under the new heading; nothing here merges it. A fold pull request from an earlier tag that
+      # is still open is stale, since this fold carries what it moved, so the new one replaces it:
+      # each is closed with a comment naming this tag, and its branch is deleted.
       - name: open the changelog pull request
         if: steps.choose.outputs.tag != ''
         run: |
@@ -144,6 +146,11 @@ jobs:
           git commit -q -m "Fold the entries shipped in $TAG under its heading"
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git push --force origin "changelog-$TAG"
+          for old in $(gh pr list --state open --base main --json number,headRefName \
+                --jq '.[] | select((.headRefName | startswith("changelog-v")) and .headRefName != "changelog-'"$TAG"'") | .number'); do
+            gh pr close "$old" --delete-branch \
+              --comment "Closing: the fold for $TAG replaces this one."
+          done
           gh pr create --base main --head "changelog-$TAG" --title "Fold the entries shipped in $TAG under its heading" \
             --body "Automated by \`.github/workflows/release-weekly.yml\`. The entries of \`## Unreleased\` that were in $TAG move under \`## $TAG\`; later entries stay."
         env:
