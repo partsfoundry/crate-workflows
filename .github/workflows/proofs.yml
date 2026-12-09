@@ -45,6 +45,14 @@ on:
           30; a crate whose harnesses are slower lowers it.
         type: number
         default: 3
+      exact-falsification-patches:
+        description: >-
+          Refuse a falsification patch that applies only at a shifted line number or with fuzz,
+          which means it drifted from the source it was cut against. False (the default for now)
+          prints a warning naming each such patch; true fails the form check and the loom replay.
+          Regenerate a flagged patch with `git diff`, then set this true so none drifts again.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -209,7 +217,10 @@ jobs:
       # Form first, once for every shard: every harness carries a patch or a reason, and every
       # patch applies. It needs no Kani.
       - name: form check
-        run: python3 .crate-workflows/helpers/falsify.py --manifest-path "$MANIFEST" --check
+        env:
+          EXACT: ${{ inputs.exact-falsification-patches && '--exact-patches' || '' }}
+        # EXACT is a flag or empty, so it is unquoted on purpose.
+        run: python3 .crate-workflows/helpers/falsify.py --manifest-path "$MANIFEST" --check $EXACT
       # The shard count is ceil(replayable records / harnesses-per-shard), 0 when there is none, in
       # which case the shards are skipped. A matrix holds at most 256 jobs, so a count above that is
       # refused with the input that fixes it.
@@ -361,9 +372,10 @@ jobs:
       # must fail under --cfg loom. A survivor, a stale patch or an unread verdict fails the job. A
       # crate whose models carry no record has nothing to replay.
       - name: falsify
-        run: python3 .crate-workflows/helpers/falsify.py --loom --manifest-path "$MANIFEST"
+        run: python3 .crate-workflows/helpers/falsify.py --loom --manifest-path "$MANIFEST" $EXACT
         env:
           RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
+          EXACT: ${{ inputs.exact-falsification-patches && '--exact-patches' || '' }}
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

@@ -70,6 +70,7 @@ jobs:
     uses: ./.github/workflows/proofs.yml
     with:
       manifest-path: sample/Cargo.toml
+      exact-falsification-patches: true
 
   weekly:
     name: selftest (weekly)
@@ -376,6 +377,7 @@ jobs:
     uses: ./.github/workflows/proofs.yml
     with:
       manifest-path: fixtures/loom-mailbox/Cargo.toml
+      exact-falsification-patches: true
 
   # The Kani shards, live, on the same fixture: three harnesses in two shards, one of
   # them timed in the fixture, judged by `kani`.

@@ -22,6 +22,14 @@ or
 unified diff, applies with `git apply --check -p1`, and an `unfalsifiable` reason is long enough
 to be a reason. This is the half nife runs in its lint, and the half that never needs Kani.
 
+A patch must also apply exactly: `git apply` accepts a hunk at a shifted line number, so a patch
+that drifted from the source it was cut against still passes it, and the harness it names may no
+longer be the code the patch edits. The check therefore also runs `patch -p1 --dry-run --fuzz=0`
+and refuses a hunk that applies at an offset, with fuzz, or not at all, naming the patch and the
+fix (regenerate it with `git diff` against the current source). Without `--exact-patches` such a
+finding is a warning, so a crate with drifted patches keeps passing while it regenerates them;
+with it, the finding fails. proofs.yml's `exact-falsification-patches` input passes the flag.
+
 Without `--check` the patches replay: each is applied, its harness runs alone, and the run must
 FAIL. The verdict comes from Kani's own summary line, `N successfully verified harnesses, M
 failures, T total`: the patch did its work only when exactly one harness ran and it failed. A
@@ -86,6 +94,31 @@ def git_apply(root, patch_rel, mode):
         args += ['apply']
     args += ([mode] if mode else []) + ['-p1', str(patch_rel) if not prefix else str(Path(root) / patch_rel)]
     return subprocess.run(args, capture_output=True, text=True)
+
+
+HUNK_SHIFT_ANY = re.compile(r'^Hunk #(\d+) succeeded at (\d+) \(([^)]*)\)')
+
+
+def exact_findings(root, patch_rel):
+    """Why the patch does not apply exactly, as a list of sentences; empty when it does.
+
+    `patch --dry-run --fuzz=0` prints `Hunk #N succeeded at L (offset M lines)` for a hunk found
+    away from its recorded line, and fails a hunk whose context differs at all. A missing `patch`
+    is one finding, never a pass.
+    """
+    try:
+        r = subprocess.run(['patch', '-p1', '--dry-run', '--fuzz=0', '--no-backup-if-mismatch',
+                            '-d', str(root), '-i', str((Path(root) / patch_rel).resolve())],
+                           capture_output=True, text=True)
+    except FileNotFoundError:
+        return ['`patch` is not installed, so the patch cannot be checked for exactness']
+    out = r.stdout + r.stderr
+    shifted = [m for m in map(HUNK_SHIFT_ANY.match, out.splitlines()) if m]
+    found = [f'hunk #{m.group(1)} applies only at line {m.group(2)} ({m.group(3)})' for m in shifted]
+    if r.returncode != 0:
+        failed = [l for l in out.splitlines() if 'FAILED' in l or 'malformed' in l or "can't find" in l]
+        found.append('does not apply with no fuzz' + (': ' + '; '.join(failed[:3]) if failed else ''))
+    return found
 
 
 def blank_non_code(text):
@@ -342,7 +375,7 @@ def module_path(f, root):
     return parts
 
 
-def check(root, recs):
+def check(root, recs, exact=False):
     bad = False
     for f, line, name, state, path, rest in recs:
         where = f'{f.relative_to(root)}:{line}'
@@ -381,6 +414,18 @@ def check(root, recs):
             print(f'falsify: {where}: patch {path} no longer applies: {r.stderr.strip()}',
                   file=sys.stderr)
             bad = True
+            continue
+        problems = exact_findings(root, path)
+        if problems:
+            why = '; '.join(problems)
+            msg = (f'{where}: patch {path} does not apply exactly ({why}). Regenerate it against '
+                   f'the current source: apply the weakening by hand, then `git diff -U3 > {path}`.')
+            if exact:
+                print(f'falsify: {msg}', file=sys.stderr)
+                bad = True
+            else:
+                print(f'::warning title=falsification patch drifted::{msg} This becomes an error '
+                      f'when the crate sets `exact-falsification-patches`.')
     return bad
 
 
@@ -458,6 +503,8 @@ def main(argv):
     ap.add_argument('--check', action='store_true', help='form only: no Kani or loom run')
     ap.add_argument('--loom', action='store_true',
                     help='the loom models\' records, replayed under --cfg loom, not the Kani harnesses')
+    ap.add_argument('--exact-patches', action='store_true',
+                    help='a patch that applies only at an offset or with fuzz fails, not warns')
     ap.add_argument('--limit', type=int, default=900)
     ap.add_argument('--plan', type=int, metavar='PER_SHARD',
                     help='print the Kani shard count for PER_SHARD replays a shard')
@@ -502,7 +549,7 @@ def main(argv):
         else:
             print('falsify: no #[kani::proof] harness under src/; nothing to falsify')
         return 0
-    bad = check(root, recs)
+    bad = check(root, recs, args.exact_patches)
     if not args.check:
         bad = (replay_loom if args.loom else replay)(root, recs, args.limit) or bad
     if bad:
@@ -630,6 +677,25 @@ fn check_add() {
         expect('loom survivor', loom_verdict('running 1 test\ntest result: ok. 1 passed;')[0], 'survivor')
         expect('loom none selected', loom_verdict('running 0 tests\ntest result: ok. 0 passed;')[0], 'error')
         expect('loom never ran', loom_verdict('error[E0308]: mismatched types')[0], 'error')
+    with tempfile.TemporaryDirectory() as tmp:
+        # Exactness: the same patch applies cleanly, then at an offset once a line is added above.
+        root = Path(tmp)
+        (root / 'src').mkdir()
+        (root / 'falsifications').mkdir()
+        body = ''.join(f'// line {i}\n' for i in range(30))
+        (root / 'src' / 'lib.rs').write_text(body)
+        patch = (root / 'falsifications' / 'src.lib.h.patch')
+        patch.write_text(
+            'diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n'
+            '@@ -14,3 +14,3 @@\n // line 13\n-// line 14\n+// weakened\n // line 15\n')
+        rel = 'falsifications/src.lib.h.patch'
+        expect('exact patch has no finding', exact_findings(root, rel), [])
+        (root / 'src' / 'lib.rs').write_text('// added above\n' + body)
+        found = exact_findings(root, rel)
+        expect('a shifted hunk is one finding', len(found), 1)
+        expect('the finding names the line shift', 'offset 1 line' in found[0], True)
+        (root / 'src' / 'lib.rs').write_text(body.replace('// line 14', '// changed'))
+        expect('a changed context fails', any('does not apply' in f for f in exact_findings(root, rel)), True)
     print('falsify selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
