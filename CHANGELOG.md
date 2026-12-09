@@ -7,6 +7,8 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- The weekly release closes any older changelog fold pull request that is still open when it opens
+  the new fold, and deletes its branch, so a fold the next one supersedes is not left conflicting.
 - The falsification form check also refuses, or warns of, a patch that applies only at a shifted
   line number or with fuzz. Such a patch drifted from the source it was cut against. `git apply`
   accepts both, so it passed; one applied 147 lines away. The check runs
