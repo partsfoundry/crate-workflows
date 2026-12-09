@@ -45,7 +45,12 @@ allowed in the file.
 # THE CHECK (`check`, in `check / standalone`, offline; every finding fails)
 
 - A README with the section has the file, and a file has the section.
-- The section links to the file (`[...](docs/compared-crates.toml)`), so a reader finds the dates.
+- The section links to the file, so a reader finds the dates. A published crate links the absolute
+  form, `[...](https://github.com/<org>/<repo>/blob/main/docs/compared-crates.toml)` (inside a
+  workspace, the path from the repository root): a relative link is dead on docs.rs and
+  crates.io, which render the README away from the repository, and `main` stays live as the file
+  moves on while a tag would name the file as it was. Any ref is accepted, and so is the relative
+  form, which still works on GitHub; an absolute link to anywhere else is refused.
 - Every `[[crate]]` appears in the section with its version beside its name at least once, as
   `fatfs 0.3.6`, `` `slots` 0.4.0 `` or `` [`x86_64`](https://crates.io/crates/x86_64) 0.15.5 ``.
   The README therefore says which version each claim describes, and the file says when.
@@ -134,6 +139,8 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 FILE = 'docs/compared-crates.toml'
+# The file as GitHub serves it: https://github.com/<org>/<repo>/blob/<ref>/[<crate dir>/]docs/compared-crates.toml
+BLOB_LINK = re.compile(r'^https://github\.com/[\w.-]+/[\w.-]+/blob/[^/\s]+/(?:[^\s#]+/)?' + re.escape(FILE) + r'$')
 HEADING = 'How it differs from'
 AGENT = 'crate-demand-check'
 API = 'https://crates.io/api/v1/crates/'
@@ -412,9 +419,16 @@ def check(crate_dir, today, english=None):
     links, pairs, candidates, words = read_section(heading, lines, english)
     text = ' '.join(lines)
     pairs = [(n, v, w) for n, v, w in pairs if n in entries or not w]
-    if not any(t.split('#', 1)[0].rstrip('/').endswith(FILE) for t in links):
+    targets = [t.split('#', 1)[0].rstrip('/') for t in links]
+    targets = [t for t in targets if t.endswith(FILE)]
+    absolute = f'https://github.com/<org>/<repo>/blob/main/{FILE}'
+    if not targets:
         findings.append(f'the section does not link to {FILE}; add a sentence that does, such as '
-                        f'"The versions named here are the ones read, on the dates in [`{FILE}`]({FILE})."')
+                        f'"The versions named here are the ones read, on the dates in [`{FILE}`]({absolute})."')
+    elif not any(t == FILE or BLOB_LINK.match(t) for t in targets):
+        findings.append(f'the section links to {FILE} as {targets[0]}, which is neither the relative '
+                        f'`{FILE}` nor a GitHub blob link; use `{absolute}`, which works on docs.rs and '
+                        'crates.io where a relative link is dead')
     seen_pairs = {(n, v) for n, v, _ in pairs}
     for name, (version, _) in sorted(entries.items()):
         if version and (name, version) not in seen_pairs:
@@ -859,6 +873,18 @@ read = 2026-11-08
         'move core_io', 'an other-name cited at a version')
     one(good_readme.replace('[`docs/compared-crates.toml`](docs/compared-crates.toml)', 'a file'),
         good_file, 'does not link', 'the section must link to the file')
+    rel = '[`docs/compared-crates.toml`](docs/compared-crates.toml)'
+    blob = 'https://github.com/o/r/blob/main/docs/compared-crates.toml'
+    expect('the relative link passes', run(good_readme, good_file), [])
+    for ref_and_dir in ('main', 'v1.2.3', 'HEAD', 'main/crates/x'):
+        link = f'[`docs/compared-crates.toml`](https://github.com/o/r/blob/{ref_and_dir}/docs/compared-crates.toml)'
+        expect(f'the absolute link on {ref_and_dir} passes', run(good_readme.replace(rel, link), good_file), [])
+    expect('an absolute link with a fragment passes',
+           run(good_readme.replace(rel, f'[`docs/compared-crates.toml`]({blob}#top)'), good_file), [])
+    one(good_readme.replace(rel, '[`docs/compared-crates.toml`](https://example.com/docs/compared-crates.toml)'),
+        good_file, 'neither the relative', 'an absolute link away from GitHub blob')
+    one(good_readme.replace(rel, '[`docs/compared-crates.toml`](https://github.com/o/r/raw/main/docs/compared-crates.toml)'),
+        good_file, 'neither the relative', 'a raw link')
     one(good_readme, good_file + '\n[[crate]]\nname = "gone"\nversion = "1.0.0"\nread = 2026-11-01\n',
         'no longer names it', 'an entry the README dropped')
     one(good_readme, good_file.replace('read = 2026-12-01', 'read = 2026-12-02'), 'after today',

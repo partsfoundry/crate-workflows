@@ -31,7 +31,7 @@ assert_eq!(crate_workflows_sample::saturating_add_percent(60, 60), 100);
 
 num-traits 0.2.19 gives `SaturatingAdd` for every primitive integer type, and its sum stops at the
 type's bounds; this function's stops at 100. The versions named here are the ones read, on the
-dates in [`docs/compared-crates.toml`](docs/compared-crates.toml).
+dates in [`docs/compared-crates.toml`](https://github.com/partsfoundry/crate-workflows/blob/main/sample/docs/compared-crates.toml).
 
 ## Minimum Rust version
 

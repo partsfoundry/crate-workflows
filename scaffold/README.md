@@ -44,7 +44,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | rustfmt.toml | the stable subset; the two unstable options are refused |
 | .githooks/commit-msg | the Co-Authored-By trailer, required of every agent's commit |
 | docs/stranger-test.md | the stranger cadence record; starts at `Last run: none`, which the release gate refuses |
-| docs/compared-crates.toml | not copied: a crate whose README gains a `## How it differs from` section adds it, listing each crate compared at the version read and the date (`helpers/compared_crates.py` states the format) |
+| docs/compared-crates.toml | not copied: a crate whose README gains a `## How it differs from` section adds it, listing each crate compared at the version read and the date (`helpers/compared_crates.py` states the format). The section links the file as `https://github.com/<org>/<repo>/blob/main/docs/compared-crates.toml`, because a relative link is dead on docs.rs and crates.io; the link is live once the file is on `main` |
 
 The caller workflow files fix the job ids (`check`, `proofs`, `weekly`, `mutation`, `release`, `label`, `hold`),
 which is what makes the required-check names in the settings file stable: GitHub shows a called

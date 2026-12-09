@@ -7,7 +7,19 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
-Nothing yet.
+- The falsification form check also refuses, or warns of, a patch that applies only at a shifted
+  line number or with fuzz. Such a patch drifted from the source it was cut against. `git apply`
+  accepts both, so it passed; one applied 147 lines away. The check runs
+  `patch --dry-run --fuzz=0`. It names the patch and the hunk and tells the author to regenerate
+  it with `git diff`. `proofs.yml` gains the input `exact-falsification-patches`, false by default:
+  a drifted patch prints a warning annotation and the job still passes. Set it true after
+  regenerating the patches, and the finding fails the form check and the loom replay. A later
+  release flips the default. Most crate repositories carry drifted patches today; regenerate
+  first.
+- The comparison check accepts the README's link to `docs/compared-crates.toml` in its absolute
+  form: `https://github.com/<org>/<repo>/blob/<ref>/docs/compared-crates.toml`, and the scaffold
+  README says to use it with `main`. A relative link is dead on docs.rs and crates.io. The relative
+  form still passes, and an absolute link to anywhere else is a finding.
 
 ## v17 (2026-12-08)
 

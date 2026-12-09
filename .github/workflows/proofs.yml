@@ -218,9 +218,12 @@ jobs:
       # patch applies. It needs no Kani.
       - name: form check
         env:
-          EXACT: ${{ inputs.exact-falsification-patches && '--exact-patches' || '' }}
-        # EXACT is a flag or empty, so it is unquoted on purpose.
-        run: python3 .crate-workflows/helpers/falsify.py --manifest-path "$MANIFEST" --check $EXACT
+          EXACT: ${{ inputs.exact-falsification-patches }}
+        run: |
+          flags=()
+          [ "$EXACT" = true ] && flags+=(--exact-patches)
+          python3 .crate-workflows/helpers/falsify.py --manifest-path "$MANIFEST" --check "${flags[@]}"
+
       # The shard count is ceil(replayable records / harnesses-per-shard), 0 when there is none, in
       # which case the shards are skipped. A matrix holds at most 256 jobs, so a count above that is
       # refused with the input that fixes it.
@@ -372,10 +375,13 @@ jobs:
       # must fail under --cfg loom. A survivor, a stale patch or an unread verdict fails the job. A
       # crate whose models carry no record has nothing to replay.
       - name: falsify
-        run: python3 .crate-workflows/helpers/falsify.py --loom --manifest-path "$MANIFEST" $EXACT
+        run: |
+          flags=()
+          [ "$EXACT" = true ] && flags+=(--exact-patches)
+          python3 .crate-workflows/helpers/falsify.py --loom --manifest-path "$MANIFEST" "${flags[@]}"
         env:
           RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
-          EXACT: ${{ inputs.exact-falsification-patches && '--exact-patches' || '' }}
+          EXACT: ${{ inputs.exact-falsification-patches }}
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
