@@ -279,11 +279,17 @@ class _Reader:
                         definition.takes_mut = True
                     if t.kind != 'lifetime' and not _is(t, 'ident', 'mut'):
                         break
+        # Only the function's own return type counts: the first `->` after the parameter list,
+        # before any `where` clause, whose bounds (`F: Fn(u8) -> bool`) have return types of their own.
         for k in range(end, header_end - 2):
-            if (_is(self.toks[k], 'punct', '-') and _is(self.toks[k + 1], 'punct', '>')
-                    and _is(self.toks[k + 2], 'ident', 'bool')):
-                after = self.at(k + 3)
-                definition.returns_bool = not (_is(after, 'punct', '::') or _is(after, 'punct', '<'))
+            if _is(self.toks[k], 'ident', 'where'):
+                break
+            if _is(self.toks[k], 'punct', '-') and _is(self.toks[k + 1], 'punct', '>'):
+                if _is(self.toks[k + 2], 'ident', 'bool'):
+                    after = self.at(k + 3)
+                    definition.returns_bool = not (_is(after, 'punct', '::')
+                                                   or _is(after, 'punct', '<'))
+                break
 
     def preamble(self, i, end):
         """Skip docs, attributes and visibility from `i`; (index, docs, aliases)."""
@@ -808,9 +814,16 @@ mod outer;
             print(f'rust_names selftest: kept case {k}: {have!r}, wanted {want_v!r}', file=sys.stderr)
     sig = {d.name: (d.returns_bool, d.takes_mut) for d in definitions(
         "fn a(&self) -> bool {} fn b(&mut self) -> bool {} fn c<'x>(&'x mut self) -> bool {}"
-        " fn d() -> Option<bool> {} fn e(x: &u8) -> u8 {}") if d.kind == 'fn'}
+        " fn d() -> Option<bool> {} fn e(x: &u8) -> u8 {}"
+        " fn f(done: impl FnMut() -> bool) -> Outcome {}"
+        " fn g<F>(x: u8, f: F) -> Outcome where F: Fn(u8) -> bool {}"
+        " fn h(f: &dyn Fn() -> bool) -> Outcome {} fn i(f: fn(u8) -> bool) -> Outcome {}"
+        " fn j<F>(f: F) where F: Fn() -> bool {} fn k<F>(f: F) -> bool where F: Fn() -> u8 {}"
+        ) if d.kind == 'fn'}
     if sig != {'a': (True, False), 'b': (True, True), 'c': (True, True), 'd': (False, False),
-               'e': (False, False)}:
+               'e': (False, False), 'f': (False, False), 'g': (False, False),
+               'h': (False, False), 'i': (False, False), 'j': (False, False),
+               'k': (True, False)}:
         failed += 1
         print(f'rust_names selftest: signatures {sig}', file=sys.stderr)
     root = Definition('uuid', 'package', 1, ['The identifier (uuid, RFC 9562).'])
