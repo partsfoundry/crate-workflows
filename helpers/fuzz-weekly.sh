@@ -8,7 +8,9 @@
 # it, and a person reads the run and decides what to do with it.
 #
 # Crash inputs are published where any signed-in GitHub user can read them, so the run first
-# refuses a crate whose shipped source contains `unsafe` (helpers/unsafe_scan.py), and fuzzes nothing.
+# refuses a crate whose fuzz targets could reach `unsafe` code (helpers/unsafe_scan.py
+# --unsafe-fn-only), and fuzzes nothing. An `unsafe fn` body is not such code while no fuzz target
+# holds `unsafe` of its own.
 #
 # Exit codes: 0 for a clean run, or for a crate with no fuzz targets; 1 when a target failed or the
 # crate holds `unsafe`; 2 for a mistake in the arguments or a failure of cargo-fuzz itself that
@@ -46,9 +48,9 @@ summary() {
 }
 
 here="$(dirname "$0")"
-if ! python3 -I "$here/unsafe_scan.py" "$(dirname "$manifest")"; then
+if ! python3 -I "$here/unsafe_scan.py" --unsafe-fn-only "$(dirname "$manifest")"; then
 	summary "### fuzz"
-	summary "Refused: the crate's shipped source contains \`unsafe\` (or could not be read), and crash inputs are public. See the log for the file and line."
+	summary "Refused: the fuzz targets could reach \`unsafe\` code (or the crate could not be read), and crash inputs are public. See the log for the file and line."
 	exit 1
 fi
 

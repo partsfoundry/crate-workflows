@@ -7,6 +7,12 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- The weekly fuzz job accepts an opt-in from a crate whose every `unsafe` is an `unsafe fn` or
+  lies inside the body of one, while no Rust file under `fuzz/` holds `unsafe`. Safe code enters
+  such a body only through an `unsafe` block, so the targets run safe code alone and a crash input
+  is a panic or a hang. A raw-pointer constructor beside a slice parser no longer keeps the parser
+  from its weekly run. `helpers/unsafe_scan.py` gains `--unsafe-fn-only` (provisional name), which
+  `fuzz-weekly.sh` passes; without it the scan is as strict as before.
 - `prose_caps.py` skips a line of badges, so the badge row under a README's title no longer joins the
   first sentence below it. Adding the crates.io and docs.rs badges after a first publish could push
   a first sentence at the 40-word cap over it.

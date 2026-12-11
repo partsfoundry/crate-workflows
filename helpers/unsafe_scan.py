@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""helpers/unsafe_scan.py CRATE_DIR: refuse a crate whose shipped source contains `unsafe`.
+"""helpers/unsafe_scan.py [--unsafe-fn-only] CRATE_DIR: refuse a crate whose shipped source contains `unsafe`.
 
 The weekly fuzz job publishes crash inputs where any signed-in GitHub user can read them, so it is
 safe only for a crate in which a crash is a panic or a hang and never a memory-safety flaw. This is
@@ -26,6 +26,16 @@ is searched when the source has `path =`, the word `include`, an attribute a mac
 fills in, a `mod x;` inside brackets, `mod` followed by anything but a name and `;` or
 `{`, or text the scan may split into tokens unlike Rust (`HARD_TO_LEX`), because the scan does not resolve those. A module that another crate's macro writes is not seen.
 
+With `--unsafe-fn-only`, the form helpers/fuzz-weekly.sh runs, the scan also passes a crate whose
+every `unsafe` is the head of an `unsafe fn` or lies inside the body of one, as long as no Rust file
+under CRATE_DIR/fuzz (its build output aside) contains `unsafe`. Safe code reaches the body of an
+`unsafe fn` only through an `unsafe` block, and every block is then inside another `unsafe fn`, so a
+fuzz target with no `unsafe` of its own runs safe code alone and a crash it finds is a panic or a
+hang. A body that holds `impl`, `macro_rules`, `macro`, `extern` or `$` is not judged and counts
+as refused, since an item there can be reached from outside it, and so does an `unsafe fn` inside a
+macro call or definition, and an `unsafe` inside a macro call in a body, which may expand to an
+item.
+
 Exit codes: 0 clean; 1 `unsafe` found; 2 a mistake in the arguments or no source to read.
 """
 import os
@@ -51,6 +61,10 @@ ITEM = re.compile(r'\s*(?:pub\b\s*(?:\([^)]*\))?\s*)?'
                   r'|macro_rules\s*!)')
 FORBID = re.compile(r'#\s*!\s*\[\s*forbid\s*\(\s*unsafe_code\s*\)\s*\]')
 ATTR = re.compile(r'\s*#\s*!?\s*\[')
+# `unsafe fn` and `unsafe extern "abi" fn` (the abi string is blanked to spaces).
+UNSAFE_FN_HEAD = re.compile(r'unsafe\s+(?:extern\s+)?fn\b')
+# Words that, inside an `unsafe fn` body, name an item a safe path could reach from outside it.
+LEAKY_IN_BODY = {'impl', 'macro_rules', 'macro', 'extern'}
 
 
 def blank(src):
@@ -295,9 +309,63 @@ def forbids_unsafe(path):
     return any(not depth_at(code, m.start()) for m in FORBID.finditer(code))
 
 
+def unsafe_fn_bodies(code):
+    """The places of each `unsafe fn` head and the span of each body a safe path cannot enter.
+
+    Returns (heads, spans): the offsets of the `unsafe` that opens an `unsafe fn`, and (start, end)
+    of each such body that holds none of LEAKY_IN_BODY and no `$`. A head whose body is not judged
+    is left out, and so is one inside a macro call or definition.
+    """
+    heads, spans = set(), []
+    for m in IDENT.finditer(code):
+        if m.group(0) != 'unsafe':
+            continue
+        head = UNSAFE_FN_HEAD.match(code, m.start())
+        if not head or in_macro(code[:m.start()]):
+            continue
+        i, depth = head.end(), 0
+        while i < len(code):
+            c = code[i]
+            if c in '([':
+                depth += 1
+            elif c in ')]':
+                depth -= 1
+            elif depth == 0 and c in ';{':
+                break
+            i += 1
+        if i >= len(code):
+            continue
+        if code[i] == ';':
+            heads.add(m.start())
+            continue
+        end = skip_balanced(code, i, '{', '}')
+        body = code[i:end]
+        if '$' in body or any(w.group(0) in LEAKY_IN_BODY for w in IDENT.finditer(body)):
+            continue
+        heads.add(m.start())
+        spans.append((i, end))
+    return heads, spans
+
+
+def fuzz_unsafe(crate):
+    """Every (path, line) of `unsafe` in the Rust files under crate/fuzz, its build output aside."""
+    fuzz = os.path.join(crate, 'fuzz')
+    hits = []
+    for d, dirs, fs in os.walk(fuzz):
+        dirs[:] = sorted(x for x in dirs if not (d == fuzz and x in ('target', 'corpus', 'artifacts', 'seeds')))
+        for f in sorted(fs):
+            if f.endswith('.rs'):
+                path = os.path.join(d, f)
+                hits += [(path, line) for line in find_unsafe(blanked(path))]
+    return hits
+
+
 def main(argv):
+    unsafe_fn_only = len(argv) == 3 and argv[1] == '--unsafe-fn-only'
+    if unsafe_fn_only:
+        argv = argv[:1] + argv[2:]
     if len(argv) != 2:
-        print('usage: unsafe_scan.py CRATE_DIR', file=sys.stderr)
+        print('usage: unsafe_scan.py [--unsafe-fn-only] CRATE_DIR', file=sys.stderr)
         return 2
     crate = os.path.normpath(argv[1])
     src = os.path.join(crate, 'src')
@@ -315,17 +383,38 @@ def main(argv):
     if roots and all(forbids_unsafe(r) for r in roots):
         print('unsafe-scan: ok, every crate root has #![forbid(unsafe_code)]')
         return 0
-    found = 0
+    found = confined = 0
     for path in shipped_files(files, roots):
-        for line in find_unsafe(code_of(path)):
+        code = code_of(path)
+        heads, spans = unsafe_fn_bodies(code) if unsafe_fn_only else (set(), [])
+        for m in IDENT.finditer(code):
+            if m.group(0) != 'unsafe':
+                continue
+            line = code.count('\n', 0, m.start()) + 1
+            if m.start() in heads or (any(a < m.start() < b for a, b in spans)
+                                       and not in_macro(code[:m.start()])):
+                confined += 1
+                print(f'{path}:{line}: `unsafe fn` or inside one, which no safe path enters')
+                continue
             found += 1
             print(f'{path}:{line}: `unsafe` in shipped source')
             if os.environ.get('GITHUB_ACTIONS'):
                 print(f'::error file={path},line={line}::`unsafe` in shipped source; '
-                      'the weekly fuzz job publishes crash inputs, so it runs only for safe-Rust crates')
+                      'the weekly fuzz job publishes crash inputs, so its targets must reach safe code alone')
+    if confined and not found:
+        for path, line in fuzz_unsafe(crate):
+            found += 1
+            print(f'{path}:{line}: `unsafe` in a fuzz target, which could call an `unsafe fn`')
+            if os.environ.get('GITHUB_ACTIONS'):
+                print(f'::error file={path},line={line}::`unsafe` in a fuzz target; the crate holds '
+                      '`unsafe fn` code, so its fuzz targets must reach safe code alone')
     if found:
         print(f'unsafe-scan: {found} use(s) of `unsafe`; refused', file=sys.stderr)
         return 1
+    if confined:
+        print(f'unsafe-scan: ok, {confined} use(s) of `unsafe`, each an `unsafe fn` or inside one, '
+              'and no `unsafe` in the fuzz targets')
+        return 0
     print('unsafe-scan: ok, no `unsafe` outside tests')
     return 0
 

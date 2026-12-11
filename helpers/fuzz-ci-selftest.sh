@@ -8,7 +8,7 @@
 # against a stand-in cargo and holds its verdicts: red on a seeded crash, green on a clean target,
 # green with a note on a crate with no fuzz targets, each target started from its committed seeds when it has them, and a time per target that never exceeds the
 # total. The third part runs helpers/unsafe_scan.py on the fixtures in fixtures/unsafe-scan and holds
-# that an opt-in is refused for shipped `unsafe` and passes otherwise. The live proof, with the real cargo-fuzz, is the selftest workflow's fuzz jobs.
+# that an opt-in is refused for `unsafe` a fuzz target could reach and passes otherwise. The live proof, with the real cargo-fuzz, is the selftest workflow's fuzz jobs.
 
 set -eu
 
@@ -155,6 +155,22 @@ if run 'alpha
 fi
 [ ! -s "$SHIM_LOG" ] || fail "a refused crate ran a target"
 
+# A crate whose only `unsafe` is an `unsafe fn` is fuzzed, until a fuzz target holds `unsafe`.
+crate
+printf 'pub unsafe fn f(p: *const u8) -> u8 {\n    unsafe { *p }\n}\n' >"$work/crate/src/lib.rs"
+mkdir -p "$work/crate/fuzz/fuzz_targets"
+printf 'fn main() {}\n' >"$work/crate/fuzz/fuzz_targets/alpha.rs"
+run 'alpha
+' '' 300 1200 || fail "a crate whose only unsafe is an unsafe fn was refused"
+[ "$(wc -l <"$SHIM_LOG")" -eq 1 ] || fail "a crate whose only unsafe is an unsafe fn ran no target"
+: >"$SHIM_LOG"
+printf 'fn main() {\n    unsafe {}\n}\n' >"$work/crate/fuzz/fuzz_targets/alpha.rs"
+if run 'alpha
+' '' 300 1200; then
+	fail "a fuzz target holding unsafe was fuzzed beside an unsafe fn"
+fi
+[ ! -s "$SHIM_LOG" ] || fail "a refused fuzz target ran"
+
 if sh "$script" "$work/crate/Cargo.toml" ten 5 >/dev/null 2>&1; then
 	fail "a non-numeric time was accepted"
 fi
@@ -210,4 +226,27 @@ scan raw-c-string-prefix 1
 scan macro-drops-inline-cfg 1
 scan string-after-number 1
 scan attributes-on-generic-parameter 1
+# The fuzz job's form: an `unsafe fn` and the blocks in its body pass while no fuzz target holds
+# `unsafe`; anything a safe path could reach does not. Without the flag the same crate is refused.
+scan_fn_only() {
+	code=0
+	python3 -I helpers/unsafe_scan.py --unsafe-fn-only "fixtures/unsafe-scan/$1" >"$work/scan.out" 2>&1 || code=$?
+	[ "$code" -eq "$2" ] || fail "the unsafe scan with --unsafe-fn-only on $1 exited $code, expected $2"
+}
+scan unsafe-fn-only 1
+scan_fn_only unsafe-fn-only 0
+[ "$(grep -c ': .unsafe fn. or inside one' "$work/scan.out")" -eq 6 ] || fail "the confined uses are not each named: $(cat "$work/scan.out")"
+scan_fn_only unsafe-fn-only-target-calls-it 1
+grep -q 'fuzz/fuzz_targets/length.rs:7:' "$work/scan.out" || fail "the refusal does not name the fuzz target and line"
+scan_fn_only unsafe-fn-and-block 1
+grep -q 'unsafe-fn-and-block/src/lib.rs:16: .unsafe. in shipped source' "$work/scan.out" || fail "the reachable block is not named"
+scan_fn_only unsafe-fn-impl-in-body 1
+scan_fn_only unsafe-fn-in-macro 1
+scan_fn_only unsafe-fn-macro-call-in-body 1
+grep -q 'unsafe-fn-macro-call-in-body/src/lib.rs:25: .unsafe. in shipped source' "$work/scan.out" || fail "the block inside a macro call is not named: $(cat "$work/scan.out")"
+scan_fn_only unsafe-block 1
+scan_fn_only no-unsafe 0
+scan_fn_only forbid 0
+scan_fn_only unsafe-only-in-tests 0
+scan_fn_only unsafe-fn-after-test-module 0
 echo "fuzz-ci-selftest: ok"

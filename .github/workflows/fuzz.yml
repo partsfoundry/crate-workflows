@@ -8,7 +8,9 @@
 # Crash inputs are public: the run log and the artifact are readable by any signed-in GitHub user.
 # So the job runs only when the caller opts in with `public-crash-inputs: true` (default false), and
 # an opt-in is refused, with the file and line, when the crate's shipped source contains `unsafe`
-# outside tests (helpers/unsafe_scan.py). A caller that has not opted in passes with a note.
+# outside tests and outside the bodies of `unsafe fn` items, or when a fuzz target contains `unsafe`
+# while the crate has any (helpers/unsafe_scan.py --unsafe-fn-only). A caller that has not opted in
+# passes with a note.
 #
 # The caller's thin workflow carries the schedule (a weekly cron and workflow_dispatch). It must not
 # run on pull_request: fuzzing is heavy work that belongs on the schedule. This workflow runs on a
@@ -25,7 +27,8 @@ on:
       public-crash-inputs:
         description: >-
           Opt in. Crash inputs are uploaded and logged where any signed-in GitHub user can read them,
-          so set this only for a crate with no unsafe code, where a crash is a panic or a hang.
+          so set this only for a crate whose fuzz targets reach no unsafe code, where a crash is a panic
+          or a hang.
         type: boolean
         default: false
       seconds-per-target:
@@ -97,7 +100,7 @@ jobs:
           echo "not opted in: set public-crash-inputs: true to fuzz; nothing ran"
           {
             echo "### fuzz"
-            echo "Not opted in, so nothing ran. Crash inputs are public; a crate with no unsafe code opts in with \`public-crash-inputs: true\`."
+            echo "Not opted in, so nothing ran. Crash inputs are public; a crate whose fuzz targets reach no unsafe code opts in with \`public-crash-inputs: true\`."
           } >> "$GITHUB_STEP_SUMMARY"
       - run: |
           echo "CRATE_DIR=$(dirname "$MANIFEST")" >> "$GITHUB_ENV"

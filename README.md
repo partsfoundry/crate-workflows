@@ -76,12 +76,12 @@ fuzzes nothing until someone opts it in. The caller passes `public-crash-inputs:
 that has not opted in passes with a short note and runs no fuzz step.
 
 A crash input goes to the run log and the `fuzz-artifacts` artifact, which any signed-in GitHub user
-can read. Without `unsafe` code a crash is a denial of service at worst; with it, a crash may be a
-memory-safety flaw published before its fix. So an opt-in is refused, and the job red, when the crate's shipped source (`src/**/*.rs`, outside `#[cfg(test)]` and
-`#[cfg(kani)]`, module files included) contains
-an `unsafe` block, fn, impl, trait or attribute. The check
-(`helpers/unsafe_scan.py`) ignores comments, strings and character literals, and passes a crate whose
-every root carries `#![forbid(unsafe_code)]`. It does not look at fuzz targets or dependencies.
+can read. A crash in `unsafe` code may be a memory-safety flaw published before its fix. So an
+opt-in is refused, and the job red, when a fuzz target could reach `unsafe` in the crate's shipped
+source (`src/**/*.rs`, outside `#[cfg(test)]` and `#[cfg(kani)]`). Only the body of an `unsafe fn`
+is out of reach, and only while nothing under `fuzz/` holds `unsafe`. The check
+(`helpers/unsafe_scan.py --unsafe-fn-only`) ignores comments and literals, and passes a crate whose
+every root carries `#![forbid(unsafe_code)]`. It does not look at dependencies.
 
 Standing approval (ruled 2026-11-12 UTC): `libfuzzer-sys` 0.4 is approved in advance as a dependency of
 the unpublished `fuzz/` crate of any crate repository, and nowhere else.
@@ -97,7 +97,7 @@ each, on a hosted runner, on a Tuesday cron and on dispatch. A crate without one
 Each target runs for the smaller of `seconds-per-target` and an even share of `total-seconds`, and
 never under 10 seconds.
 
-A crate that ships `unsafe` is fuzzed only by hand (`cargo +nightly fuzz run <target>`); keep its
+A crate that is refused is fuzzed only by hand (`cargo +nightly fuzz run <target>`); keep its
 inputs private.
 
 The run files nothing: no issue, advisory or comment. A crash, timeout, out-of-memory or leak turns

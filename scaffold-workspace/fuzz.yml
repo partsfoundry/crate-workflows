@@ -10,7 +10,7 @@ jobs:
     uses: partsfoundry/crate-workflows/.github/workflows/fuzz.yml@PINS@
     with:
       manifest-path: first_crate/Cargo.toml
-      # Crash inputs are public. Set true only for a crate with no unsafe code.
+      # Crash inputs are public. Set true only for a crate whose fuzz targets reach no unsafe code.
       public-crash-inputs: false
   fuzz-second_crate:
     uses: partsfoundry/crate-workflows/.github/workflows/fuzz.yml@PINS@
