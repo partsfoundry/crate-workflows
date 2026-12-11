@@ -7,6 +7,9 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- `prose_caps.py` skips a line of badges, so the badge row under a README's title no longer joins the
+  first sentence below it. Adding the crates.io and docs.rs badges after a first publish could push
+  a first sentence at the 40-word cap over it.
 - The weekly release closes any older changelog fold pull request that is still open when it opens
   the new fold, and deletes its branch, so a fold the next one supersedes is not left conflicting.
 - The falsification form check also refuses, or warns of, a patch that applies only at a shifted
