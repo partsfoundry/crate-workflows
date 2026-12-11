@@ -7,7 +7,8 @@ The limits are nife's writing standards (its §213 numbers): at most 3,000 words
 median sentence of 20 words, a longest sentence of 40, and 4 bold spans per 1,000 words. Fenced
 code blocks are prose neither a reader nor a linter reads as sentences, so they come out first;
 table rows are data rather than sentences and are skipped too, because a wide mapping table is a
-grid a reader scans, not a paragraph a reader parses. Code spans keep their dots (a `cfg(kani)`
+grid a reader scans, not a paragraph a reader parses. A line of nothing but badges (the row under
+the title) ends in no sentence mark and is no sentence, so it counts toward none. Code spans keep their dots (a `cfg(kani)`
 never ends a sentence); everything else counts.
 
 A document over a cap fails, with its numbers, so the fix is a sentence-level decision and not a
@@ -18,6 +19,9 @@ import re
 import statistics
 import sys
 
+# A line of nothing but badges (`[![alt](image)](link)`), the row `readme_badges.py` writes under the
+# title. It ends in no sentence mark, so left in it would join the first sentence below it.
+BADGE_LINE = re.compile(r'^\s*(?:\[!\[[^\]]*\]\([^)\s]+\)\]\([^)\s]+\)\s*)+$')
 DEFAULTS = {'words': 3000, 'median': 20, 'longest': 40, 'bold': 4}
 
 
@@ -30,7 +34,8 @@ def prose(text):
     """
     text = re.sub(r'```.*?```', '', text, flags=re.S)
     text = re.sub(r'~~~.*?~~~', '', text, flags=re.S)
-    text = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('|'))
+    text = '\n'.join(line for line in text.splitlines()
+                     if not line.lstrip().startswith('|') and not BADGE_LINE.match(line))
     text = re.sub(r'^#{1,6}.*$', '.', text, flags=re.M)
     text = re.sub(r'^(\s*)(?:[-*]|\d+[.)])\s+', r'\1. ', text, flags=re.M)
     text = re.sub(r'`[^`]*`', lambda m: m.group(0).replace('.', '').replace('!', '').replace('?', ''), text)
@@ -94,6 +99,25 @@ def selftest():
         p.write_text(' '.join(['word'] * 45) + '.\n')
         _, found = check(p, DEFAULTS)
         expect('longest cap', any('longest' in f for f in found), True)
+        # The badge row under the title is no part of the sentence below it: a first sentence of
+        # exactly 40 words stays at the cap with the row present, as with it absent.
+        row = ('[![check](https://github.com/o/c/actions/workflows/check.yml/badge.svg?branch=main)]'
+               '(https://github.com/o/c/actions/workflows/check.yml) '
+               '[![crates.io](https://img.shields.io/crates/v/c.svg)](https://crates.io/crates/c) '
+               '[![docs.rs](https://docs.rs/c/badge.svg)](https://docs.rs/c)')
+        sentence = ' '.join(['word'] * 40) + '.'
+        p.write_text(f'# c\n\n{row}\n\n{sentence} Two. Three. Four.\n')
+        words, found = check(p, DEFAULTS)
+        expect('badge row at the cap', found, [])
+        expect('badge row adds no words', words, 43)
+        # A badge row on several lines, and one wrapped above prose with no blank line.
+        p.write_text(f'# c\n\n{row.replace(") [", ")\n[")}\n{sentence} Two. Three. Four.\n')
+        _, found = check(p, DEFAULTS)
+        expect('badge lines above a sentence', found, [])
+        # A link that is not a badge image still counts as prose.
+        p.write_text('[' + ' '.join(['word'] * 41) + '](https://example.org).\n')
+        _, found = check(p, DEFAULTS)
+        expect('plain link still counts', any('longest' in f for f in found), True)
         p.write_text(' '.join(['**bold**'] * 30) + ' and ' + ' '.join(['word'] * 1000) + '.\n')
         _, found = check(p, DEFAULTS)
         expect('bold cap', any('bold' in f for f in found), True)
