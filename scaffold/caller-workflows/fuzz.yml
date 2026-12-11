@@ -9,5 +9,5 @@ jobs:
   fuzz:
     uses: partsfoundry/crate-workflows/.github/workflows/fuzz.yml@PINS@
     with:
-      # Crash inputs are public. Set true only for a crate with no unsafe code.
+      # Crash inputs are public. Set true only for a crate whose fuzz targets reach no unsafe code.
       public-crash-inputs: false

@@ -127,14 +127,14 @@ def collect(api, owner):
 def render(rows):
     return '\n'.join([
         MARKER, '', 'The newest weekly fuzz run of each repository below is not green. A run is red '
-        'when a target crashed or hung, when the crate opted in but ships `unsafe`, or when a job '
+        'when a target crashed or hung, when the crate opted in but its targets could reach `unsafe` code, or when a job '
         'before the fuzzing failed, such as the lag check; the run says which.', ''] + rows + [
         '', '### How to resolve each', '',
         '- A crash or a hang: read it as a possible security flaw first. One that may be a security flaw '
         'goes to the private channel in the repository\'s `SECURITY.md`, never here, and whoever '
         'suspects it deletes the run and its artifact. Otherwise fix the crate, or the target when '
         'the crate is right, and dispatch the workflow.',
-        '- `unsafe` in shipped source: set `public-crash-inputs: false` in the caller.',
+        '- `unsafe` the targets could reach: set `public-crash-inputs: false` in the caller.',
         '- A disabled workflow: enable it.', '',
         'This issue closes by itself when every newest run is green.', ''])
 
