@@ -1,0 +1,8 @@
+# The crates.io owners every crate published through release.yml carries. A crate's first publish
+# adds each one it lacks, with the first-publish token (helpers/crates_io_owners.py).
+#
+# A GitHub team is written github:<organization>:<team>, and the user who creates the token must
+# belong to it. A user other than the publishing account receives an invitation to accept.
+# Blank lines and lines starting with # are ignored; surrounding whitespace is stripped.
+calef
+github:partsfoundry:crate-maintainers
