@@ -8,7 +8,8 @@
 #
 # The mutants are the ones helpers/mutation-diff.sh tests: `cargo mutants --list --in-diff` over the
 # same diff, through helpers/cargo-mutants.sh. The count of shards is ceil(mutants / per-shard), at
-# most <most-shards> (default 8), so a small diff takes one job and a large one a bounded number,
+# most <most-shards> (default 8; check.yml's `mutation-diff-most-shards`, at most 256, the
+# size of a matrix), so a small diff takes one job and a large one a bounded number,
 # whose shares then grow past <mutants-per-shard>.
 #
 # Writes to GITHUB_OUTPUT when it is set: `decision` (`shards`, or `none` for a diff that makes no
@@ -33,6 +34,10 @@ for figure in "$per" "$most"; do
 		;;
 	esac
 done
+if [ "$most" -gt 256 ]; then
+	echo "mutation-diff plan: $most shards is over the 256 a matrix holds" >&2
+	exit 1
+fi
 root="$(python3 "$helpers/crate_info.py" workspace-root "$manifest")"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

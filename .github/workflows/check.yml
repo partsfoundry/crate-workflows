@@ -58,10 +58,18 @@ on:
       mutation-diff-mutants-per-shard:
         description: >-
           The most mutants one mutation-diff job tests before the changed lines are split over
-          another, up to 8 jobs, whose shares then grow past it. A crate whose mutants are slow to build or test lowers it, so a
-          share ends well inside the 20-minute cap.
+          another, up to mutation-diff-most-shards jobs, whose shares then grow past it. A crate whose
+          mutants are slow to build or test lowers it, so a share ends well inside the 20-minute cap.
         type: number
         default: 32
+      mutation-diff-most-shards:
+        description: >-
+          The most jobs mutation-diff splits the changed lines' mutants over. A diff with more than
+          this many times mutation-diff-mutants-per-shard mutants gets shares above that figure, which
+          can pass the 20-minute cap; a crate whose mutants are slow raises this so a large diff still
+          fits. Each shard pays the build and the unmutated baseline again, so the default stays small.
+        type: number
+        default: 8
 
 permissions:
   contents: read
@@ -672,6 +680,7 @@ jobs:
         if: steps.exemption.outputs.exempt != 'true'
         env:
           PER_SHARD: ${{ inputs.mutation-diff-mutants-per-shard }}
+          MOST_SHARDS: ${{ inputs.mutation-diff-most-shards }}
         run: |
           set -e
           parents=$(( $(git rev-list --parents -n 1 HEAD | wc -w) - 1 ))
@@ -679,7 +688,7 @@ jobs:
             echo "::error::the checkout has $parents parent(s), not a pull request's merge; no diff to mutate"
             exit 1
           fi
-          .crate-workflows/helpers/mutation-diff-plan.sh "$MANIFEST" HEAD^1 "$PER_SHARD"
+          .crate-workflows/helpers/mutation-diff-plan.sh "$MANIFEST" HEAD^1 "$PER_SHARD" "$MOST_SHARDS"
       # The changed-lines run cannot call an exemption stale. A failure here fails this job, and
       # with it the verdict. An upstream merge skips it, as it skips the rest of the job.
       - name: every mutation exemption names its mutant
