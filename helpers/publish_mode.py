@@ -46,8 +46,8 @@ def decide(name, exists, token_present):
     if token_present:
         return 'token', None
     return None, (f'{name} is not on crates.io, so its first publish needs a token: create the '
-                  f'{SECRET} secret in the crates-io environment (scoped to publish-new, limited to '
-                  f'the crate name {name}, short expiry). Its value is never needed here.')
+                  f'{SECRET} secret in the crates-io environment (with the publish-new and change-owners scopes, '
+                  f'limited to the crate name {name}, expiring in one day). Its value is never needed here.')
 
 
 def plan(manifest, token_present, lookup=crate_exists):
