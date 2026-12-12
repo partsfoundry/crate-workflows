@@ -150,7 +150,7 @@ def text_files(root):
     """{relative path: text} under root, for the extensions a citation can hide in.
 
     Repository plumbing is excluded: `.github/` and CONTRIBUTING.md legitimately describe the
-    organization's process (the disclosure line, how contributions are reviewed), and a gate that
+    organization's process (how contributions are reviewed), and a gate that
     reads them for nife's vocabulary would refuse the scaffold itself. The crate's own text,
     source, manifests and patches are what must stand alone.
     """

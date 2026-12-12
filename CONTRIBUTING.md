@@ -17,10 +17,9 @@ green selftest is not done.
   commit.
 - An unpinned action. Every `uses:` from outside this repository carries a full commit SHA.
 
-## Disclosure
+## Who contributes
 
-This project's code is written by AI agents working in parallel lanes, with one human reviewing
-architecture and outcomes (ruled for nife by 857's Fork 8, and adopted here). Outside
-contributions are welcome and reviewed the same way as agent-written ones: by what the diff does
-and what the selftest says. A pull request written by an agent opens by saying so. A person outside the project who submits a change may use any tools
-they like and does not need to say which.
+Outside contributions are welcome and are reviewed by what the diff does and what the selftest says.
+Contributors may use any tools they like. Whether to say which is up to the author; the project
+neither requires nor forbids it.
+

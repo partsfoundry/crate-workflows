@@ -31,11 +31,11 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .github/mutants-exempts | empty; a survivor goes here with a reason, or the full mutation run goes red |
 | .github/coverage-exemptions | empty; a file that cannot run on the host goes here with a reason |
 | .github/dependabot.yml | cargo and github-actions ecosystems, both weekly |
-| .github/pull_request_template.md | the disclosure line first, then what changed |
+| .github/pull_request_template.md | what changed and why, then the EXAMPLES and BUGS checks |
 | .github/ISSUE_TEMPLATE/ | bug report and feature request forms, blank issues off |
 | `CODEOWNERS` | the crate-maintainers team owns every path |
 | caller `weekly.yml` | forwards the `SETTINGS_TOKEN` secret to the template's weekly workflow, and grants `issues: write` for the compared-crates issue |
-| `CONTRIBUTING.md` | disclosure of agent-written work, and how outside contributions are reviewed |
+| `CONTRIBUTING.md` | that outside contributions are welcome, how they are reviewed, and that any tools may be used |
 | `SECURITY.md` | what a security report means here, and private reporting |
 | CHANGELOG.md | one line per release; the release gate reads nothing from it, people do |
 | README-crate.md | the crate README's starting shape: the badge row under the title (fill in `<crate>` and `<rust-version>`), then its sections in the order every crate shares, including a "Building and testing" section that holds the commands, the Kani install, the proofs' cost and the falsification run |

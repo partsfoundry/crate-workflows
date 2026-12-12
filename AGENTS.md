@@ -9,8 +9,7 @@ from nife's own CI.
 ## Rules
 
 - nife's `AGENTS.md` governs style and conduct here by adoption: UTC dates, no em-dashes, one
-  purpose per commit with a `Co-Authored-By:` trailer, agent-written pull requests say so in their
-  first line. This file is the local summary, not a replacement.
+  purpose per commit with a `Co-Authored-By:` trailer. This file is the local summary, not a replacement.
 - Names here are provisional until calef's naming pass rules on them. The repository's own name is
   provisional. Say so beside anything you mint.
 - A crate repository that calls these workflows must never carry nife's vocabulary: no roadmap
