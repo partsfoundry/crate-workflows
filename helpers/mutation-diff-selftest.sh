@@ -203,6 +203,12 @@ git -c user.name=selftest -c user.email=selftest@invalid commit -q --amend --no-
 plan_case "the plan with Rust marked as binary" "$mutants" 8 shards
 git -c core.attributesFile=/dev/null rm -q .gitattributes
 git -c user.name=selftest -c user.email=selftest@invalid commit -q --amend --no-edit
+for figure in 0 257 x; do
+	sh "$root/helpers/mutation-diff-plan.sh" sample/Cargo.toml HEAD^ 1 "$figure" 2>/dev/null && {
+		echo "mutation-diff selftest: the plan took '$figure' as its most shards" >&2
+		exit 1
+	}
+done
 for figure in 0 -1 x ''; do
 	sh "$root/helpers/mutation-diff-plan.sh" sample/Cargo.toml HEAD^ "$figure" 2>/dev/null && {
 		echo "mutation-diff selftest: the plan took '$figure' mutants a shard" >&2

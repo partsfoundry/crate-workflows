@@ -7,6 +7,11 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- `check` takes `mutation-diff-most-shards` (default 8, the figure that was fixed before): the most
+  jobs `mutation-diff` splits a diff's mutants over. A large diff over 8 shards of
+  `mutation-diff-mutants-per-shard` mutants gets shares above that figure and can pass the
+  20-minute cap; a caller with slow mutants raises the ceiling (at most 256) and the shard count
+  follows the mutant count. Callers that set nothing change nothing.
 - `scaffold/.gitignore` ignores `/scratchpad/`, a lane's notes and drafts beside its worktree, and
   `helpers/tracked_litter.sh` refuses a tracked file under a directory named `scratchpad`, whether or
   not the repository ignores it. A crate repository holds its own copy of `.gitignore`, so each one
