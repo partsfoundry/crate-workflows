@@ -19,8 +19,8 @@ fail() {
 }
 
 # A landed commit of an allowed repository, and one of a repository outside the organization.
-allowed_url="https://github.com/partsfoundry/block_roster_contract"
-allowed_rev="8454327d86017e741090dcfe333669d7725cb78c"
+allowed_url="https://github.com/partsfoundry/byte_glob"
+allowed_rev="0df47609df2715101925de7d14537960e5fe1965"
 other_url="https://github.com/rust-lang/cfg-if"
 other_rev="14432a28e180ec717933714aed7828fc7ed2fd29"
 
@@ -34,7 +34,7 @@ crate() {
 		"$1" "$2" >"$work/$1/Cargo.toml"
 }
 
-crate allowed "sibling = { package = \"block_roster_contract\", git = \"$allowed_url\", rev = \"$allowed_rev\" }"
+crate allowed "sibling = { package = \"byte_glob\", git = \"$allowed_url\", rev = \"$allowed_rev\" }"
 crate foreign "cfg-if = { git = \"$other_url\", rev = \"$other_rev\" }"
 crate plain ""
 
