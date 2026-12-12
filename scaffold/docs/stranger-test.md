@@ -18,9 +18,10 @@ What a run is:
    Each one it lacks is a finding.
 3. Note every place the README lied, omitted, or assumed. Those are findings against the README,
    not against the stranger.
-4. Commit the agent's report unchanged as `docs/stranger-test-run-YYYY-MM-DD.md`, record its date on
-   the line below, and add a paragraph after that line that begins `Result of that run:`, states the
-   outcome in a sentence and links the report. Each finding becomes an issue, linked from that
-   paragraph.
+4. Commit the agent's report unchanged as `docs/stranger-test-runs/YYYY-MM-DD.md`, record its date
+   on the line below, and add a paragraph after that line that begins `Result of that run:`, states
+   the outcome in a sentence and links the report. Each finding becomes an issue, linked from that
+   paragraph. The report sits in its own folder because the prose gates read `docs/*.md`, and a
+   report kept unchanged is not written to pass them.
 
 Last run: none
