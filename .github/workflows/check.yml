@@ -354,7 +354,8 @@ jobs:
         run: |
           set -e
           crate_dir=$(dirname "$MANIFEST")
-          # Passive voice reads the files prose caps reads, plus the crate's docs/. History
+          # Passive voice reads the files prose caps reads, plus the crate's docs/, and only the
+          # CHANGELOG's Unreleased section (helpers/passive_voice.py cuts it). History
           # phrases skip the CHANGELOG, the one file whose subject is history.
           # One file per argument is the point; shellcheck wants quoting everywhere otherwise.
           # shellcheck disable=SC2086
