@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- `scaffold/.gitignore` ignores `/scratchpad/`, a lane's notes and drafts beside its worktree, and
+  `helpers/tracked_litter.sh` refuses a tracked file under a directory named `scratchpad`, whether or
+  not the repository ignores it. A crate repository holds its own copy of `.gitignore`, so each one
+  adds the `/scratchpad/` rule itself.
 - `unit` joins `[address_qualifiers]`, so a unit address (`child_unit_address`, the Devicetree
   Specification's term for an address in the parent bus's address space) passes the address rule.
 - The scaffold no longer requires a pull request to say that an agent wrote it. `CONTRIBUTING.md` says

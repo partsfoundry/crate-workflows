@@ -1,7 +1,7 @@
 #!/bin/sh
 #
 # helpers/tracked-litter-selftest.sh: helpers/tracked_litter.sh over a clean repository, one that
-# tracks a file it ignores, and two that track cargo-mutants output without an ignore rule.
+# tracks a file it ignores, two that track cargo-mutants output without an ignore rule, and one that tracks a scratchpad.
 
 set -eu
 
@@ -25,7 +25,8 @@ repository ignored out.log
 echo out.log > "$t/ignored/.gitignore"
 repository mutants mutants.out/outcomes.json
 repository mutants_old member/mutants.out.old/lock.json
-for bad in ignored mutants mutants_old; do
+repository scratch scratchpad/pull-request-body.md
+for bad in ignored mutants mutants_old scratch; do
 	if (cd "$t/$bad" && sh "$gate") 2>/dev/null; then
 		echo "tracked_litter accepted the $bad fixture" >&2
 		exit 1
