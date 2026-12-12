@@ -50,9 +50,15 @@ this: Rust doc comments are not counted. Nife marks a deliberate exception with 
 document and holds the already-over documents in a baseline file. This template has neither: a new
 crate repository starts under the limit, and a document that needs more passives is a rewrite.
 
+**A CHANGELOG is read only in its `## Unreleased` section.** A released entry is history and is
+never edited, so a passive there cannot be rewritten; its text and words are skipped, and so is
+every other level-2 section. A CHANGELOG with no Unreleased section holds no prose to ask about
+and passes.
+
 Name: provisional, from the gates lane. The file takes nife's helper name.
 """
 
+import os
 import re
 import sys
 
@@ -173,6 +179,32 @@ def unquoted(block):
     return QUOTED.sub(' ', s)
 
 
+UNRELEASED_HEADING = re.compile(r'^##\s+\[?unreleased\]?(\s|$)', re.I)
+LEVEL_TWO_HEADING = re.compile(r'^##(\s|$)')
+
+
+def unreleased_only(text):
+    """`text` with every line outside the `## Unreleased` section emptied, so line numbers hold."""
+    inside, fence, out = False, None, []
+    for line in text.split('\n'):
+        m = FENCE.match(line)
+        if fence:
+            if m and m.group(1) == fence:
+                fence = None
+        elif m:
+            fence = m.group(1)
+        elif UNRELEASED_HEADING.match(line):
+            inside = True
+        elif LEVEL_TWO_HEADING.match(line):
+            inside = False
+        out.append(line if inside else '')
+    return '\n'.join(out)
+
+
+def is_changelog(path):
+    return os.path.basename(path).upper().startswith('CHANGELOG')
+
+
 def measure(text):
     """(prose words, [(line, participle phrase)]) for a document."""
     lines = prose_lines(text)
@@ -244,6 +276,18 @@ def selftest():
     many = clean + 'Lint is run. It was built. The row is checked. A file is read.'
     expect('4 in about 1,250 words fails', verdict(many)[3], True)
     expect('the allowance rounds down', verdict(many)[2], 2)
+    # A CHANGELOG is read in its Unreleased section only.
+    log = '# Changelog\n\n## Unreleased\n\n- Each is checked.\n\n## 0.1.0 (2026-01-01)\n\n- Each is typed.\n'
+    expect('a released passive is skipped', measure(unreleased_only(log.replace('is checked', 'checks')))[1], [])
+    expect('an Unreleased passive counts', measure(unreleased_only(log))[1], [(5, 'is checked')])
+    expect('no Unreleased section passes', measure(unreleased_only('# C\n\n## 0.1.0\n\n- Each is typed.\n'))[1], [])
+    expect('released words are not counted', measure(unreleased_only('## 0.1.0\n\nmany words here\n'))[0], 0)
+    expect('a bracketed heading is Unreleased', measure(unreleased_only('## [Unreleased]\n\nIt is checked.\n'))[1],
+           [(3, 'is checked')])
+    expect('a subheading stays inside', measure(unreleased_only('## Unreleased\n\n### Fixed\n\nIt is checked.\n'))[1],
+           [(5, 'is checked')])
+    expect('the next level-2 heading ends it', measure(unreleased_only('## Unreleased\n\n## BUGS\n\nIt is checked.\n'))[1], [])
+    expect('only a CHANGELOG is cut', (is_changelog('x/CHANGELOG.md'), is_changelog('x/README.md')), (True, False))
     print('passive_voice selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -269,7 +313,10 @@ def main(argv):
     bad = False
     for f in files:
         with open(f, encoding='utf-8', errors='replace') as fh:
-            words, found, allowed, over = verdict(fh.read(), per_1000, floor)
+            text = fh.read()
+        if is_changelog(f):
+            text = unreleased_only(text)
+        words, found, allowed, over = verdict(text, per_1000, floor)
         print(f'==> {f}: {len(found)} passives in {words} words')
         if listing or over:
             for n, phrase in found:
