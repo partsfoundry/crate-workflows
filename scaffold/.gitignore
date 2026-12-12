@@ -1,6 +1,9 @@
 # Build output and what a crate's local gates write. Nothing here is source.
 /target
 
+# A lane's notes and drafts, kept beside its worktree. Nothing here is source.
+/scratchpad/
+
 # cargo-mutants: the run's output, and the previous run's, which it renames on the next run.
 # Unanchored, so a workspace member's own directory is covered too.
 mutants.out
