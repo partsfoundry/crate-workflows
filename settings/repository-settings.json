@@ -7,13 +7,11 @@
   },
 
   "descriptions": {
-    "_readme": "A repository's description is its Cargo.toml `description` on the default branch (helpers/settings_description.py reads it through the GitHub API), the same line crates.io shows. An entry here is used instead: it is the only source for a repository whose root is a virtual workspace, and it overrides a root package's own text. helpers/settings_description.py refuses an entry that names nife or runs past 350 characters; apply-settings writes it and check-settings reads it back.",
-    "file_system_contract": "The wire protocols of a filesystem stack, the block protocol and the file-service protocol, and the test data both sides of them read, which is never published"
+    "_readme": "A repository's description is its Cargo.toml `description` on the default branch (helpers/settings_description.py reads it through the GitHub API), the same line crates.io shows. An entry here is used instead: it is the only source for a repository whose root is a virtual workspace, and it overrides a root package's own text. helpers/settings_description.py refuses an entry that names nife or runs past 350 characters; apply-settings writes it and check-settings reads it back."
   },
 
   "extra_topics": {
     "_readme": "A crate's own topics, keyed by the repository's name (without the owner, as in descriptions), set after the shared topics in metadata.topics. Setting topics replaces the whole list, so a topic that is not here or in metadata.topics is removed by script/apply-settings, and script/check-settings reports any difference between this file and the live list (helpers/settings_topics.py). A topic here must not repeat a shared one. The key name is provisional until calef's naming pass.",
-    "block_roster_contract": ["block-device", "nvme", "storage", "virtio"],
     "designware_ethernet_quality_of_service": ["networking"],
     "designware_mobile_storage": ["emmc", "hardware", "riscv", "sd"],
     "device_tree_blob": ["device-tree"],
