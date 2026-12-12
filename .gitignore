@@ -19,3 +19,6 @@ __pycache__/
 sample-workspace/target
 sample-workspace/*/mutants.out
 sample-workspace/*/mutants.out.old
+
+# A lane's notes and drafts, kept beside its worktree. Nothing here is source.
+/scratchpad/
