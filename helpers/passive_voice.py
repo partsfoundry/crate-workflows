@@ -52,8 +52,10 @@ crate repository starts under the limit, and a document that needs more passives
 
 **A CHANGELOG is read only in its `## Unreleased` section.** A released entry is history and is
 never edited, so a passive there cannot be rewritten; its text and words are skipped, and so is
-every other level-2 section. A CHANGELOG with no Unreleased section holds no prose to ask about
-and passes.
+every other level-2 section. The limit and the floor use the whole file's prose words, so an
+Unreleased section is judged as the file was before, less the passives of released history. A
+CHANGELOG with no Unreleased section passes, but a heading that names Unreleased and is not one
+this reads (`## What is unreleased`) fails, so a mistyped heading never passes unread.
 
 Name: provisional, from the gates lane. The file takes nife's helper name.
 """
@@ -179,14 +181,45 @@ def unquoted(block):
     return QUOTED.sub(' ', s)
 
 
-UNRELEASED_HEADING = re.compile(r'^##\s+\[?unreleased\]?(\s|$)', re.I)
-LEVEL_TWO_HEADING = re.compile(r'^##(\s|$)')
+# A heading that opens the section: leading space, `## Unreleased`, `## [Unreleased]`, with or without
+# a link, a colon, a date or a dash after it. Case does not matter.
+UNRELEASED_HEADING = re.compile(r'^\s*##\s+\[?unreleased\b', re.I)
+LEVEL_TWO_HEADING = re.compile(r'^\s*##(\s|$)')
+# Any heading that names "unreleased" at all; one that the pattern above misses is refused.
+UNRELEASED_MENTION = re.compile(r'^\s*#+\s.*unreleased', re.I)
+LINK_REFERENCE = re.compile(r'^\s*\[[^\]]+\]:\s')
+
+
+def _bare(text):
+    """`text` without front matter and comments, line numbers kept, as `prose_lines` reads it."""
+    text = FRONTMATTER.sub(lambda m: '\n' * m.group(0).count('\n'), text)
+    return COMMENT.sub(lambda m: '\n' * m.group(0).count('\n'), text)
+
+
+def unreleased_headings(text):
+    """(recognized, unrecognized): heading lines that open Unreleased, and ones naming it that do not."""
+    ok, odd, fence = [], [], None
+    for n, line in enumerate(_bare(text).split('\n'), 1):
+        m = FENCE.match(line)
+        if fence:
+            if m and m.group(1) == fence:
+                fence = None
+        elif m:
+            fence = m.group(1)
+        elif UNRELEASED_HEADING.match(line):
+            ok.append(n)
+        elif UNRELEASED_MENTION.match(line):
+            odd.append(n)
+    return ok, odd
 
 
 def unreleased_only(text):
-    """`text` with every line outside the `## Unreleased` section emptied, so line numbers hold."""
+    """`text` with every line outside the `## Unreleased` section emptied, so line numbers hold.
+
+    Link-reference footers (`[Unreleased]: https://...`) are not prose and are emptied too.
+    """
     inside, fence, out = False, None, []
-    for line in text.split('\n'):
+    for line in _bare(text).split('\n'):
         m = FENCE.match(line)
         if fence:
             if m and m.group(1) == fence:
@@ -197,8 +230,22 @@ def unreleased_only(text):
             inside = True
         elif LEVEL_TWO_HEADING.match(line):
             inside = False
-        out.append(line if inside else '')
+        out.append(line if inside and not LINK_REFERENCE.match(line) else '')
     return '\n'.join(out)
+
+
+def changelog_verdict(text, per_1000=DEFAULT_PER_1000, floor=DEFAULT_FLOOR):
+    """(words, passives, allowed, over) for a CHANGELOG: its Unreleased passives against the whole file.
+
+    The words and the floor are the whole file's, so the Unreleased section is judged exactly as
+    the file was before, less the passives of released history. A short Unreleased section
+    in a long file is therefore still asked.
+    """
+    words = measure(text)[0]
+    found = measure(unreleased_only(text))[1]
+    allowed = words * per_1000 // 1000
+    over = words >= floor and len(found) * 1000 > per_1000 * words
+    return words, found, allowed, over
 
 
 def is_changelog(path):
@@ -278,16 +325,61 @@ def selftest():
     expect('the allowance rounds down', verdict(many)[2], 2)
     # A CHANGELOG is read in its Unreleased section only.
     log = '# Changelog\n\n## Unreleased\n\n- Each is checked.\n\n## 0.1.0 (2026-01-01)\n\n- Each is typed.\n'
-    expect('a released passive is skipped', measure(unreleased_only(log.replace('is checked', 'checks')))[1], [])
-    expect('an Unreleased passive counts', measure(unreleased_only(log))[1], [(5, 'is checked')])
-    expect('no Unreleased section passes', measure(unreleased_only('# C\n\n## 0.1.0\n\n- Each is typed.\n'))[1], [])
-    expect('released words are not counted', measure(unreleased_only('## 0.1.0\n\nmany words here\n'))[0], 0)
-    expect('a bracketed heading is Unreleased', measure(unreleased_only('## [Unreleased]\n\nIt is checked.\n'))[1],
-           [(3, 'is checked')])
-    expect('a subheading stays inside', measure(unreleased_only('## Unreleased\n\n### Fixed\n\nIt is checked.\n'))[1],
+
+    def cut(text):
+        return measure(unreleased_only(text))
+
+    expect('a released passive is skipped', cut(log.replace('is checked', 'checks'))[1], [])
+    expect('an Unreleased passive counts', cut(log)[1], [(5, 'is checked')])
+    expect('no Unreleased section passes', cut('# C\n\n## 0.1.0\n\n- Each is typed.\n')[1], [])
+    expect('released words are not counted', cut('## 0.1.0\n\nmany words here\n')[0], 0)
+    expect('a released first section is skipped',
+           cut('## 0.2.0\n\n- Each is typed.\n\n## Unreleased\n\n- It is checked.\n')[1],
+           [(7, 'is checked')])
+    expect('a subheading stays inside', cut('## Unreleased\n\n### Fixed\n\nIt is checked.\n')[1],
            [(5, 'is checked')])
-    expect('the next level-2 heading ends it', measure(unreleased_only('## Unreleased\n\n## BUGS\n\nIt is checked.\n'))[1], [])
+    expect('the next level-2 heading ends it', cut('## Unreleased\n\n## BUGS\n\nIt is checked.\n')[1], [])
+    expect('a comment holding a heading does not end it',
+           cut('## Unreleased\n\n<!--\n## 0.1.0\n-->\nIt is checked.\n')[1], [(6, 'is checked')])
+    expect('a link-reference footer adds no words',
+           cut('## Unreleased\n\nOne.\n\n[Unreleased]: https://example.com/a...b\n')[0], 3)
+    for heading in ('## Unreleased', '## [Unreleased]', '## UNRELEASED', '  ## Unreleased',
+                    '## Unreleased:', '## [Unreleased](https://example.com/x)',
+                    '## Unreleased (2026-12-01)', '## [Unreleased] - 2026-12-01'):
+        expect(f'heading {heading!r} is read', cut(f'{heading}\n\nIt is checked.\n')[1],
+               [(3, 'is checked')])
+        expect(f'heading {heading!r} is recognized', unreleased_headings(f'{heading}\n')[0], [1])
+    expect('a mention that is no section is reported',
+           unreleased_headings('## What is unreleased\n\n- x\n'), ([], [1]))
     expect('only a CHANGELOG is cut', (is_changelog('x/CHANGELOG.md'), is_changelog('x/README.md')), (True, False))
+    # The floor and the ratio are the whole file's.
+    old = 'Released history reads plainly here. ' * 40
+    short = f'## Unreleased\n\nIt is checked. It was built.\n\n## 0.1.0\n\n{old}\n'
+    words, found, _allowed, over = changelog_verdict(short)
+    expect('a short Unreleased section is still asked', (words >= DEFAULT_FLOOR, len(found), over),
+           (True, 2, True))
+    released = f'## Unreleased\n\nIt checks.\n\n## 0.1.0\n\n{old} Each is typed. It is built. Lint is run.\n'
+    expect('released passives do not count', changelog_verdict(released)[3], False)
+    # main end to end: a temporary CHANGELOG, a README beside it.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        def run(name, body):
+            path = os.path.join(d, name)
+            with open(path, 'w', encoding='utf-8') as fh:
+                fh.write(body)
+            sink = open(os.devnull, 'w')
+            old_out, old_err = sys.stdout, sys.stderr
+            sys.stdout = sys.stderr = sink
+            try:
+                return main(['passive_voice.py', path])
+            finally:
+                sys.stdout, sys.stderr = old_out, old_err
+                sink.close()
+        expect('main: released passive passes', run('CHANGELOG.md', released), 0)
+        expect('main: Unreleased passive fails', run('CHANGELOG.md', short), 1)
+        expect('main: a heading that begins Unreleased is read', run('CHANGELOG.md', '## Unreleased changes\n\n- x\n'), 0)
+        expect('main: mention-only heading fails', run('CHANGELOG.md', '## What is unreleased\n\n- x\n'), 1)
+        expect('main: a README is read whole', run('README.md', short), 1)
     print('passive_voice selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -315,8 +407,15 @@ def main(argv):
         with open(f, encoding='utf-8', errors='replace') as fh:
             text = fh.read()
         if is_changelog(f):
-            text = unreleased_only(text)
-        words, found, allowed, over = verdict(text, per_1000, floor)
+            ok, odd = unreleased_headings(text)
+            if odd and not ok:
+                print(f'passive_voice: {f}:{odd[0]}: a heading names "Unreleased" but is not one this '
+                      f'check reads. Write it as "## Unreleased" or "## [Unreleased]"', file=sys.stderr)
+                bad = True
+                continue
+            words, found, allowed, over = changelog_verdict(text, per_1000, floor)
+        else:
+            words, found, allowed, over = verdict(text, per_1000, floor)
         print(f'==> {f}: {len(found)} passives in {words} words')
         if listing or over:
             for n, phrase in found:
