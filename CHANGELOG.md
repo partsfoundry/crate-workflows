@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+Nothing yet.
+
+## v18 (2026-12-12)
+
 - The weekly fuzz job accepts an opt-in from a crate whose every `unsafe` is an `unsafe fn` or
   lies inside the body of one, while no Rust file under `fuzz/` holds `unsafe`. Safe code enters
   such a body only through an `unsafe` block, so the targets run safe code alone and a crash input
