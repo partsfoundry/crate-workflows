@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- The scaffold no longer requires a pull request to say that an agent wrote it. `CONTRIBUTING.md` says
+  contributors may use any tools and that saying which is up to the author, and the pull request
+  template drops the disclosure line. A crate repository holds its own copy of both files, so each
+  one carries the same edit.
 Nothing yet.
 
 ## v18 (2026-12-12)
