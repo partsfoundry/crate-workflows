@@ -145,25 +145,14 @@ no approval. With `publish=false` a real run tags and stops.
 crates.io binds a trusted publisher only to a crate that already exists, so a crate's first publish
 uses a token instead. `helpers/publish_mode.py` picks the door by whether the crate is on crates.io:
 absent means the `crates-io` environment secret `CRATES_IO_FIRST_PUBLISH_TOKEN`. Its name is
-provisional. The maintainer creates it with the `publish-new` and `change-owners`
-scopes, limited to the crate name, expiring in one day. The caller passes it by name (`scaffold/caller-workflows/release.yml` does), since a
-called workflow sees only the secrets passed to it, environment secrets included. Present
-means trusted publishing only, even if the secret is still set. A failed lookup or a missing secret
-is a red job; nothing falls back. The first publish passes the same gate and the same environment
-approval as every later one, and a dry run reports which door it would use.
-
-After the first publish succeeds, the same job adds the crate's other owners with that token:
-every entry of `helpers/crates-io-owners.txt` the crate lacks (`helpers/crates_io_owners.py`).
-A failure leaves the crate published and the job red, and the log names the `cargo owner
---add` command for each owner not added; a rerun takes trusted publishing and does not retry
-it. Three steps remain outside the workflow. The maintainer binds the trusted publisher on
-crates.io and turns on "Require trusted publishing for all new versions"; crates.io's
-interface for both is documented only as experimental. Deleting the token is a separate
-action, `gh secret delete CRATES_IO_FIRST_PUBLISH_TOKEN -R <owner>/<crate> --env crates-io`,
-because the workflow holds no credential that can write an environment secret.
-
-`helpers/publish-rehearsal.sh <manifest> [--token-present]` runs the package build and the door by
-hand, with no credential, and publishes nothing.
+provisional. The maintainer creates it limited to the crate name, with the `publish-new` and
+`change-owners` scopes, for one day. The caller passes it by name
+(`scaffold/caller-workflows/release.yml` does), since a called workflow sees only the secrets passed
+to it, environment secrets included. Present means trusted publishing only, even if the secret is
+still set. A failed lookup or a missing secret is a red job; nothing falls back. It passes the same
+gate and approval as every later publish, then adds each owner in `helpers/crates-io-owners.txt` the
+crate lacks; a dry run reports both. `helpers/publish-rehearsal.sh <manifest> [--token-present]`
+runs the package build and the door by hand, with no credential, and publishes nothing.
 
 ## What each nife gate became
 
