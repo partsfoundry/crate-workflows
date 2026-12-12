@@ -92,14 +92,14 @@ def selftest():
         (root / 'mutation.yml').write_text("- cron: '@MUTATION_CRON@'\nuses: x@PINS@\n")
         (root / 'sub').mkdir()
         (root / 'sub' / 'ci.yml').write_text('uses: y@PINS@\n')
-        expect('known placeholders leave nothing', fill(root, 'entropy_contract', pins), [])
+        expect('known placeholders leave nothing', fill(root, 'byte_glob', pins), [])
         body = (root / 'mutation.yml').read_text()
         expect('cron line is the planner line',
-               body, "- cron: '%s'\nuses: x@%s\n" % (mutation_plan.cron_line('entropy_contract'), pins))
+               body, "- cron: '%s'\nuses: x@%s\n" % (mutation_plan.cron_line('byte_glob'), pins))
         expect('line is the weekday form at 08, 10 and 12',
-               bool(re.fullmatch(r"\d+ 8,10,12 \* \* \d", mutation_plan.cron_line('entropy_contract'))), True)
+               bool(re.fullmatch(r"\d+ 8,10,12 \* \* \d", mutation_plan.cron_line('byte_glob'))), True)
         (root / 'x.yml').write_text('a: @NEW_THING@\n')
-        left = fill(root, 'entropy_contract', pins)
+        left = fill(root, 'byte_glob', pins)
         expect('an unknown placeholder is reported', len(left), 1)
         expect('and it names the file', 'x.yml:1' in left[0], True)
     for line in failures:

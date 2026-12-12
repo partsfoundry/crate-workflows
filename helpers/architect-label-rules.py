@@ -382,8 +382,8 @@ trybuild = "1"
         head = manifest_deps(head_text, path)
         return [finding(path, d) for d in new_dependencies(manifest_deps(base_text, path), head)]
 
-    # partsfoundry/grant_plan#13: an existing git dependency moves to its pre-release tag, with a
-    # new rev and a new requirement. Nothing joins the graph.
+    # An existing git dependency moves to its pre-release tag, with a new rev and a new
+    # requirement. The package was already in the graph, so nothing joins it.
     url = 'https://github.com/partsfoundry/byte_glob'
     expect('a moved git rev and requirement on a present package is not new', new(
         f'[dependencies]\nbyte_glob = {{ version = "0.1.0", git = "{url}", '

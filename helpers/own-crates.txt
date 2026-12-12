@@ -3,29 +3,17 @@
 # one of these as a dependency new to a crate's graph, because the release workflow of our own
 # repositories is the only thing that publishes them. One package name per line; `#` begins a
 # comment. A package joins this list when its repository joins partsfoundry or publishes.
-address_space_layout
-block_roster_contract
-boot_ladder
 byte_glob
-byte_sink_contract
 capability_table
-clock_contract
-counter_frequency_contract
 designware_ethernet_quality_of_service
 designware_mobile_storage
 device_tree_blob
 domain_name_stub_resolver
 e1000e_ethernet
-entropy_contract
-environment_contract
 extensible_host_controller_interface
 file_allocation_table
-file_system_contract
 file_system_fixture
 generational_table
-grant_contract
-grant_plan
-interfaces_note
 intrusive_queue
 jh7110_clock_and_reset
 jh7110_entropy
@@ -34,9 +22,7 @@ memory_address_kinds
 moho_abi
 non_volatile_memory_express
 pci_configuration_space
-program_argument_contract
 rsext4
 static_elf
 subtree_scope
-terminal_contract
 universal_serial_bus_host

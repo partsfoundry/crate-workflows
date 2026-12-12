@@ -376,17 +376,17 @@ cp -R scaffold/. "$f/one"
 cp -R scaffold-workspace/. "$f/several"
 cp -R scaffold/. "$f/unknown"
 pins="$(printf 'b%.0s' $(seq 1 40))"
-"$py" helpers/scaffold_fill.py --name entropy_contract --pins "$pins" "$f/one" >/dev/null ||
+"$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" "$f/one" >/dev/null ||
 	fail "scaffold_fill could not fill scaffold/"
-"$py" helpers/scaffold_fill.py --name entropy_contract --pins "$pins" "$f/several" >/dev/null ||
+"$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" "$f/several" >/dev/null ||
 	fail "scaffold_fill could not fill scaffold-workspace/"
 if grep -rnE --include='*.yml' '@[A-Z][A-Z0-9_]*@' "$f/one" "$f/several"; then
 	fail "a filled scaffold still holds a placeholder"
 fi
-grep -qF "cron: '$("$py" helpers/mutation_plan.py schedule entropy_contract)'" "$f/one/caller-workflows/mutation.yml" ||
+grep -qF "cron: '$("$py" helpers/mutation_plan.py schedule byte_glob)'" "$f/one/caller-workflows/mutation.yml" ||
 	fail "the filled mutation.yml lacks the planner's schedule"
 printf "x: '@NOT_KNOWN@'\n" >"$f/unknown/caller-workflows/extra.yml"
-if "$py" helpers/scaffold_fill.py --name entropy_contract --pins "$pins" "$f/unknown" >/dev/null 2>&1; then
+if "$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" "$f/unknown" >/dev/null 2>&1; then
 	fail "scaffold_fill passed a copy with a placeholder it does not know"
 fi
 echo "ok"
