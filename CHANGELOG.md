@@ -12,6 +12,9 @@ call that lacks a release older than 7 days. Releases up to
   from git with a version. Each finding names the dependency and the manifest, and says to drop
   the git source or publish the dependency first. A rehearsal or a tag-only run prints the same
   findings as warnings and goes on (`helpers/publishable_dependencies.py`, provisional name).
+- The Kani lint shim gains `kani::any_where` and the function form `kani::cover(condition,
+  message)`, so a harness that uses either compiles under `clippy (--cfg kani)` instead of failing
+  with E0425. The shim's selftest fixture calls both.
 - `helpers/deny-each-lockfile.sh` (provisional name) runs cargo-deny once over every committed
   `Cargo.lock`, since cargo-deny reads one graph at a time. It takes `--config` (default
   `deny.toml`), `--skip PREFIX`, `--allow CHECK`, `--version-file` (default `.cargo-deny-version`)
@@ -40,7 +43,6 @@ call that lacks a release older than 7 days. Releases up to
   contributors may use any tools and that saying which is up to the author, and the pull request
   template drops the disclosure line. A crate repository holds its own copy of both files, so each
   one carries the same edit.
-Nothing yet.
 
 ## v18 (2026-12-12)
 
