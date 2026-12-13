@@ -294,14 +294,20 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           NUMBER: ${{ github.event.pull_request.number }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
-          APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
           if [ -z "$NUMBER" ]; then
             echo "no pull request in this event; nothing to disarm"
             exit 0
           fi
-          if [ "$AUTHOR" != "dependabot[bot]" ] && [ "$AUTHOR" != "${APP_SLUG}[bot]" ]; then echo "not a pull request arm.yml acts on; the run did not finish and nothing changed"; exit 0; fi
+          # Dependabot and helpers/bot_pull_request.py's OWN_APPS, as in the job's if: change all three together.
+          case "$AUTHOR" in
+            dependabot\[bot\] | nife-smelter\[bot\] | partsfoundry-smelter\[bot\]) ;;
+            *)
+              echo "not a pull request arm.yml acts on; the run did not finish and nothing changed"
+              exit 0
+              ;;
+          esac
           armed="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.auto_merge != null')"
           if [ "$armed" = "true" ]; then
             gh pr merge "$NUMBER" -R "$GITHUB_REPOSITORY" --disable-auto

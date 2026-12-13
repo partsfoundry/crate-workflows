@@ -11,7 +11,7 @@ documentation states the rules, and only the jobs that act hold the app's key.
 |---|---|
 | `arm` | arms the pull request at the commit it judged, with the repository's one allowed merge method |
 | `review` | disarms it, adds `dependency-review`, and keeps one comment that lists the findings |
-| `leave` | disarms a bot's pull request, and leaves anyone else's alone |
+| `leave` | disarms a pull request from Dependabot or our app, and leaves anyone else's alone |
 
 The required checks still gate the merge. A push sent by anyone but the pull request's own bot is
 never armed: Dependabot's becomes a review, and our app's is left. Our apps never reopen a pull
