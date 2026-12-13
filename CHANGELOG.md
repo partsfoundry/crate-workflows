@@ -2,8 +2,8 @@
 
 Dates are UTC. The template's releases are tags on one commit each (`v1`, `v2`, ...); a crate
 repository pins a release by its commit SHA and Dependabot opens the bump. The lag check fails a
-call that lacks a release older than 7 days. Releases up to `v13` are in
-[CHANGELOG-v13-and-earlier.md](CHANGELOG-v13-and-earlier.md).
+call that lacks a release older than 7 days. Releases up to `v15` are in
+[CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
@@ -171,82 +171,6 @@ call that lacks a release older than 7 days. Releases up to `v13` are in
   `--mutate`, it reads those. An entry it cannot rewrite is kept and named, with exit 1.
 - An entry pasted with cargo-mutants' `:line:column` after the file, or naming one mutation twice,
   is refused with the fix, where until now the first read as an entry for a file that does not exist.
-
-## v15 (2026-12-07)
-
-- An entry of `.github/mutants-exempts` may name the mutation instead of the line:
-  `src/lib.rs: replace | with ^ in ControlLines::to_bits # <reason>`, the text cargo-mutants prints
-  past `file:line:column: `. It is matched on the file and that text, so a line added above the mutant
-  no longer fails the full run. Such an entry must match exactly one survivor (and, under
-  `mutants-exempts-listed.sh`, exactly one listed mutant); one that matches two is refused as
-  ambiguous, and those are exempted by line. Every `file:line` entry works as before, so no caller
-  has to change; the scaffold's comment now shows the new form first. The `--findings` file gains
-  `ambiguous`, which the mutation issue lists.
-- The acronym gate accepts an acronym joined by a hyphen to the word before it as part of that word:
-  `Alternative Routing-ID Interpretation (ARI)` is expanded. `Routing ID` without the hyphen still
-  gives both letters, and every other expansion is judged as before.
-- The spelled-out check refuses `identifier`, `identifiers` and `identification` in a name and asks
-  for `id` or `ids`, except in the name of a test or a proof harness (`#[test]`, `#[kani::proof]`),
-  a sentence only its own file reads (`[spelled_out_not_in_tests]` in `helpers/naming_words.toml`).
-  A name that mirrors a specification keeps its spelling in the kept form, as before. `asid`,
-  `asids` and `gpt` now name `address_space_id`, `address_space_ids` and
-  `globally_unique_id_partition_table`. A crate with such a name outside a test or proof turns red
-  on this release until it renames it.
-- The lag grace counts 7 days from the oldest release a pin lacks, however many releases it lacks. A
-  pin more than one release behind no longer fails inside that week.
-- The settings file allows `partsfoundry/crate-workflows` reusable workflows for every owner, so
-  `settings drift` no longer reports that pattern in a crate repository outside partsfoundry.
-- `weekly.yml` gains `weekly issue`: a red scheduled or dispatched weekly run on the default branch
-  files one `weekly-failure` issue in the caller's repository (a job cancelled at its time limit
-  counts as red), and a later green run closes it. It needs `issues: write`, which the scaffold's
-  weekly caller already grants; without it the job ends in a warning.
-- `check.yml` gains `miri build`, which compiles every test binary for Miri on a pull request and
-  interprets only the test listing, so no test runs (`--no-run` would not compile the tests). On a
-  large crate it took about 70 seconds from a cold cache, after the toolchain install. A build
-  error is red. Doc tests are not compiled there; only the weekly Miri run covers them. If nightly
-  cannot be installed with the miri component (missing that day, or a network failure), the job
-  gives a notice and passes. It is not one of the required checks. The Miri run stays in
-  `weekly.yml`.
-- The `fmt` job also checks a crate's `fuzz/` (its own workspace, which the existing check does not
-  reach). A crate whose fuzz sources are not formatted turns red on this release.
-- `check / mutation-diff` refuses an entry of `.github/mutants-exempts` that a pull request's diff leaves
-  behind (`helpers/mutants_exempts_moved.py`), or that names a line with no mutant
-  (`helpers/mutants-exempts-listed.sh`). A caller whose file already holds an entry on such a line is red on
-  adoption until it moves or removes the entry.
-- `settings/repository-settings.json` gains `extra_topics`, a crate's own topics keyed by its repository
-  name. `script/apply-settings` sets the shared and the own topics together, so it no longer removes
-  a crate's own; `script/check-settings` reports a topic difference (it compared none before). A
-  crate repository on a release with this change needs its entry in the table to stay green.
-- `ci.yml` and `proofs.yml` callers gain `workflow_dispatch`, which recovers a push event GitHub lost.
-  The release gate accepts only a push or dispatch run on main at the exact commit. A release that
-  relied on a pull request run at its head commit, or was dispatched off main, is now refused. A
-  dispatch of `check` off main fails `mutation-diff` and `supply-chain`. Callers add
-  `workflow_dispatch:` to both files.
-- The weekly fuzz run's `unsafe` scan skips `#[cfg(kani)]` items, and a module file that only a
-  `#[cfg(test)]` or `#[cfg(kani)]` declaration reaches.
-- `fuzz-watch.yml` runs here daily and keeps one `fuzz-red` issue listing every crate repository whose
-  newest weekly fuzz run is red or disabled. Callers change nothing.
-- The `needs-architect` dependency rule reads `[target.*]` dependency tables and the
-  `dev_dependencies` and `build_dependencies` spellings; a dependency added there no longer passes
-  without the label.
-- `check` takes `mutation-diff-test-tool` (`cargo` or `nextest`); `mutation-diff` builds without
-  debug information and times a mutant out at three times the unmutated test pass (20 seconds at least).
-- `mutation-diff` splits a diff's mutants over up to 8 jobs of `mutation-diff-mutants-per-shard`
-  (default 32) each, every one with the 20-minute cap. `check / mutation-diff` is now the verdict over
-  the plan and the shards; its name and the required check are unchanged.
-- `proofs` takes `kani-shards` (default 1): the Kani harnesses split across that many jobs, balanced
-  by the measured seconds in `.github/kani-harness-seconds` beside the manifest. Above 1, `kani-args`
-  may hold only `--jobs`, `-j` and `--output-format`. `proofs / kani` is now the verdict over the
-  shards; its name and the required check are unchanged.
-- `check / standalone` refuses a tracked `mutants.out` or `mutants.out.old` (cargo-mutants' output) even
-  in a repository whose `.gitignore` lacks the rule. Callers change nothing.
-
-## v14 (2026-12-02)
-
-- `release / rehearse` of a `publish = false` crate stands in for a dependency of the same
-  organization that crates.io lacks, from its git commit; the first publish still goes dependency
-  first.
-- `mutation plan` tries a read again after GitHub resets the stream mid-answer.
 
 ## BUGS
 
