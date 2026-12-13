@@ -33,7 +33,7 @@ fail() {
 }
 
 echo "==> shell checks"
-scripts="script/lint script/record-ruling script/stranger-due script/stranger-recorded script/sync-labels helpers/*.sh"
+scripts="script/lint script/record-ruling script/stranger-due script/stranger-recorded script/sync-labels helpers/*.sh scaffold/.githooks/*"
 shellcheck --severity=warning $scripts
 for f in $scripts; do
 	case "$(head -1 "$f")" in
@@ -220,6 +220,11 @@ echo "ok"
 echo "==> the merge base a scope check diffs against is the base branch's live tip"
 # Builds a throwaway repository: the stale-base shape of nifeos/nife#1416 and the callers' arguments.
 sh helpers/scope-merge-base-selftest.sh >/dev/null
+echo "ok"
+
+echo "==> a commit, merge or push under another lane owner is refused"
+# Builds throwaway repositories and a fake gh; nothing reaches GitHub.
+sh helpers/lane-owner-selftest.sh scaffold/.githooks >/dev/null || fail "the lane-owner selftest"
 echo "ok"
 
 echo "==> a merge that changes nothing fails"

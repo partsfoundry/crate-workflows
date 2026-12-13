@@ -200,6 +200,7 @@ runs the package build and the door by hand, with no credential, and publishes n
 | job budgets | a budgets file and a warn-at-85%, fail-over check on the heavy jobs | `.github/ci-job-budgets` in the caller, `helpers/job_budget.py` |
 | CodeQL | same job, advanced setup, `build-mode: none` | `check / supply-chain` |
 | `Co-Authored-By` commit hook | documented in the scaffold's `.githooks`; a crate repository copies nife's hook file | scaffold |
+| lane owner hooks | the same files as nife's `.githooks`, refusing a commit or push under another lane owner (nifeos/agent_workflow#22) | scaffold |
 | empty diff | a merge that changes no file is refused | `check / supply-chain` |
 | architect label | the dependency rule (our own crates are approved: a git source in `partsfoundry` or `nifeos/moho_abi`, or a crates.io name in `helpers/own-crates.txt`), plus a semver rule: a major break against the previous release tag that the merge base did not already carry, run only when the diff touches a `.rs` file or a `Cargo.toml` (`helpers/semver-rule.sh`) | `label / label` |
 | architect hold | red while `needs-architect` or `held-by-lane` is on, green on `architect-ruled`; red while a `Held on` line names an unmerged pull request (nifeos/record:notes/held-on-line.md); a required check | `hold / architect hold` |

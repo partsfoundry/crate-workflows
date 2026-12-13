@@ -7,6 +7,12 @@ call that lacks a release older than 7 days. Releases up to `v13` are in
 
 ## Unreleased
 
+- The scaffold's `.githooks` gain `lane-owner`, `pre-commit`, `pre-merge-commit` and `pre-push`
+  (provisional names, the three git ones being git's own). A commit, merge or push in a worktree whose
+  open pull request names another lane owner is refused; nothing happens where `lane.owner` is unset.
+  `commit-msg` is now executable. No workflow changes, so no caller changes; an existing crate
+  repository copies the files to take them up.
+
 - `helpers/ratchet.py` (provisional name) is an opt-in engine for a caller's large debt. It reads
   `<measure>`, `<key>` and `<count>` lines and holds them to a baseline that only falls: `check`,
   `bank`, `init`, and `--base REF` so no row is added or raised. Three counters print its input:
