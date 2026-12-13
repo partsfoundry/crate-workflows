@@ -459,6 +459,27 @@ def run_bounded(argv, limit, cwd, env=None):
         return None, out or '', time.monotonic() - start, True
 
 
+def live_group_processes(process_group_id):
+    """The pids of the processes in process group `process_group_id` that have not exited, sorted.
+
+    A zombie has exited and holds no core or memory, and its parent, which may be a subreaper this
+    program does not own, reaps it in its own time, so it is not counted. `run_bounded` kills the
+    child's process group, so this is the set it must leave empty.
+    """
+    r = subprocess.run(['ps', '-e', '-o', 'pid=,pgid=,stat='], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError('ps -e -o pid=,pgid=,stat= exited %d: %s' % (r.returncode, r.stderr.strip()))
+    pids = []
+    for line in r.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 3:
+            continue
+        pid, pgid, stat = fields
+        if pgid == str(process_group_id) and not stat.startswith('Z'):
+            pids.append(int(pid))
+    return sorted(pids)
+
+
 def replay_loom(root, recs, limit, targets):
     bad = False
     env = dict(os.environ, RUSTFLAGS='--cfg loom -D warnings')
@@ -1000,8 +1021,31 @@ fn check_add() {
         expect('a timeout is reported', (code, expired), (None, True))
         expect('the timeout ends the run promptly', time.monotonic() - started < 30, True)
         leader = out.split()[0]
-        alive = subprocess.run(['ps', '-e', '-o', 'sid='], capture_output=True, text=True).stdout.split()
-        expect('no process with that session id remains', leader in alive, False)
+        deadline = time.monotonic() + 5
+        while True:
+            remaining = live_group_processes(int(leader))
+            if not remaining or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
+        expect('no live process in that process group remains', remaining, [])
+        # A child that has exited but is not reaped (a zombie) is not a live process.
+        zombie = subprocess.Popen(['sh', '-c', 'exit 0'], start_new_session=True)
+        deadline = time.monotonic() + 10
+        stat = ''
+        while True:
+            stat = subprocess.run(['ps', '-o', 'stat=', '-p', str(zombie.pid)],
+                                  capture_output=True, text=True).stdout.strip()
+            if stat.startswith('Z') or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
+        expect('the unreaped child is a zombie', stat.startswith('Z'), True)
+        expect('a zombie is not a live process of its group', live_group_processes(zombie.pid), [])
+        running = subprocess.Popen(['sleep', '300'], start_new_session=True)
+        expect('a running child is a live process of its group',
+               live_group_processes(running.pid), [running.pid])
+        running.kill()
+        running.wait()
+        zombie.wait()
         code, out, elapsed, expired = run_bounded(['sh', '-c', 'echo out; echo err >&2; exit 3'], 5, root)
         expect('output is merged, the exit code kept', (code, sorted(out.split()), expired),
                (3, ['err', 'out'], False))
