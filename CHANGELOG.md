@@ -7,6 +7,12 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- `helpers/falsify.py` replays for a named architecture: `--architecture ARCH` (default the host's) and
+  `--cargo-kani PATH` (provisional name), the launcher run in place of `cargo kani`. A foreign run
+  replays only the records whose patch declares that architecture, passes `--target <triple> -Z
+  unstable-options`, and fails a record whose replay wrote no Kani output for the triple. A host run
+  is unchanged, and this repository's workflows never pass either option.
+
 - `helpers/mutation_ledger.py` (provisional name) is the triage-ledger survivor model from nife: a
   ledger keyed by crate, function and mutation, with the inflow check, the per-pull-request gate
   and the census check that read it. It is opt-in and called with a settings file; the exempts
