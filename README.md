@@ -59,20 +59,6 @@ A scheduled or dispatched run on the default branch keeps one `mutation-survivor
 
 Callers grant `issues: write`; without it, filing only warns. It never changes the run's conclusion.
 
-## The triage-ledger survivor model
-
-[`helpers/mutation_ledger.py`](helpers/mutation_ledger.py) (provisional name) judges survivors
-against a triage ledger: a table file with one row per survivor, keyed by crate, function and mutation,
-whose disposition is `killed`, `equivalent` or `gap`. Three checks read it: the inflow check fails a
-survivor that a merged pull request added without a row, the gate fails a survivor on a pull
-request's own lines that has no row, and the census check fails any survivor in a census that has
-none.
-
-It is the second model here and it is opt-in: the exempts model above stays the default, and no
-workflow here calls the module. A caller passes a settings file (the five file paths, the crates
-keyed by module and an optional pattern for a `gap` row's home; the module's header lists the keys),
-and nife is its one caller today.
-
 ## Comparisons with other crates
 
 | part | does |
