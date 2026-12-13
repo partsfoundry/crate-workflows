@@ -857,6 +857,32 @@ def write_carried(date, settings):
     return len(keys)
 
 
+def viable(c):
+    return c["caught"] + c["missed"] + c["timeout"]
+
+
+def killed(c):
+    """Caught plus timeout over viable, as nifeos/record:notes/mutation-testing.md defines it."""
+    v = viable(c)
+    return 100.0 * (c["caught"] + c["timeout"]) / v if v else 0.0
+
+
+def total(crates):
+    t = collections.Counter()
+    for c in crates:
+        t.update(c)
+    return t
+
+
+def points(before, after, rate_before, corpus_viable):
+    """The exact additive decomposition of the corpus move. Summed over crates this telescopes to
+    rate_b - rate_a, so the column is an attribution rather than a ranking: a crate's points are
+    what the corpus rate would have lost or gained had only that crate changed."""
+    ka = before["caught"] + before["timeout"]
+    kb = after["caught"] + after["timeout"]
+    return 100.0 * ((kb - ka) - (rate_before / 100.0) * (viable(after) - viable(before))) / corpus_viable
+
+
 CENSUS_COMMANDS = ("census", "lint", "bank", "rowless")
 
 
@@ -1396,11 +1422,27 @@ home_forms = "`milestone N`, `proposal SLUG` or `BUGS PATH`"
     assert refused("".join(ln + "\n" for ln in toml.splitlines() if not ln.startswith("home =")), "home_forms")
 
 
+def selftest_arithmetic():
+    c = collections.Counter(caught=6, missed=2, timeout=2, unviable=5)
+    assert viable(c) == 10 and killed(c) == 80.0, (viable(c), killed(c))
+    assert killed(collections.Counter()) == 0.0
+    # the points of two crates sum to the corpus rate move
+    before = [collections.Counter(caught=6, missed=2, timeout=2, unviable=5),
+              collections.Counter(caught=30, missed=10, timeout=0)]
+    after = [collections.Counter(caught=9, missed=1, timeout=2, unviable=5),
+             collections.Counter(caught=33, missed=17, timeout=1)]
+    tb, ta = total(before), total(after)
+    rate_before = killed(tb)
+    summed = sum(points(b, a, rate_before, viable(ta)) for b, a in zip(before, after))
+    assert abs(summed - (killed(ta) - rate_before)) < 1e-9, (summed, killed(ta) - rate_before)
+
+
 def selftest():
     selftest_inflow()
     selftest_diff_gate()
     selftest_survivor_rows()
     selftest_settings()
+    selftest_arithmetic()
     print("mutation_ledger selftest: ok")
     return 0
 
