@@ -55,7 +55,7 @@ pull request. The workflow passes `--sender` only on `synchronize`, where `sende
 pushed, and passes none on `opened` or `reopened`. Standard output is `action: <word>` (`arm`,
 `review`, `disarm` or `none`), then `reason: <text>`; with `--github-output PATH`, `action=<word>`
 and `reason=<text>` are also appended to PATH. The exit code is 0 whatever the action, 1 when the
-JSON file cannot be read or lacks a field, 2 for bad usage.
+JSON file cannot be read or lacks a field or the reason would hold a newline, 2 for bad usage.
 """
 
 import collections
