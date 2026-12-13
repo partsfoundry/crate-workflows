@@ -7,8 +7,10 @@
 `classify` needs GH_TOKEN in the environment (any token that reads the repository). `--bot-paths` is
 newline-separated path patterns that this repository's own apps may change; blank lines and lines
 starting with `#` are ignored. Standard output: the first line is `verdict: arm`, `verdict: review`
-or `verdict: leave`; each later line is `- <subject>: <finding>`, one per path, commit or dependency
-judged. With `--github-output PATH`, `verdict=<word>` is also appended to PATH. The exit code is 0
+or `verdict: leave`; the second is `head: <sha>`, the commit judged; each later line is
+`- <subject>: <finding>`, one per path, commit or dependency judged. With `--github-output PATH`,
+`verdict=<word>` and `head_sha=<sha>` are also appended to PATH, so that a caller arms only the
+commit that was judged. The exit code is 0
 whatever the verdict, 1 when the pull request, its commits or its file list cannot be read, 2 for
 bad usage or a missing GH_TOKEN.
 
@@ -27,6 +29,11 @@ not be armed):
   workflow's caller at a commit on that repository's default branch and called our release workflow.
 - A git source or a workflow reference is ours when it names a commit on the default branch of a
   repository of one of our organizations.
+- A changed Cargo.toml must be governed by a changed Cargo.lock: its own, or its workspace root's
+  when the manifest is a member of that workspace.
+- A workflow line that has `uses` in a form this helper cannot read (flow style, a quoted key) is
+  never armed.
+- A pull request whose head moves while it is read is not classified.
 - A lock entry whose checksum changed for a version already locked is never ours.
 - An unreadable dependency is never ours.
 """
@@ -141,6 +148,13 @@ def read_file(reader, repository, path, sha):
 
 
 def read_pull_request(reader, repository, number):
+    try:
+        return read_pull_request_answers(reader, repository, number)
+    except (KeyError, TypeError, AttributeError) as e:
+        raise ReadError(f'{number}: unexpected answer shape: {e!r}') from None
+
+
+def read_pull_request_answers(reader, repository, number):
     base = f'/repos/{repository}'
     pull = reader.github(f'{base}/pulls/{number}')
     head_sha = pull['head']['sha']
@@ -161,6 +175,9 @@ def read_pull_request(reader, repository, number):
         files.append(e['filename'])
         if e.get('previous_filename'):
             files.append(e['previous_filename'])
+    moved_to = reader.github(f'{base}/pulls/{number}')['head']['sha']
+    if moved_to != head_sha:
+        raise ReadError(f'{number}: the head moved from {head_sha} to {moved_to} while it was read')
     return {'author': pull['user']['login'], 'head_sha': head_sha, 'base_sha': base_sha,
             'merge_base_sha': merge_base_sha, 'commits': commits, 'files': files}
 
@@ -211,6 +228,51 @@ def reference_changes(old_text, new_text):
     old = workflow_references(old_text)
     new = workflow_references(new_text)
     return sorted(r for r in new if new[r] > old[r])
+
+
+USES_ANYWHERE = re.compile(r'''(?:^|[\s{,'"])uses['"]?\s*:''')
+
+
+def unread_uses_lines(text):
+    """Each stripped line that has `uses` in a form `USES` cannot read, counted. YAML's flow style
+    (`- {uses: x@y}`) and a quoted key (`"uses": x@y`) are valid and land here."""
+    found = collections.Counter()
+    for line in text.splitlines():
+        stripped = line.strip()
+        if USES_ANYWHERE.search(line) and not USES.match(line) and not stripped.startswith('#'):
+            found[stripped] += 1
+    return found
+
+
+def governing_lock(reader, repository, head_sha, manifest, changed):
+    """Whether a changed Cargo.lock governs this changed Cargo.toml: its own, or the lock of the
+    workspace it is a member of (cargo's rule, without default-members and path dependencies,
+    which answer no). A ReadError or TOMLDecodeError propagates."""
+    directory = manifest.rsplit('/', 1)[0] if '/' in manifest else ''
+
+    def lock_of(d):
+        return f'{d}/Cargo.lock' if d else 'Cargo.lock'
+
+    def manifest_of(d):
+        return read_file(reader, repository, f'{d}/Cargo.toml' if d else 'Cargo.toml', head_sha)
+
+    if lock_of(directory) in changed:
+        return True
+    text = read_file(reader, repository, manifest, head_sha)
+    if 'workspace' in (tomllib.loads(text) if text else {}):
+        return False
+    parts = directory.split('/') if directory else []
+    for i in range(len(parts) - 1, -1, -1):
+        ancestor = '/'.join(parts[:i])
+        text = manifest_of(ancestor)
+        workspace = (tomllib.loads(text) if text else {}).get('workspace')
+        if workspace is None:
+            continue
+        relative = directory[len(ancestor) + 1:] if ancestor else directory
+        return (lock_of(ancestor) in changed
+                and any(path_matches(relative, m) for m in workspace.get('members', []))
+                and not any(path_matches(relative, x) for x in workspace.get('exclude', [])))
+    return False
 
 
 def on_default_branch(reader, repository, sha):
@@ -287,13 +349,18 @@ def check_workflow_reference(reader, reference):
 
 
 def judge_references(reader, repository, pull_request, path):
-    """(subject, ours, text) for each workflow reference the file adds."""
+    """(subject, ours, text) for each workflow reference the file adds, and for each `uses` line
+    this helper cannot read."""
     try:
         old = read_file(reader, repository, path, pull_request['merge_base_sha'])
         new = read_file(reader, repository, path, pull_request['head_sha'])
     except ReadError as e:
         return [(path, False, f'could not read {path}: {e}')]
     judged = []
+    old_unread = unread_uses_lines(old)
+    for line, count in sorted(unread_uses_lines(new).items()):
+        if count > old_unread[line]:
+            judged.append((path, False, f'a uses line this helper cannot read: {line}'))
     for reference in reference_changes(old, new):
         if reference.startswith('./'):
             continue
@@ -301,6 +368,8 @@ def judge_references(reader, repository, pull_request, path):
             ours, text = check_workflow_reference(reader, reference)
         except ReadError as e:
             ours, text = False, f'could not read its provenance: {e}'
+        except (KeyError, TypeError, AttributeError) as e:
+            ours, text = False, f'could not read its provenance: unexpected answer shape: {e!r}'
         judged.append((reference, ours, text))
     return judged
 
@@ -363,12 +432,17 @@ def check_dependabot(reader, repository, pull_request, owners):
         if not matches_any(path, DEPENDABOT_PATHS):
             failed = True
             findings.append((path, 'Dependabot does not change this file'))
-    names = [p.split('/')[-1] for p in files]
-    if 'Cargo.lock' not in names:
-        for path in files:
-            if path.split('/')[-1] == 'Cargo.toml':
+    changed = set(files)
+    for path in files:
+        if path.split('/')[-1] == 'Cargo.toml':
+            try:
+                governed = governing_lock(reader, repository, pull_request['head_sha'], path, changed)
+                text = 'not governed by a changed Cargo.lock'
+            except (ReadError, tomllib.TOMLDecodeError) as e:
+                governed, text = False, f'could not read {path}: {e}'
+            if not governed:
                 failed = True
-                findings.append((path, 'changed without a Cargo.lock to read the resolved versions from'))
+                findings.append((path, text))
     for path in files:
         if path.split('/')[-1] == 'Cargo.lock':
             try:
@@ -376,7 +450,7 @@ def check_dependabot(reader, repository, pull_request, owners):
                 new = read_file(reader, repository, path, pull_request['head_sha'])
                 old_keys = {p[:3] for p in lock_packages(old)}
                 changes = lock_changes(old, new)
-            except ReadError as e:
+            except (ReadError, KeyError, TypeError, AttributeError) as e:
                 failed = True
                 judged += 1
                 findings.append((path, f'could not read {path}: {e}'))
@@ -398,6 +472,9 @@ def check_dependabot(reader, repository, pull_request, owners):
                             ours, text = False, f'source {source} is neither crates.io nor git'
                     except ReadError as e:
                         ours, text = False, f'could not read its provenance: {e}'
+                    except (KeyError, TypeError, AttributeError) as e:
+                        ours, text = False, ('could not read its provenance: unexpected answer '
+                                             f'shape: {e!r}')
                 findings.append((subject, text))
                 if ours:
                     ours_count += 1
@@ -431,6 +508,12 @@ def classify(reader, repository, pull_request, bot_paths, owners):
 def parse_bot_paths(text):
     return [line.strip() for line in text.splitlines()
             if line.strip() and not line.strip().startswith('#')]
+
+
+def write_outputs(path, verdict, head_sha):
+    """Append the verdict and the commit judged to a GitHub output file."""
+    with open(path, 'a') as f:
+        f.write(f'verdict={verdict}\nhead_sha={head_sha}\n')
 
 
 def main(argv, environ=None):
@@ -469,15 +552,19 @@ def main(argv, environ=None):
         print(f'bot_pull_request: {e}', file=sys.stderr)
         return 1
     print(f'verdict: {verdict}')
+    print(f"head: {pull_request['head_sha']}")
     for subject, text in findings:
         print(f'- {subject}: {text}')
     if '--github-output' in options:
-        with open(options['--github-output'], 'a') as f:
-            f.write(f'verdict={verdict}\n')
+        write_outputs(options['--github-output'], verdict, pull_request['head_sha'])
     return 0
 
 
 NOT_FOUND = object()  # a fixture answer that raises NotFound
+
+
+class Sequence(list):
+    """A fixture answer given in turn, one item per read."""
 
 
 class FixtureReader:
@@ -491,6 +578,10 @@ class FixtureReader:
         if path not in answers:
             raise ReadError(f'{path}: no fixture')
         answer = answers[path]
+        if isinstance(answer, Sequence):
+            if not answer:
+                raise ReadError(f'{path}: no more fixture answers')
+            answer = answer.pop(0)
         if answer is NOT_FOUND:
             raise NotFound(f'{path}: 404')
         return answer
@@ -503,6 +594,9 @@ class FixtureReader:
 
 
 def selftest():
+    import copy
+    import tempfile
+
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, '..', 'fixtures', 'bot-pull-request',
                            'cargo-semver-checks-0.52.0.json')) as f:
@@ -674,8 +768,31 @@ def selftest():
                     mutate=lambda g, c: c.update({'/crates/theirs/owners': {'users': [{'login': 'someone'}]}}))
     dependabot_case('Dependabot, only a workspace version', 'review', 'no dependency change found',
                     old=lock(workspace), new=lock(('example', '0.2.0', None, None)))
-    dependabot_case('Dependabot, Cargo.toml without Cargo.lock', 'review', 'without a Cargo.lock',
-                    files=('Cargo.toml',), contents=[])
+    package = '[package]\nname = "a"\n'
+    dependabot_case('Dependabot, Cargo.toml without Cargo.lock', 'review',
+                    'not governed by a changed Cargo.lock',
+                    files=('Cargo.toml',), contents=[('Cargo.toml', '', package)])
+
+    def member_case(label, verdict, text, manifest, workspace):
+        def mutate(g, c):
+            g[contents_key(manifest, head)] = package
+            g[contents_key('Cargo.toml', head)] = workspace
+            if manifest != 'crates/a/Cargo.toml':
+                return
+            g[contents_key('crates/Cargo.toml', head)] = NOT_FOUND
+        dependabot_case(label, verdict, text, files=('Cargo.lock', manifest),
+                        contents=[('Cargo.lock', old_lock, new_lock)], mutate=mutate)
+
+    members = '[workspace]\nmembers = ["crates/*"]\n'
+    member_case('Dependabot, a workspace member', 'arm', f'published by {repo} run 7',
+                'crates/a/Cargo.toml', members)
+    member_case('Dependabot, a manifest outside the workspace', 'review',
+                'not governed by a changed Cargo.lock', 'fuzz/Cargo.toml', members)
+    member_case('Dependabot, an excluded member', 'review', 'not governed by a changed Cargo.lock',
+                'crates/a/Cargo.toml', members + 'exclude = ["crates/a"]\n')
+    dependabot_case('Dependabot, a trustpub_data without sha', 'review', 'unexpected answer shape',
+                    crate_args={'version_answer': {'version': {'trustpub_data': {
+                        'provider': 'github', 'repository': repo, 'run_id': '7'}}}})
 
     # Dependabot's git sources and workflow references
     git_sha = '9' * 40
@@ -705,6 +822,13 @@ def selftest():
     reference_case('Dependabot, a third-party action', 'review', 'third-party action or workflow',
                    workflow_text(f'taiki-e/install-action@{pin_old}'),
                    workflow_text(f'taiki-e/install-action@{pin_new}'))
+    unread_pin = workflow_text(f'{check_yml}@{pin_new}')
+    reference_case('Dependabot, a flow-style uses line', 'review', 'a uses line this helper cannot read',
+                   workflow_text(f'{check_yml}@{pin_old}'),
+                   unread_pin + f'  steps:\n    - {{uses: someone/action@{pin_new}}}\n')
+    reference_case('Dependabot, a quoted uses key', 'review', 'a uses line this helper cannot read',
+                   workflow_text(f'{check_yml}@{pin_old}'),
+                   unread_pin + f'  steps:\n    - "uses": someone/action@{pin_new}\n')
     reference_case('Dependabot, a tag instead of a SHA', 'review', 'is not a commit SHA',
                    workflow_text(f'{check_yml}@v21'), workflow_text(f'{check_yml}@v22'))
     reference_case('Dependabot, our bump and a third-party action', 'review',
@@ -756,7 +880,25 @@ def selftest():
     got = len(read_pull_request(FixtureReader(g, {}), repo, 1)['commits'])
     if got != 101:
         fail('two pages of commits', f'expected 101, got {got}')
-    checked = len(direct) + 4
+    g = world('calef', [('calef', 'calef', True)], ['x'])
+    pull_path = f'/repos/{repo}/pulls/1'
+    moved = copy.deepcopy(g[pull_path])
+    moved['head']['sha'] = 'f' * 40
+    g[pull_path] = Sequence([g[pull_path], moved])
+    try:
+        read_pull_request(FixtureReader(g, {}), repo, 1)
+        fail('a head that moved', 'no ReadError')
+    except ReadError as e:
+        if 'the head moved' not in str(e):
+            fail('a head that moved', str(e))
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, 'output')
+        write_outputs(out, 'arm', head)
+        with open(out) as f:
+            got = f.read()
+    if got != f'verdict=arm\nhead_sha={head}\n':
+        fail('write_outputs', f'got {got!r}')
+    checked = len(direct) + 6
 
     for label, verdict, text, github, crates, bot_paths in cases:
         reader = FixtureReader(github, crates)
