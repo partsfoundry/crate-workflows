@@ -14,5 +14,5 @@ harness, and both halves are interesting.
 ## Supported versions
 
 One line: the newest release. The shared workflows fail a call at an older template release, and
- Dependabot keeps the crate's own dependencies weekly, so a fix lands as a version bump you can
-take.
+ Dependabot proposes the crate's dependencies weekly, 7 days after each release and a security fix
+at once, so a fix lands as a version bump you can take.
