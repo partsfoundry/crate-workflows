@@ -2,6 +2,7 @@
 """Read one bot pull request and say whether it is ours to arm (name provisional).
 
     python3 helpers/bot_pull_request.py classify --repository OWNER/REPO --pull-request N [--bot-paths TEXT] [--github-output PATH]
+    python3 helpers/bot_pull_request.py decide --verdict WORD --head SHA --pull-request-json PATH [--event-head SHA] [--sender LOGIN] [--github-output PATH]
     python3 helpers/bot_pull_request.py --selftest
 
 `classify` needs GH_TOKEN in the environment (any token that reads the repository). `--bot-paths` is
@@ -36,6 +37,24 @@ not be armed):
 - A pull request whose head moves while it is read is not classified.
 - A lock entry whose checksum changed for a version already locked is never ours.
 - An unreadable dependency is never ours.
+
+`decide` turns a verdict into what the arm workflow does, in this order:
+- A head that is not the event's: nothing (the later push's run decides).
+- An author that is not Dependabot or one of our apps: nothing.
+- A push sent by anyone but the author: Dependabot's becomes a review, our app's is not ours.
+- `arm` with the dependency-review label on: nothing (the review arms it).
+- `arm`: arm. `review`: review (disarm, label, comment). Otherwise: disarm when armed.
+
+`decide` reads no token. `--verdict` is `arm`, `review` or `leave`; `--head` is the `head_sha` that
+`classify` printed. `--pull-request-json` is a file holding the answer of
+`GET /repos/<owner>/<repo>/pulls/<n>`, of which `decide` reads `user.login`, `labels[].name` and
+`auto_merge` (armed when it is not null). `--event-head` and `--sender` are the event's
+`pull_request.head.sha` and `sender.login`; the workflow leaves both out on a dry run of another pull
+request. The event is `synchronize`: the workflow passes `sender.login` only on that event, where it
+is whoever pushed, and passes no sender on `opened` or `reopened`. Standard output is
+`action: <word>` (`arm`, `review`, `disarm` or `none`), then `reason: <text>`; with
+`--github-output PATH`, `action=<word>` is also appended to PATH. The exit code is 0 whatever the
+action, 1 when the JSON file cannot be read or lacks a field, 2 for bad usage.
 """
 
 import collections
@@ -63,6 +82,7 @@ RELEASE_WORKFLOW = 'partsfoundry/crate-workflows/.github/workflows/release.yml@'
 DEPENDABOT_PATHS = ('Cargo.toml', 'Cargo.lock', '*/Cargo.toml', '*/Cargo.lock', '*/*/Cargo.toml',
                     '*/*/Cargo.lock', '.github/workflows/*.yml',
                     '.github/workflows/*.yaml')  # the files Dependabot changes for Cargo and Actions
+REVIEW_LABEL = 'dependency-review'  # the label that marks a pull request for a dependency review
 GITHUB_API = 'https://api.github.com'  # the root every GitHub path is taken from
 CRATES_IO_API = 'https://crates.io/api/v1'  # the root every crates.io path is taken from
 AGENT = 'partsfoundry-crate-workflows bot-pull-request (https://github.com/partsfoundry/crate-workflows)'  # crates.io asks for a contact
@@ -505,6 +525,27 @@ def classify(reader, repository, pull_request, bot_paths, owners):
     return 'leave', [('author', f'{author} is not a bot of ours')]
 
 
+def decide(verdict, head, author, labels, armed, event_head='', sender=''):
+    """(action, reason): what the arm workflow does with a verdict; the first rule that matches wins."""
+    if event_head and event_head != head:
+        return 'none', f"the head is {head}, not this push's {event_head}; the run for that push decides"
+    if author != DEPENDABOT and author not in OWN_APPS:
+        return 'none', f'{author} is not a bot this workflow arms'
+    why = ''
+    if sender and sender != author:
+        verdict = 'review' if author == DEPENDABOT else 'leave'
+        why = f'the push was sent by {sender}, not {author}'
+    if verdict == 'arm' and REVIEW_LABEL in labels:
+        return 'none', why or f'{REVIEW_LABEL} is on: the dependency review arms it, or a person does'
+    if verdict == 'arm':
+        return 'arm', why or 'every change is ours'
+    if verdict == 'review':
+        return 'review', why or 'a change needs a dependency review'
+    if armed:
+        return 'disarm', why or 'this head is not ours to arm'
+    return 'none', why or 'this head is not ours to arm, and it is not armed'
+
+
 def parse_bot_paths(text):
     return [line.strip() for line in text.splitlines()
             if line.strip() and not line.strip().startswith('#')]
@@ -516,10 +557,55 @@ def write_outputs(path, verdict, head_sha):
         f.write(f'verdict={verdict}\nhead_sha={head_sha}\n')
 
 
+def read_decision_input(path):
+    """(author, labels, armed) from the file at path, the answer of the pull request endpoint."""
+    try:
+        with open(path) as f:
+            answer = json.load(f)
+        author = answer['user']['login']
+        labels = [label['name'] for label in answer['labels']]
+        armed = answer['auto_merge'] is not None
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ReadError(f'{path}: {e!r}')
+    return author, labels, armed
+
+
+def main_decide(argv):
+    options = {}
+    rest = argv[2:]
+    names = ('--verdict', '--head', '--pull-request-json', '--event-head', '--sender',
+             '--github-output')
+    while rest:
+        if len(rest) < 2 or rest[0] not in names or rest[0] in options:
+            print(__doc__, file=sys.stderr)
+            return 2
+        options[rest[0]] = rest[1]
+        rest = rest[2:]
+    if (options.get('--verdict') not in ('arm', 'review', 'leave') or '--head' not in options
+            or '--pull-request-json' not in options):
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        author, labels, armed = read_decision_input(options['--pull-request-json'])
+    except ReadError as e:
+        print(f'bot_pull_request: {e}', file=sys.stderr)
+        return 1
+    action, reason = decide(options['--verdict'], options['--head'], author, labels, armed,
+                            options.get('--event-head', ''), options.get('--sender', ''))
+    print(f'action: {action}')
+    print(f'reason: {reason}')
+    if '--github-output' in options:
+        with open(options['--github-output'], 'a') as f:
+            f.write(f'action={action}\n')
+    return 0
+
+
 def main(argv, environ=None):
     environ = os.environ if environ is None else environ
     if argv[1:] == ['--selftest']:
         return selftest()
+    if len(argv) >= 2 and argv[1] == 'decide':
+        return main_decide(argv)
     if len(argv) < 2 or argv[1] != 'classify':
         print(__doc__, file=sys.stderr)
         return 2
@@ -911,6 +997,57 @@ def selftest():
             fail(label, f'expected verdict {verdict}, got {got_verdict}: {findings}')
         if not any(text in f'{s}: {t}' for s, t in findings):
             fail(label, f'no finding contains {text!r}: {findings}')
+        checked += 1
+
+    H, E = 'a' * 40, 'b' * 40
+    OURS = 'partsfoundry-smelter[bot]'
+    DEP = 'dependabot[bot]'
+    decide_cases = [
+        ('decide, ours', ('arm', H, OURS, [], False, H, OURS), 'arm', 'every change is ours'),
+        ('decide, Dependabot ours', ('arm', H, DEP, [], False, H, DEP), 'arm',
+         'every change is ours'),
+        ('decide, a later push', ('arm', H, OURS, [], False, E, OURS), 'none',
+         'the run for that push decides'),
+        ("decide, a person's pull request", ('leave', H, 'calef', [], True, H, 'calef'), 'none',
+         'calef is not a bot'),
+        ('decide, Dependabot pushed by a person', ('arm', H, DEP, [], False, H, 'calef'), 'review',
+         f'sent by calef, not {DEP}'),
+        ('decide, our app pushed by a person', ('arm', H, OURS, [], True, H, 'calef'), 'disarm',
+         'sent by calef'),
+        ('decide, the review label on', ('arm', H, DEP, [REVIEW_LABEL], False, H, DEP), 'none',
+         'dependency-review is on'),
+        ('decide, review', ('review', H, DEP, [], True, H, DEP), 'review',
+         'a change needs a dependency review'),
+        ('decide, leave, armed', ('leave', H, OURS, [], True, H, OURS), 'disarm',
+         'not ours to arm'),
+        ('decide, leave, not armed', ('leave', H, OURS, [], False, H, OURS), 'none',
+         'and it is not armed'),
+        ('decide, a dry run', ('arm', H, OURS, [], False), 'arm', 'every change is ours'),
+    ]
+    for label, arguments, action, text in decide_cases:
+        got_action, got_reason = decide(*arguments)
+        if got_action != action or text not in got_reason:
+            fail(label, f'expected {action} with {text!r}, got {got_action}: {got_reason}')
+        checked += 1
+    with tempfile.TemporaryDirectory() as d:
+        pull_json = os.path.join(d, 'pull.json')
+        out = os.path.join(d, 'output')
+        with open(pull_json, 'w') as f:
+            f.write('{"user": {"login": "dependabot[bot]"}, '
+                    '"labels": [{"name": "dependency-review"}], "auto_merge": null}')
+        code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
+                     '--pull-request-json', pull_json, '--github-output', out])
+        with open(out) as f:
+            got = f.read()
+        if code != 0 or got != 'action=none\n':
+            fail('decide, the command line', f'exit {code}, output {got!r}')
+        checked += 1
+        with open(pull_json, 'w') as f:
+            f.write('{}')
+        code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
+                     '--pull-request-json', pull_json, '--github-output', out])
+        if code != 1:
+            fail('decide, a bad file', f'expected exit 1, got {code}')
         checked += 1
     print(f'bot_pull_request selftest: {checked} cases passed')
     return 0
