@@ -1,0 +1,47 @@
+## Arming bot pull requests
+
+`arm.yml` (provisional name) arms a pull request that one of our bots opened when every change in
+it is ours, so that nobody merges it by hand. The caller runs it on `pull_request_target` each time
+a pull request opens, reopens or takes a push. A Dependabot run on `pull_request` gets a read-only
+token and no secret; `pull_request_target` gets both. The workflow never checks out the pull
+request. It reads it through the API with `helpers/bot_pull_request.py`, whose module
+documentation states the rules, and only the jobs that act hold the app's key.
+
+| the verdict | what the workflow does |
+|---|---|
+| `arm` | arms the pull request at the commit it judged, with the repository's one allowed merge method |
+| `review` | disarms it, adds `dependency-review`, and keeps one comment that lists the findings |
+| `leave` | disarms a pull request from Dependabot or our app, and leaves anyone else's alone |
+
+The required checks still gate the merge. A push sent by anyone but the pull request's own bot is
+never armed: Dependabot's becomes a review, and our app's is left. Our apps never reopen a pull
+request, so a reopen of theirs is not armed either. A pull request with `dependency-review`
+(provisional name) on is never armed here, and is disarmed at each push; the dependency review arms
+it again, or a person does. A run that fails or is cancelled disarms a pull request from Dependabot
+or our app.
+
+Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
+`CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
+pull request and change nothing, as the selftest does. The caller sets the concurrency group, so
+that two pushes are judged one at a time (`scaffold/caller-workflows/arm.yml` does). Run
+`script/apply-settings` on a repository before it takes the caller: it creates the label, and
+without it a review fails naming the label.
+
+## BUGS
+
+- `arm.yml` arms only when the repository allows exactly one merge method. A branch that requires
+  a merge queue takes no method, and nothing here handles one yet.
+- An arm outlives a push by anyone with write access. Between that push and the arm run that judges
+  it, the pull request stays armed, and the required checks, which run again on every push, hold
+  the merge.
+- When a run fails or is cancelled, it disarms a pull request from Dependabot or our app. If that
+  disarm also fails (the app's secrets are missing), the pull request stays armed until the next
+  push or a rerun judges it.
+- Our app's commits are unsigned, so `arm.yml` trusts our app's pull request only through the
+  sender of its last push. That holds because every app job force-pushes its branch from main. An
+  app job that pushes on top of a branch must sign its commits first.
+- Whether a pull request that our app armed merges on its own is not yet shown: the rules require
+  the branch to be up to date and an extra approval for unattributed changes. This repository's
+  own weekly changelog pull request is the first evidence.
+- The selftest's dry runs judge and decide but change nothing, so the jobs that arm, label and
+  comment run only on a real pull request.

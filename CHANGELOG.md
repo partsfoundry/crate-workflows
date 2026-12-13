@@ -7,6 +7,14 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `arm.yml` (provisional name) acts on the helper's verdict at each pull request event (#209). It
+  arms our own bots' pull requests and Dependabot bumps of our own code at the commit it judged,
+  and marks every other Dependabot pull request with `dependency-review` (provisional name) and
+  one comment. A push by anyone but the pull request's own bot, or a reopen of our app's pull
+  request, is never armed. A crate repository takes it up through the scaffold's new `arm.yml`
+  caller, which passes the release app's two secrets, after `script/apply-settings` creates the
+  label. This repository arms its own weekly changelog pull request through
+  `arm-this-repository.yml` (provisional name).
 - `helpers/falsify.py`'s `run_bounded` kills every process in the replay's session on a timeout,
   not only its process group, so a descendant that moved to another group no longer outlives the
   replay or holds the run open (#213). A descendant that starts its own session and holds the
@@ -16,7 +24,7 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   helper's verdict into what the arm workflow will do: arm, review, disarm or nothing (#207). It
   never arms a head that is not the event's, a pull request whose author is not one of the bots,
   or a push that anyone but the author sent. It disarms, and never arms, a pull request that
-  carries `dependency-review` (provisional name). No workflow calls it yet.
+  carries `dependency-review` (provisional name).
 - `helpers/bot_pull_request.py` (provisional name) reads one bot pull request and says whether it is
   ours to arm, needs a dependency review, or is left alone (#205). Our own app's pull request is ours
   when our app wrote and committed every commit, and every changed path is one the repository lets it
@@ -24,8 +32,7 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   ours when GitHub committed and signed every commit for Dependabot, and every dependency it changes
   is ours by provenance. A crates.io version is ours when its owners are ours and our release workflow
   published it through trusted publishing. A git or workflow reference is ours when it names a commit
-  on the default branch of a nifeos or partsfoundry repository. The helper needs no secret, and no
-  workflow calls it yet.
+  on the default branch of a nifeos or partsfoundry repository. The helper needs no secret.
 - The scaffold's `.githooks` gain `lane-owner`, `pre-commit`, `pre-merge-commit` and `pre-push`
   (provisional names, the three git ones being git's own). A commit, merge or push in a worktree whose
   open pull request names another lane owner is refused; nothing happens where `lane.owner` is unset.

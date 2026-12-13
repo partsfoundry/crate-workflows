@@ -51,11 +51,12 @@ not be armed):
 /repos/<owner>/<repo>/pulls/<n>`, of which `decide` reads `user.login`, `labels[].name` and
 `auto_merge` (armed when it is not null). `--event-head` and `--sender` are the event's
 `pull_request.head.sha` and `sender.login`; the workflow leaves both out on a dry run of another
-pull request. The workflow passes `--sender` only on `synchronize`, where `sender.login` is whoever
-pushed, and passes none on `opened` or `reopened`. Standard output is `action: <word>` (`arm`,
-`review`, `disarm` or `none`), then `reason: <text>`; with `--github-output PATH`, `action=<word>`
-and `reason=<text>` are also appended to PATH. The exit code is 0 whatever the action, 1 when the
-JSON file cannot be read or lacks a field or the reason would hold a newline, 2 for bad usage.
+pull request. The workflow passes `--sender` on `synchronize`, where `sender.login` is whoever
+pushed, and on `reopened` unless the author is Dependabot, since our apps never reopen a pull
+request; it passes none on `opened`. Standard output is `action: <word>` (`arm`, `review`, `disarm`
+or `none`), then `reason: <text>`; with `--github-output PATH`, `action=<word>` and `reason=<text>`
+are also appended to PATH. The exit code is 0 whatever the action, 1 when the JSON file cannot be
+read or lacks a field or the reason would hold a newline, 2 for bad usage.
 """
 
 import collections

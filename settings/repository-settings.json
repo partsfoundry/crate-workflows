@@ -113,6 +113,11 @@
       "name": "held-by-lane",
       "color": "d93f0b",
       "description": "Ruled, and the lane still owes a change; holds even beside architect-ruled."
+    },
+    {
+      "name": "dependency-review",
+      "color": "fbca04",
+      "description": "A bot's pull request the arm workflow did not arm; a dependency review reads it before it is armed."
     }
   ],
 
