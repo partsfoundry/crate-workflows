@@ -516,7 +516,9 @@ jobs:
       - name: typos (en-us spelling over the tree)
         run: sh .crate-workflows/helpers/typos_gate.sh "$(dirname "$MANIFEST")"
       - name: orphan modules
-        run: python3 .crate-workflows/helpers/orphan_modules.py "$(dirname "$MANIFEST")"
+        run: |
+          python3 .crate-workflows/helpers/orphan_modules.py \
+            --exemptions "$GITHUB_WORKSPACE/.github/orphan-modules-exemptions" "$(dirname "$MANIFEST")"
       - name: markdown links resolve
         run: |
           # shellcheck disable=SC2046  # one file per argument is the point

@@ -2,8 +2,8 @@
 
 Dates are UTC. The template's releases are tags on one commit each (`v1`, `v2`, ...); a crate
 repository pins a release by its commit SHA and Dependabot opens the bump. The lag check fails a
-call that lacks a release older than 7 days. Releases up to
-`v8` are in [CHANGELOG-v8-and-earlier.md](CHANGELOG-v8-and-earlier.md).
+call that lacks a release older than 7 days. Releases up to `v13` are in
+[CHANGELOG-v13-and-earlier.md](CHANGELOG-v13-and-earlier.md).
 
 ## Unreleased
 
@@ -12,6 +12,16 @@ call that lacks a release older than 7 days. Releases up to
   replays only the records whose patch declares that architecture, passes `--target <triple> -Z
   unstable-options`, and fails a record whose replay wrote no Kani output for the triple. A host run
   is unchanged, and this repository's workflows never pass either option.
+
+- `helpers/orphan_modules.py` takes the `path` of `[lib]` and of every `[[bin]]`, `[[test]]`,
+  `[[example]]` and `[[bench]]` in `Cargo.toml` as roots, so their children are no longer reported,
+  and `--exemptions FILE` (`<path> <reason>`, wired as `.github/orphan-modules-exemptions`) lists
+  orphans in code another project owns. Roots only grow, and a missing file exempts nothing, so no
+  caller that passes fails afterwards.
+
+- `helpers/prose_caps.py` ends a sentence at a blank line and at a stop followed by closing markup
+  (`**`, `)`, `]`, a quote mark), and counts bold as spans outside fenced blocks and code spans. Each
+  change splits a sentence or counts less, so no caller that passes fails afterwards.
 
 - `helpers/mutation_ledger.py` (provisional name) is the triage-ledger survivor model from nife: a
   ledger keyed by crate, function and mutation, with the inflow check, the per-pull-request gate
@@ -206,72 +216,6 @@ call that lacks a release older than 7 days. Releases up to
   organization that crates.io lacks, from its git commit; the first publish still goes dependency
   first.
 - `mutation plan` tries a read again after GitHub resets the stream mid-answer.
-
-## v13 (2026-12-01)
-
-- `docs/compared-crates.toml` and its weekly issue; callers grant `issues: write`.
-- The semver rule follows a package renamed since its baseline tag.
-- `check` holds the badge pair to the publish state.
-- A repository's description is its Cargo.toml `description`; a crate without one fails. A
-  `descriptions` entry overrides it and serves a virtual workspace.
-  `apply-settings --cargo-toml PATH` serves a repository without a default branch. Until
-  `apply-settings` runs once, `settings drift` is red.
-- `release` declares `CRATES_IO_FIRST_PUBLISH_TOKEN`, which callers pass for a first publish.
-- `release / tag` keeps its own earlier tag at this commit and publishes a version crates.io lacks.
-- The Kani lint shim gains `kani::assert`.
-- `mutation plan` lists a run's jobs at a smaller page size after an HTTP 5xx.
-
-## v12 (2026-11-30)
-
-- `canary adopt` keeps the canary's own inputs.
-- `register_names` accepts a view between `virtual` and `address` (`VirtualCpuAddress`).
-- The Kani lint shim gains `Arbitrary`.
-
-## v11 (2026-11-30)
-
-- `mutation-diff-exempt-author` (and `-branch-prefix`).
-- `mutation-issue`: an issue for each red crate.
-- `mutation`: `max-parallel`, `test-tool`; baseline timeout, memory cap.
-- `proofs / falsify` shards its replays (`harnesses-per-shard`).
-- `check / mutation-diff` passes a reached cap only on a green full run at the head
-  commit, or names the command that dispatches one.
-- `check / clippy` also lints with `--all-features`; `exclude-features` skips features that
-  cannot be combined, even all of them.
-- Fork mode: a repository declaring its upstream in `.github/fork-upstream.toml` keeps
-  upstream's license and `[lints]`, and carries no crates.io badge pair.
-- Per-entry exemptions for code another project owns: `.github/file-length-exemptions`,
-  `.github/function-length-exemptions` and `.github/acronym-exemptions` list one finding with
-  its reason. Coverage exemptions match relative to the repository root; an entry that exempts
-  nothing fails.
-- Settings by owner: the `owners` table holds values differing in another organization;
-  `apply-settings` and `check-settings` merge it over the shared ones.
-- Descriptions never name nife; `descriptions` holds a repository's own; `check-settings`
-  reads it back.
-- `release` moves the template checkout out of the crate's tree before cargo packages it.
-- `hold` fails while a `Held on` line names an unmerged pull request; `rerun` clears it every 15
-  minutes (the caller's schedule).
-
-## v10 (2026-11-23)
-
-- `proofs / loom` replays each loom model's falsification patch; a survivor fails.
-- Pre-release tags are semver baselines.
-- `register_names` reads an optional `.github/opcode-names`: one `<module path>::<NAME> <reason>` per
-  line exempts the unit rule on an integer constant that is an operation code and not a size
-  (`block::SIZE`). No other rule is exempted, and a missing reason fails.
-
-## v9 (2026-11-21)
-
-- The Kani lint shim gains `should_panic`, `solver` and `stub`; `apply-settings` enables private
-  vulnerability reporting and checks the app installation first.
-- `register_names` accepts `address_space`, `address_wait` and `address_wake`.
-- A weekly release, `release-weekly.yml`, Sundays 22:00 UTC, seven hours before Dependabot's weekly
-  run. It tags the newest main commit since the newest tag with a green `selftest` push run as the
-  next `v<N>` and creates the release as latest, which starts `canary-adopt`. It then opens a pull
-  request that folds the `## Unreleased` entries under `## v<N>` (`helpers/changelog_fold.py`).
-- A lag grace. A pin behind the newest release passes with a notice when it is at the previous
-  release or later and the newest release is at most 7 days old (`LAG_GRACE_DAYS`); otherwise it
-  fails. A diverged pin still fails.
-- The acronym gates accept `Request for Comments (RFC)`, which takes a letter from a small word.
 
 ## BUGS
 

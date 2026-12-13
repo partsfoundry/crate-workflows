@@ -9,7 +9,10 @@ code blocks are prose neither a reader nor a linter reads as sentences, so they 
 table rows are data rather than sentences and are skipped too, because a wide mapping table is a
 grid a reader scans, not a paragraph a reader parses. A line of nothing but badges (the row under
 the title) ends in no sentence mark and is no sentence, so it counts toward none. Code spans keep their dots (a `cfg(kani)`
-never ends a sentence); everything else counts.
+never ends a sentence); everything else counts. A blank line ends a sentence, and so does a stop
+followed by closing markup (`*`, `_`, `)`, `]`, a quote mark) and whitespace; the closing
+characters stay with the sentence they close. Bold is counted as spans (a pair of `**`) outside
+fenced blocks and code spans.
 
 A document over a cap fails, with its numbers, so the fix is a sentence-level decision and not a
 mood. Name: provisional, from milestone 887's lane.
@@ -22,6 +25,12 @@ import sys
 # A line of nothing but badges (`[![alt](image)](link)`), the row `readme_badges.py` writes under the
 # title. It ends in no sentence mark, so left in it would join the first sentence below it.
 BADGE_LINE = re.compile(r'^\s*(?:\[!\[[^\]]*\]\([^)\s]+\)\]\([^)\s]+\)\s*)+$')
+# A stop, then up to three closing characters, then whitespace; only the whitespace is consumed.
+# Python wants fixed-width lookbehinds, so one alternative per width.
+_CLOSERS = '[*_)\\]"\'\u201d\u2019]'
+SENTENCE_END = re.compile(
+    r'(?:(?<=[.!?])|(?<=[.!?]' + _CLOSERS + r')|(?<=[.!?]' + _CLOSERS * 2 + r')|(?<=[.!?]'
+    + _CLOSERS * 3 + r'))\s+')
 DEFAULTS = {'words': 3000, 'median': 20, 'longest': 40, 'bold': 4}
 
 
@@ -40,18 +49,22 @@ def prose(text):
     text = re.sub(r'^(\s*)(?:[-*]|\d+[.)])\s+', r'\1. ', text, flags=re.M)
     text = re.sub(r'`[^`]*`', lambda m: m.group(0).replace('.', '').replace('!', '').replace('?', ''), text)
     counts = []
-    for sentence in re.split(r'(?<=[.!?])\s+', text):
-        words = sentence.split()
-        # A heading or list marker became a bare "."; a segment with no word characters in it is
-        # that punctuation, not prose.
-        if words and any(re.search(r'\w', w) for w in words):
-            counts.append(len(words))
+    for paragraph in re.split(r'\n[ \t]*\n', text):
+        for sentence in SENTENCE_END.split(paragraph):
+            words = sentence.split()
+            # A heading or list marker became a bare "."; a segment with no word characters in it
+            # is that punctuation, not prose.
+            if words and any(re.search(r'\w', w) for w in words):
+                counts.append(len(words))
     return counts
 
 
 def bold_spans(text):
+    """Bold spans in `text`: pairs of `**` outside fenced blocks and inline code spans."""
     text = re.sub(r'```.*?```', '', text, flags=re.S)
-    return len(re.findall(r'\*\*', text))
+    text = re.sub(r'~~~.*?~~~', '', text, flags=re.S)
+    text = re.sub(r'(`+)(.+?)\1', '', text, flags=re.S)
+    return len(re.findall(r'\*\*', text)) // 2
 
 
 def check(path, limits):
@@ -121,6 +134,12 @@ def selftest():
         p.write_text(' '.join(['**bold**'] * 30) + ' and ' + ' '.join(['word'] * 1000) + '.\n')
         _, found = check(p, DEFAULTS)
         expect('bold cap', any('bold' in f for f in found), True)
+    expect('blank line ends a sentence', prose('one two three\n\nfour five.\n'), [3, 2])
+    expect('stop then closing bold', prose('**First sentence here.** Second one.\n'), [3, 2])
+    expect('stop then closing marks', prose('(A b.) C d. "E f." G h.\n'), [2, 2, 2, 2])
+    expect('bold pairs', bold_spans('**a** and **b**\n'), 2)
+    expect('bold in a code span', bold_spans('`**not bold**` and **bold**\n'), 1)
+    expect('bold in a fence', bold_spans('```\n**x**\n```\n'), 0)
     print('prose_caps selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
