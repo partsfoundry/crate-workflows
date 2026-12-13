@@ -12,7 +12,8 @@ the title) ends in no sentence mark and is no sentence, so it counts toward none
 never ends a sentence); everything else counts. A blank line ends a sentence, and so does a stop
 followed by closing markup (`*`, `_`, `)`, `]`, a quote mark) and whitespace; the closing
 characters stay with the sentence they close. Bold is counted as spans (a pair of `**`) outside
-fenced blocks and code spans.
+fenced blocks, code spans and table rows, because a bold cell label is how a table is laid out and
+not emphasis; the cap stays bold spans per 1,000 of the document's sentence words.
 
 A document over a cap fails, with its numbers, so the fix is a sentence-level decision and not a
 mood. Name: provisional, from milestone 887's lane.
@@ -60,9 +61,10 @@ def prose(text):
 
 
 def bold_spans(text):
-    """Bold spans in `text`: pairs of `**` outside fenced blocks and inline code spans."""
+    """Bold spans in `text`: pairs of `**` outside fenced blocks, table rows and code spans."""
     text = re.sub(r'```.*?```', '', text, flags=re.S)
     text = re.sub(r'~~~.*?~~~', '', text, flags=re.S)
+    text = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('|'))
     text = re.sub(r'(`+)(.+?)\1', '', text, flags=re.S)
     return len(re.findall(r'\*\*', text)) // 2
 
@@ -140,6 +142,8 @@ def selftest():
     expect('bold pairs', bold_spans('**a** and **b**\n'), 2)
     expect('bold in a code span', bold_spans('`**not bold**` and **bold**\n'), 1)
     expect('bold in a fence', bold_spans('```\n**x**\n```\n'), 0)
+    expect('bold in a table row', bold_spans('| **a** | b |\n'), 0)
+    expect('bold in a table row and a sentence', bold_spans('| **a** | b |\n\nA **b** c.\n'), 1)
     print('prose_caps selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
