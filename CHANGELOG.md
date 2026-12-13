@@ -11,6 +11,9 @@ call that lacks a release older than 7 days. Releases up to
   `[package.metadata.kani] unstable` for `cargo kani list`, so a crate that uses `#[kani::stub]`
   failed to compile while listing. `helpers/kani_shards.py` now passes `-Z <feature>` for each
   feature the table sets to true. The run is unchanged, since `cargo kani` reads the table.
+
+## v20 (2026-12-13)
+
 - `release` refuses, before it tags a real publish, a dependency `cargo publish` cannot package:
   a normal or build dependency from git or given by a path with no version, and a dev-dependency
   from git with a version. Each finding names the dependency and the manifest, and says to drop
