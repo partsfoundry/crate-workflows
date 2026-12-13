@@ -10,7 +10,10 @@ This is nife's falsification sweep reduced to what a standalone crate carries. K
 only: a crate has no kernel tests or swish checks, and a host-test harness cites its patch the way
 its nife original does when one exists.
 
-A record is the comment run immediately above `#[kani::proof]`. Its first line is
+A record is in the `///` run above `#[kani::proof]`, and may follow doc prose: the reader steps
+up over attribute lines (`#[...]`), then over the run, and the record is the first line of the run
+that starts `Falsification:` and every line after it, joined with one space. A run with no such
+line has no record. The record's first line is
 
     /// Falsification: replayable `falsifications/<module.path>.<harness>.patch`
 
@@ -37,6 +40,30 @@ harness that still passes with its patch applied is a survivor, and survivors fa
 run whose summary cannot be parsed is an error, which is neither red nor a survivor and also
 fails. A patch that no longer applies is a failure, never a skip: a stale patch is a record that
 lies.
+
+Each harness replays in its own Cargo target. `cargo metadata` gives the package's library and
+binary targets (`crate_targets`); a harness's module path is computed from its target's root, so a
+binary's `src/console.rs` contributes no segment and `src/a.rs` under a library contributes `a`. A
+package of more than one library or binary target replays each harness with `--lib` or `--bin
+<name>` before `--harness`, so two binaries that hold a harness of one name are not ambiguous; a
+package of one target runs `cargo kani --harness <qualified> --exact` as before. The proving step
+(`kani_shards.py`) does not yet choose a target, so it does not take such a package.
+
+A replay runs under `run_bounded`, which starts it in its own session and, past `--limit`, sends
+SIGTERM to the whole process group, then SIGKILL 10 s later, so `cbmc` does not outlive the
+replay. A timeout still fails the record.
+
+A harness only some hosts compile is declared in its patch's prose head, the text before the first
+`diff --git ` line, by one line `Architecture: aarch64` or `Architecture: aarch64, x86_64` naming
+architectures from `ARCHITECTURES` (aarch64, riscv64, x86_64). `--check` fails on a line that is
+malformed, repeated or names another architecture. When a replay gets no verdict line, Kani says
+`Failed to match the following harness`, the patch declares architectures and this host is not one
+of them, the verdict is `hostless` and is not a failure; every other case keeps its verdict.
+
+Kani flags such as `-Z stubbing` or `--ignore-global-asm` are not passed here. A crate that needs
+one sets it in its own manifest, `[package.metadata.kani]` `flags` and `unstable`, and both this
+replay (which runs `cargo kani` in the crate's directory) and `cargo kani` itself read it there. A
+harness's own `#[kani::stub]` attributes are the per-proof part; the table enables them.
 
 `--loom` reads loom models instead, for the loom job. A loom model is a `#[test]` whose body names
 `loom::model`. Its record is opt-in: a model with no `Falsification:` line above it (attributes
