@@ -26,6 +26,8 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 | `.github/workflows/label.yml` | every pull request push; adds `needs-architect` when a rule fires and removes its own when none does | `label` |
 | `.github/workflows/hold.yml` | pull request, body and label events; every 15 minutes | `hold`, `rerun` |
 | `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
+| `.github/workflows/arm.yml` | every pull request event, through `pull_request_target` | `arm` |
+| `.github/workflows/arm-this-repository.yml` (provisional name) | this repository only: its own pull request events | `arm` |
 
 Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
 `targets` (space-separated bare-metal targets, default none), `toolchain`
@@ -307,6 +309,11 @@ check / fmt, check / clippy, check / tests, check / coverage, check / standalone
 check / mutation-diff, proofs / kani, proofs / falsify, proofs / loom, hold / architect hold
 ```
 
+## Arming bot pull requests
+
+`arm.yml` (provisional name) arms our own bots' pull requests and marks other Dependabot pull
+requests for a dependency review; read [docs/arming-bot-pull-requests.md](docs/arming-bot-pull-requests.md).
+
 ## Adopting it for a crate
 
 Copy `scaffold/` into a new crate repository, and replace the pins in the six workflow files. The
@@ -366,6 +373,8 @@ other actor. Two organization secrets, visible to every crate repository, feed i
 The caller passes both (`scaffold/caller-workflows/release.yml` does). If either is missing the
 job fails naming it; it never falls back to `github.token`. The app must also be installed on the
 repository, with contents write.
+
+`arm.yml` uses the same two secrets, and the caller passes both (`scaffold/caller-workflows/arm.yml` does). For it the app also needs pull requests and workflows write on the repository.
 
 ## Testing a release
 
