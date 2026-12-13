@@ -63,6 +63,7 @@ provisional too.
 import argparse
 import json
 import os
+import platform
 import re
 import signal
 import subprocess
@@ -75,6 +76,45 @@ REASON_MIN = 200
 VERDICT = re.compile(r'(\d+) successfully verified harnesses, (\d+) failures, (\d+) total')
 ATTR = '#[kani::proof]'
 CONVENTIONAL = re.compile(r'^falsifications/[\w.]+\.patch$')
+ARCHITECTURES = ('aarch64', 'riscv64', 'x86_64')
+ARCH_DECL = re.compile(r'^Architecture:[ \t]*(\w+(?:[ \t]*,[ \t]*\w+)*)[ \t]*$')
+NOT_COMPILED = 'Failed to match the following harness'
+
+
+def patch_architectures(text):
+    """The architectures a patch declares in its prose head (the text before its first
+    `diff --git ` line), as a tuple; None when the head has no line starting `Architecture:`.
+
+    The line is `Architecture: aarch64` or `Architecture: aarch64, x86_64`, one line only, every
+    name in ARCHITECTURES. Anything else raises ValueError naming the line.
+    """
+    head = []
+    for line in text.splitlines():
+        if line.startswith('diff --git '):
+            break
+        head.append(line)
+    declared = [l for l in head if l.startswith('Architecture:')]
+    if not declared:
+        return None
+    if len(declared) > 1:
+        raise ValueError(f'the patch head has {len(declared)} Architecture: lines ({declared[1]!r} '
+                         f'is the second); want exactly one')
+    hit = ARCH_DECL.match(declared[0])
+    if hit is None:
+        raise ValueError(f'the Architecture: line {declared[0]!r} is not a comma-separated list of '
+                         f'names from {", ".join(ARCHITECTURES)}')
+    names = tuple(n.strip() for n in hit.group(1).split(','))
+    unknown = [n for n in names if n not in ARCHITECTURES]
+    if unknown:
+        raise ValueError(f'the Architecture: line {declared[0]!r} names {", ".join(unknown)}, '
+                         f'which is not one of {", ".join(ARCHITECTURES)}')
+    return names
+
+
+def host_architecture():
+    """This host's architecture in the names ARCHITECTURES uses."""
+    machine = platform.machine().lower()
+    return {'arm64': 'aarch64', 'amd64': 'x86_64'}.get(machine, machine)
 
 
 def git_apply(root, patch_rel, mode):
@@ -499,6 +539,11 @@ def check(root, recs, exact=False):
             continue
         if not text.startswith(('diff --git', '///', '/*', '#')) and not re.match(r'^\s*///', text):
             pass  # prose above the first hunk is checked by applying, not by guessing formats
+        try:
+            patch_architectures(text)
+        except ValueError as e:
+            print(f'falsify: {where}: patch {path}: {e}', file=sys.stderr)
+            bad = True
         r = git_apply(root, Path(path), '--check')
         if r.returncode != 0:
             print(f'falsify: {where}: patch {path} no longer applies: {r.stderr.strip()}',
@@ -556,8 +601,19 @@ def replay(root, recs, limit, targets):
                       file=sys.stderr)
                 bad = True
             elif m is None:
-                print(f'falsify: {qualified}: no Kani verdict line; the run errored', file=sys.stderr)
-                bad = True
+                declared = None
+                if NOT_COMPILED in out:
+                    try:
+                        declared = patch_architectures((root / path).read_text())
+                    except ValueError:
+                        pass  # `--check` reports the malformed line; the run stays an error
+                if declared is not None and host_architecture() not in declared:
+                    print(f'==> falsify: {qualified}: hostless: this host ({host_architecture()}) does '
+                          f'not compile the harness; its patch names {", ".join(declared)}')
+                else:
+                    print(f'falsify: {qualified}: no Kani verdict line; the run errored',
+                          file=sys.stderr)
+                    bad = True
             else:
                 verified, failures, total = (int(g) for g in m.groups())
                 if total == 1 and failures == 1:
@@ -795,6 +851,27 @@ fn check_add() {
         code, out, elapsed, expired = run_bounded(['sh', '-c', 'echo out; echo err >&2; exit 3'], 5, root)
         expect('output is merged, the exit code kept', (code, sorted(out.split()), expired),
                (3, ['err', 'out'], False))
+
+        # The hostless verdict's declaration.
+        body = 'diff --git a/src/lib.rs b/src/lib.rs\n'
+        expect('no declaration', patch_architectures('Prose.\n' + body), None)
+        expect('one name', patch_architectures('Architecture: aarch64\n' + body), ('aarch64',))
+        expect('several names', patch_architectures('Why.\nArchitecture: aarch64 , x86_64\n\n' + body),
+               ('aarch64', 'x86_64'))
+        expect('a line after the diff is not read', patch_architectures(body + 'Architecture: sparc\n'), None)
+        for label, bad_text in (('an unknown name', 'Architecture: aarch64, sparc\n'),
+                                ('two lines', 'Architecture: aarch64\nArchitecture: x86_64\n'),
+                                ('no names', 'Architecture:\n'),
+                                ('a trailing comma', 'Architecture: aarch64,\n'),
+                                ('another separator', 'Architecture: aarch64; x86_64\n'),
+                                ('another case', 'Architecture: AArch64\n')):
+            try:
+                patch_architectures(bad_text + body)
+                got = 'accepted'
+            except ValueError as e:
+                got = 'refused' if 'Architecture:' in str(e) else str(e)
+            expect(f'refused: {label}', got, 'refused')
+        expect('host name is one of ours or the platform\'s own', bool(host_architecture()), True)
 
         # Sharding: every replayable record lands on exactly one shard, round-robin in file order,
         # and an unfalsifiable record or a record with no patch is on none.
