@@ -48,3 +48,11 @@ impl kani::Arbitrary for Wrapped {
 fn arbitrary() {
     let _ = kani::any::<Wrapped>();
 }
+
+#[kani::proof]
+fn constrained() {
+    let a: u8 = kani::any_where(|a: &u8| *a < 4);
+    let _wrapped: Wrapped = kani::any_where(|w: &Wrapped| w.0 > 0);
+    kani::cover(a == 0, "zero is reachable");
+    kani::cover!(a == 1);
+}
