@@ -7,6 +7,15 @@ call that lacks a release older than 7 days. Releases up to `v13` are in
 
 ## Unreleased
 
+- `helpers/bot_pull_request.py` (provisional name) reads one bot pull request and says whether it is
+  ours to arm, needs a dependency review, or is left alone (#205). Our own app's pull request is ours
+  when our app wrote and committed every commit, and every changed path is one the repository lets it
+  change. A workflow file it changes must also pin only our own commits. A Dependabot pull request is
+  ours when GitHub committed and signed every commit for Dependabot, and every dependency it changes
+  is ours by provenance. A crates.io version is ours when its owners are ours and our release workflow
+  published it through trusted publishing. A git or workflow reference is ours when it names a commit
+  on the default branch of a nifeos or partsfoundry repository. The helper needs no secret, and no
+  workflow calls it yet.
 - The scaffold's `.githooks` gain `lane-owner`, `pre-commit`, `pre-merge-commit` and `pre-push`
   (provisional names, the three git ones being git's own). A commit, merge or push in a worktree whose
   open pull request names another lane owner is refused; nothing happens where `lane.owner` is unset.

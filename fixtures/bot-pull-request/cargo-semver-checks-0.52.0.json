@@ -1,0 +1,60 @@
+{
+ "version": {
+  "audit_actions": [],
+  "bin_names": [
+   "cargo-semver-checks"
+  ],
+  "checksum": "2f944dd6f5bc545c207bd3380f3175f1ee61e4bcf7a6c363b4bf9c8983422101",
+  "crate": "cargo-semver-checks",
+  "crate_size": 246858,
+  "created_at": "2026-12-02T06:43:07.442202Z",
+  "description": "Scan your Rust crate for semver violations.",
+  "dl_path": "/api/v1/crates/cargo-semver-checks/0.52.0/download",
+  "documentation": null,
+  "downloads": 10403,
+  "edition": "2024",
+  "features": {
+   "default": []
+  },
+  "has_lib": true,
+  "homepage": null,
+  "id": 4028370,
+  "lib_links": null,
+  "license": "Apache-2.0 OR MIT",
+  "linecounts": {
+   "languages": {
+    "Rust": {
+     "code_lines": 11512,
+     "comment_lines": 555,
+     "files": 21
+    },
+    "Rusty Object Notation": {
+     "code_lines": 20982,
+     "comment_lines": 255,
+     "files": 279
+    }
+   },
+   "total_code_lines": 32494,
+   "total_comment_lines": 810
+  },
+  "links": {
+   "authors": "/api/v1/crates/cargo-semver-checks/0.52.0/authors",
+   "dependencies": "/api/v1/crates/cargo-semver-checks/0.52.0/dependencies",
+   "version_downloads": "/api/v1/crates/cargo-semver-checks/0.52.0/downloads"
+  },
+  "num": "0.52.0",
+  "published_by": null,
+  "readme_path": "/api/v1/crates/cargo-semver-checks/0.52.0/readme",
+  "repository": "https://github.com/obi1kenobi/cargo-semver-checks",
+  "rust_version": "1.93",
+  "trustpub_data": {
+   "provider": "github",
+   "repository": "obi1kenobi/cargo-semver-checks",
+   "run_id": "46825359833",
+   "sha": "7b38a16f0c5d5b51d2bf1f8b0e84d57359bd78f5"
+  },
+  "updated_at": "2026-12-02T06:43:07.442202Z",
+  "yank_message": null,
+  "yanked": false
+ }
+}
