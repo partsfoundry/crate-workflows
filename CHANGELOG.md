@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+Nothing yet.
+
+## v20 (2026-12-13)
+
 - `release` refuses, before it tags a real publish, a dependency `cargo publish` cannot package:
   a normal or build dependency from git or given by a path with no version, and a dev-dependency
   from git with a version. Each finding names the dependency and the manifest, and says to drop
