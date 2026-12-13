@@ -78,7 +78,7 @@ fi
 # The helpers that carry their own tests, named here so a helper without a selftest is a visible
 # gap in this list rather than an invisible gap in a grep.
 for f in rust_names spelled_out unit_symbols abbreviations register_names british_spelling service_model contract_names question_shape standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
-	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers mutation_plan job_budget workflow_shape kani_bump publish_mode crates_io_owners unpublished_siblings publishable_dependencies existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_fold naming_exempt_paths feature_args; do
+	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers mutation_plan job_budget workflow_shape kani_bump publish_mode crates_io_owners unpublished_siblings publishable_dependencies existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_fold naming_exempt_paths feature_args ratchet typos_counts in_body_comments; do
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest
@@ -344,6 +344,18 @@ sh helpers/typos_gate.sh "$t/clean" >/dev/null || fail "typos gate refused a cle
 for bad in typo british noconfig locale; do
 	if sh helpers/typos_gate.sh "$t/$bad" >/dev/null 2>&1; then
 		fail "typos gate passed the $bad fixture"
+	fi
+done
+# The file-list form checks only the files it is given, and makes the same refusals.
+sh helpers/typos_gate.sh "$t/typo" "$t/clean/README.md" >/dev/null || fail "typos gate refused a clean file in the file-list form"
+if sh helpers/typos_gate.sh "$t/typo" "$t/typo/README.md" >/dev/null 2>&1; then
+	fail "typos gate passed a misspelled file in the file-list form"
+fi
+sh helpers/typos_gate.sh "$t/clean" "$t/clean/README.md" "$t/typo/_typos.toml" >/dev/null ||
+	fail "typos gate refused two clean files in the file-list form"
+for bad in noconfig locale; do
+	if sh helpers/typos_gate.sh "$t/$bad" "$t/clean/README.md" >/dev/null 2>&1; then
+		fail "typos gate in the file-list form passed the $bad fixture"
 	fi
 done
 # The fixtures that caller repositories copy, and this repository's own tree, pass.

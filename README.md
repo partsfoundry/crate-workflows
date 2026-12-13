@@ -285,6 +285,14 @@ reads only the crate's own items. Everything else
 nife's labeler watched (the application binary interface (ABI) surface, the spawn protocol, the syscall errors, the decisions
 tree) lives in nife and stays there.
 
+## An opt-in ratchet for a large debt
+
+A crate under the fixed limits never needs this, and `check.yml` does not call it. A caller whose debt is too large to pay at once may hold it with `helpers/ratchet.py`.
+
+It reads `<measure>`, `<key>` and `<count>` lines, tab separated, on standard input. A count above its row, or above 0 with no row, fails. A row above its count fails until `bank` lowers it. With `--base REF`, no row may be added or raised.
+
+Three counters print that format: `passive_voice.py --counts`, `typos_counts.py` and `in_body_comments.py`. Each file's header is its manual.
+
 ## Required checks
 
 The ruleset on `main` requires eleven checks, with branches up to date: the seven `check /` jobs
@@ -360,20 +368,7 @@ repository, with contents write.
 
 ## Testing a release
 
-The canary repository `partsfoundry/crate-workflows-test` adopts every release before anything depends
-on one. After cutting a tag, open a pull request there that moves every caller's pin
-to the new release's commit, expect the eleven required checks green, and merge it. A release is
-not depended on until the canary has adopted it, and a canary pin behind the newest release is
-the lag check's red, by design. The canary is also the repository `apply-settings` and `check-settings` run
-against, so the drift check always reads a real one.
-
-`.github/workflows/canary-adopt.yml` opens that pull request when a release is published (or on a
-dispatch naming a tag). It copies the release's `scaffold/caller-workflows` into the canary with
-the pin filled in, on the branch `adopt-<tag>`, and a re-run updates the same pull request. It
-authenticates as nife-smelter (`NIFE_SMELTER_APP_ID`, `NIFE_SMELTER_PRIVATE_KEY`), which needs
-contents, pull requests and workflows write on the canary, and fails naming a missing secret. It
-never merges: a person reads the checks, and a release that renames a required check also needs
-`apply-settings` run from it first.
+The canary repository adopts every release before anything depends on one; read [docs/testing-a-release.md](docs/testing-a-release.md).
 
 ## BUGS
 
