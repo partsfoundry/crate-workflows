@@ -38,6 +38,11 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   open pull request names another lane owner is refused; nothing happens where `lane.owner` is unset.
   `commit-msg` is now executable. No workflow changes, so no caller changes; an existing crate
   repository copies the files to take them up.
+- `helpers/ratchet.py` (provisional name) holds each row as a ceiling: a count below its row
+  passes, and `bank` lowers the row in the same change or a later one. An exact match failed a
+  merge group in which two changes each lowered one row. A row whose count is 0 still fails until
+  `bank` drops it. The change only removes failures, so no caller that passes today fails
+  afterwards.
 
 ## v22 (2026-12-13)
 
