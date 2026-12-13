@@ -10,6 +10,11 @@ call that lacks a release older than 7 days. Releases up to
 - The Kani lint shim gains `kani::any_where` and the function form `kani::cover(condition,
   message)`, so a harness that uses either compiles under `clippy (--cfg kani)` instead of failing
   with E0425. The shim's selftest fixture calls both.
+- `helpers/deny-each-lockfile.sh` (provisional name) runs cargo-deny once over every committed
+  `Cargo.lock`, since cargo-deny reads one graph at a time. It takes `--config` (default
+  `deny.toml`), `--skip PREFIX`, `--allow CHECK`, `--version-file` (default `.cargo-deny-version`)
+  and `--list`, and refuses a lockfile with no `Cargo.toml` beside it. No caller's behavior
+  changes: `check.yml` keeps its own single-manifest call.
 - A crate's first publish adds the crate's other crates.io owners with the first-publish token,
   which now carries the `change-owners` scope as well as `publish-new`. The owners are listed
   once, in `helpers/crates-io-owners.txt` (provisional name), and `helpers/crates_io_owners.py`
