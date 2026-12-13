@@ -44,12 +44,11 @@ def text_files(root):
             continue
 
 
-def tag_commit(tag):
-    """The commit SHA of tag in the checkout holding this script, or None when git cannot say."""
+def tag_commit(tag, repository):
+    """The commit SHA of tag in the repository folder, or None when git cannot say."""
     try:
         done = subprocess.run(
-            ['git', '-C', os.path.dirname(os.path.abspath(__file__)),
-             'rev-parse', '--verify', '--quiet', tag + '^{commit}'],
+            ['git', '-C', str(repository), 'rev-parse', '--verify', '--quiet', tag + '^{commit}'],
             capture_output=True, text=True)
     except OSError:
         return None
@@ -83,7 +82,8 @@ def fill(root, name, pins, tag):
     return left
 
 
-def main(argv):
+def main(argv, repository=None):
+    """Run the command line; repository is where tags are read (this script's own checkout if None)."""
     if '--selftest' in argv:
         return selftest()
     args = list(argv)
@@ -100,7 +100,9 @@ def main(argv):
     if not TAG.fullmatch(opts['--tag']):
         print('scaffold_fill: --tag is not a release tag of the form v<N>', file=sys.stderr)
         return 2
-    commit = tag_commit(opts['--tag'])
+    if repository is None:
+        repository = os.path.dirname(os.path.abspath(__file__))
+    commit = tag_commit(opts['--tag'], repository)
     if commit is None:
         print('scaffold_fill: %s is not in this checkout, so --pins is not checked against it'
               % opts['--tag'], file=sys.stderr)
@@ -148,6 +150,25 @@ def selftest():
         expect('and it names the file and line', 'z.yml:1' in left[0], True)
         expect('and the file is unchanged', (root / 'z.yml').read_text(),
                'uses: z@PINS@ trailing\n')
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as scaffold:
+        repo = Path(tmp) / 'repo'
+        repo.mkdir()
+        for command in (['git', 'init', '-q'],
+                        ['git', '-c', 'user.name=selftest', '-c', 'user.email=selftest@invalid',
+                         'commit', '-q', '--allow-empty', '-m', 'x'],
+                        ['git', 'tag', 'v5']):
+            subprocess.run(command, cwd=repo, check=True, capture_output=True)
+        head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, check=True,
+                              capture_output=True, text=True).stdout.strip()
+        expect('a tag in the repository gives its commit', tag_commit('v5', repo), head)
+        expect('a tag the repository lacks gives None', tag_commit('v6', repo), None)
+        expect('a folder that is not a repository gives None', tag_commit('v5', tmp), None)
+        copy = Path(scaffold) / 'ci.yml'
+        copy.write_text('uses: x@PINS@\n')
+        expect('a pin that is not the tag commit is refused',
+               main(['--name', 'byte_glob', '--pins', 'c' * 40, '--tag', 'v5', scaffold],
+                    repository=repo), 2)
+        expect('and the scaffold copy is unchanged', copy.read_text(), 'uses: x@PINS@\n')
     for line in failures:
         print('FAIL ' + line, file=sys.stderr)
     if failures:

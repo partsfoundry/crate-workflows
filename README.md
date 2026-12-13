@@ -318,11 +318,11 @@ requests for a dependency review; read [docs/arming-bot-pull-requests.md](docs/a
 
 Copy `scaffold/` into a new crate repository, and fill the pins with `helpers/scaffold_fill.py` (see
 `scaffold/README.md`). The pin is the commit SHA of the release you are adopting and its tag: run
-`git rev-parse v1^{commit}` in a checkout of this repository. Then run `script/apply-settings <owner/name>` once, from a checkout,
-as somebody with repository administration rights, **before the first push**: without its Actions
-allowlist the first run is rejected. `.github/ci-job-budgets` is optional; without
-it every heavy job assumes 20 minutes. `.github/mutants-exempts` is optional; without it one survivor
-fails `mutation / mutation`.
+`git rev-parse v1^{commit}` in a checkout of this repository. Then run `script/apply-settings
+<owner/name>` once, from a checkout, as somebody with repository administration rights, **before the
+first push**: without its Actions allowlist the first run is rejected. `.github/ci-job-budgets` is
+optional; without it every heavy job assumes 20 minutes. `.github/mutants-exempts` is optional;
+without it one survivor fails `mutation / mutation`.
 
 Before the first release, run the stranger test with `script/stranger_run` from
 [nifeos/agent_workflow](https://github.com/nifeos/agent_workflow) and record its date as
