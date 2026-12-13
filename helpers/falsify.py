@@ -437,6 +437,8 @@ def run_bounded(argv, limit, cwd, env=None):
     and on expiry every live process in that session (`signal_session`) gets SIGTERM, then SIGKILL
     after 10 s for whatever ignored it, repeated until none is left or 10 s more pass. A
     descendant that moved to a new process group is still in the session and dies with it.
+    The group is signaled first, so a host whose `ps` fails still kills the group, and the
+    output's last line says the session could not be listed.
 
     A descendant that started a session of its own (`setsid`) cannot be found from this one and
     is not killed. If it holds the output pipe, the read after the kill stops after
@@ -450,13 +452,32 @@ def run_bounded(argv, limit, cwd, env=None):
         out, _ = p.communicate(timeout=limit)
         return p.returncode, out, time.monotonic() - start, False
     except subprocess.TimeoutExpired:
-        signal_session(p.pid, signal.SIGTERM)
+        note = ''
+
+        def kill(sig):
+            """Signal the child's process group, which needs no listing, then its session.
+            Returns how many session members were signaled; 0 once the session cannot be listed."""
+            nonlocal note
+            try:
+                os.killpg(p.pid, sig)
+            except (ProcessLookupError, PermissionError):
+                pass
+            if note:
+                return 0
+            try:
+                return signal_session(p.pid, sig)
+            except (OSError, RuntimeError) as e:
+                note = ('run_bounded: the session could not be listed (%s); only the process group '
+                        'was killed\n' % e)
+                return 0
+
+        kill(signal.SIGTERM)
         try:
             p.wait(timeout=10)
         except subprocess.TimeoutExpired:
             pass
         deadline = time.monotonic() + 10
-        while signal_session(p.pid, signal.SIGKILL) and time.monotonic() < deadline:
+        while kill(signal.SIGKILL) and time.monotonic() < deadline:
             time.sleep(0.05)
         try:
             out, _ = p.communicate(timeout=DRAIN_SECONDS)
@@ -467,7 +488,7 @@ def run_bounded(argv, limit, cwd, env=None):
             p.wait()
             out += ('\nrun_bounded: a process outside the session still held the output after the '
                     'kill; stopped reading after %d s\n' % DRAIN_SECONDS)
-        return None, out or '', time.monotonic() - start, True
+        return None, (out or '') + note, time.monotonic() - start, True
 
 
 def live_group_processes(process_group_id):
@@ -546,9 +567,9 @@ def replay_loom(root, recs, limit, targets):
                   f'{apply_in.stderr.strip()}', file=sys.stderr)
             bad = True
             continue
-        code, out, _elapsed, timed_out = run_bounded(
-            ['cargo', 'test', '--release', '--lib', qualified, '--', '--exact'], limit, root, env)
         try:
+            code, out, _elapsed, timed_out = run_bounded(
+                ['cargo', 'test', '--release', '--lib', qualified, '--', '--exact'], limit, root, env)
             if timed_out:
                 print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
                       file=sys.stderr)
@@ -771,9 +792,9 @@ def replay(root, recs, limit, targets, arch=None, launcher=HOST_LAUNCHER, target
             continue
         qualified = module_prefix(f, root, targets) + name
         started = time.time()
-        _code, out, _elapsed, timed_out = run_bounded(
-            kani_argv(f, root, targets, qualified, launcher, triple), limit, root)
         try:
+            _code, out, _elapsed, timed_out = run_bounded(
+                kani_argv(f, root, targets, qualified, launcher, triple), limit, root)
             m = VERDICT.search(out)
             if timed_out:
                 print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
@@ -1137,6 +1158,30 @@ fn check_add() {
                 os.kill(int(lines[1]), signal.SIGKILL)
             except ProcessLookupError:
                 pass
+        # When the session cannot be listed, the process group is still killed, and the output says so.
+        def unlisted(session_id):
+            raise RuntimeError('ps is not available')
+        listed = globals()['live_session_processes']
+        globals()['live_session_processes'] = unlisted
+        try:
+            started = time.monotonic()
+            code, out, elapsed, expired = run_bounded(
+                ['sh', '-c', 'echo $$; sleep 45 & exec sleep 45'], 3, root)
+        finally:
+            globals()['live_session_processes'] = listed
+        expect('an unlisted session times out', (code, expired), (None, True))
+        expect('an unlisted session does not hang the run', time.monotonic() - started < 30, True)
+        expect('the output says the session could not be listed',
+               'run_bounded: the session could not be listed' in out, True)
+        lines = out.split()
+        if lines and lines[0].isdigit():
+            deadline = time.monotonic() + 5
+            while True:
+                remaining = live_group_processes(int(lines[0]))
+                if not remaining or time.monotonic() > deadline:
+                    break
+                time.sleep(0.05)
+            expect('the process group is still killed', remaining, [])
         code, out, elapsed, expired = run_bounded(['sh', '-c', 'echo out; echo err >&2; exit 3'], 5, root)
         expect('output is merged, the exit code kept', (code, sorted(out.split()), expired),
                (3, ['err', 'out'], False))
