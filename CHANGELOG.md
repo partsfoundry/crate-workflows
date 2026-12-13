@@ -7,6 +7,11 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- `release` refuses, before it tags a real publish, a dependency `cargo publish` cannot package:
+  a normal or build dependency from git or given by a path with no version, and a dev-dependency
+  from git with a version. Each finding names the dependency and the manifest, and says to drop
+  the git source or publish the dependency first. A rehearsal or a tag-only run prints the same
+  findings as warnings and goes on (`helpers/publishable_dependencies.py`, provisional name).
 - A crate's first publish adds the crate's other crates.io owners with the first-publish token,
   which now carries the `change-owners` scope as well as `publish-new`. The owners are listed
   once, in `helpers/crates-io-owners.txt` (provisional name), and `helpers/crates_io_owners.py`

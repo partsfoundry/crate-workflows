@@ -129,14 +129,14 @@ commit since the newest tag it does nothing.
 ## The release path
 
 `release.yml` runs on a dispatch naming a version. `gate` refuses while `docs/stranger-test.md`
-reads `Last run: none`, because a stranger-test run must be on record before the first release. It
-also refuses unless the check and proof runs for that exact commit are green, so a tag whose proof
-job is red never gets made. A green `mutation.yml` run there must have tested every mutant, or
-found the tree unchanged since a green full run. `tag` creates
-`v<version>` on that commit, refusing a version that does not match the manifest or a tag that
-already exists. The exception finishes a failed publish: a tag already at this commit is kept, and
-`publish` runs, on a real publish (`dry-run=false`, `publish=true`) of a version crates.io lacks.
-No tag is moved or deleted (`helpers/existing_tag.py`).
+reads `Last run: none`, since a stranger-test run must be on record before the first release, and
+unless the check and proof runs at that exact commit are green. A green `mutation.yml` run there
+must have tested every mutant, or found the tree unchanged since a green full run. Before a real
+publish tags, `gate` refuses a dependency `cargo publish` cannot package (a git source, or a path
+without a version), naming it and its manifest; a rehearsal lists them
+(`helpers/publishable_dependencies.py`). `tag` creates `v<version>`, refusing a version the manifest
+does not state or a tag that exists. A failed publish resumes on its own tag at this commit, and
+no tag is moved or deleted (`helpers/existing_tag.py`).
 `publish` runs last, in the `crates-io` environment (a person approves), gets
 `id-token: write` and nothing else, and exchanges the OpenID Connect (OIDC) token for a temporary crates.io token
 through trusted publishing. `dry-run` defaults to true, so a rehearsal publishes nothing and needs
