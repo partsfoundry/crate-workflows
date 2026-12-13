@@ -7,7 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
-Nothing yet.
+- `helpers/mutation_ledger.py` (provisional name) is the triage-ledger survivor model from nife: a
+  ledger keyed by crate, function and mutation, with the inflow check, the per-pull-request gate
+  and the census check that read it. It is opt-in and called with a settings file; the exempts
+  model (`helpers/mutants_gate.py`) is unchanged and no workflow here calls the new one.
 
 ## v21 (2026-12-13)
 
