@@ -1,6 +1,6 @@
 # A mutant that survives goes here, one per line, with the reason it is equivalent behavior. Name
 # the file and the mutation as cargo-mutants prints it, past its `file:line:column: `:
-#   src/lib.rs: replace + with - in add # swapping the operand order is the same arithmetic
+#   src/lib.rs: replace | with ^ in flags # the two operands share no bit
 # Such an entry holds while lines above the mutant change. When the same mutation survives more
 # than once in one function, one entry ending `(N mutants)` covers exactly N of them:
 #   src/lib.rs: replace | with ^ in Flags::bits (2 mutants) # the flags never share a bit
