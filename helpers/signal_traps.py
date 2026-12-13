@@ -8,7 +8,7 @@ The caller chooses the files and this helper keeps the shell scripts among them:
 
 A shell runs a trap's handler and then carries on from where it was. So `trap 'rm -rf "$tmp"' EXIT
 TERM` does not end a script on TERM: it removes the directory and runs the rest without it. A
-nife's `script/toolchain-bump` written that way put the old pin back on TERM and then reported that every
+nife's `script/toolchain-bump`, written that way, put the old pin back on TERM and then reported that every
 gate passed on the new one.
 
 The shape that passes:
