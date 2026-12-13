@@ -117,6 +117,11 @@ def matches(text):
     return [m for m in PATTERN.finditer(text) if _participle(m.group(1))]
 
 
+def count(text):
+    """How many passive constructions `text` holds. See `matches`."""
+    return len(matches(text))
+
+
 # --- reading a document, as nife's prose ratchet reads it -------------------------------------------
 
 FENCE = re.compile(r'^\s*(```|~~~)')
@@ -281,9 +286,6 @@ def selftest():
         if got != want:
             ok = False
             print(f'FAIL {label}: got {got!r} want {want!r}', file=sys.stderr)
-
-    def count(text):
-        return len(matches(text))
 
     cases = [
         ('a regular participle', 'The row is checked by lint.', 1),

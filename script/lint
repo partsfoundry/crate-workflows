@@ -217,6 +217,16 @@ echo "==> the release gate takes only a green push or dispatch run on main"
 sh helpers/release-gate-selftest.sh
 echo "ok"
 
+echo "==> the merge base a scope check diffs against is the base branch's live tip"
+# Builds a throwaway repository: the stale-base shape of nifeos/nife#1416 and the callers' arguments.
+sh helpers/scope-merge-base-selftest.sh >/dev/null
+echo "ok"
+
+echo "==> a merge that changes nothing fails"
+# Builds throwaway repositories: four failing shapes and one passing.
+sh helpers/empty-diff-selftest.sh
+echo "ok"
+
 echo "==> the coverage floor reads exemptions relative to the repository root"
 # lcov names files by absolute path; an exemption names them from the repository root, and an
 # entry that no longer exempts anything fails.
