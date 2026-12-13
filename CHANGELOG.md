@@ -7,6 +7,12 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- `helpers/orphan_modules.py` takes the `path` of `[lib]` and of every `[[bin]]`, `[[test]]`,
+  `[[example]]` and `[[bench]]` in `Cargo.toml` as roots, so their children are no longer reported,
+  and `--exemptions FILE` (`<path> <reason>`, wired as `.github/orphan-modules-exemptions`) lists
+  orphans in code another project owns. Roots only grow, and a missing file exempts nothing, so no
+  caller that passes fails afterwards.
+
 - `helpers/prose_caps.py` ends a sentence at a blank line and at a stop followed by closing markup
   (`**`, `)`, `]`, a quote mark), and counts bold as spans outside fenced blocks and code spans. Each
   change splits a sentence or counts less, so no caller that passes fails afterwards.
