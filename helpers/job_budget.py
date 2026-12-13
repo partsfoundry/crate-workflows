@@ -2,7 +2,8 @@
 """A CI job has a wall-time budget, and nothing may exceed it quietly.
 
     helpers/job_budget.py check <job> <started-epoch>   # the last step of the heavy jobs
-    helpers/job_budget.py lint [WORKFLOW...]                 # script/lint: every job carries the check; the workflows default to this template's
+    helpers/job_budget.py lint [WORKFLOW...]            # script/lint: every job carries the check
+                                                        # (the workflows default to this template's)
     helpers/job_budget.py --selftest
 
 Ported from nife's helpers/job-budget.py (milestone 721, calef, 2026-10-03 UTC: "I think 20

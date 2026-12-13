@@ -4,9 +4,9 @@
     python3 file_length.py [--limit 2000] [--exemptions FILE] [PATH...]
     python3 file_length.py --selftest
 
-Every path is judged, comments and blank lines counted and counted as `wc -l` counts them, by
-newline characters, so a last line with no newline is not counted, because a reader loads every
-line. A new crate repository starts under the cap, so unlike nife there is no baseline of
+Every path is judged, comments and blank lines counted, because a reader loads every line. Lines
+are counted as `wc -l` counts them, by newline characters, so a last line with no newline is not
+counted. A new crate repository starts under the cap, so unlike nife there is no baseline of
 already-over files; a file that needs 2,001 lines is a split.
 
 The one exception is code another project owns, which a fork keeps as that project wrote it so its
