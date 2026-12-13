@@ -7,10 +7,10 @@ file set, and the pins. Copy this directory's contents into the new repository's
 
 then fill the placeholders from the template checkout with
 
-    python3 ../crate-workflows/helpers/scaffold_fill.py --name <repository name> --pins <commit SHA> .
+    python3 ../crate-workflows/helpers/scaffold_fill.py --name <repository name> --pins <commit SHA> --tag <release tag> .
 
-where the SHA is the commit of the template release you are adopting (`git rev-parse v1^{commit}`
-in the template checkout). It replaces `@PINS@` in every workflow file and `@MUTATION_CRON@` with the line
+where the SHA is the commit of the release tag you are adopting (`git rev-parse v1^{commit}` in the
+template checkout). It replaces `@PINS@` in every workflow file with `@<SHA> # <tag>` and `@MUTATION_CRON@` with the line
 `mutation_plan.py schedule <repository name>` prints (the repository's own weekday, at 08, 10 and 12
 UTC), and it fails, naming the file and line, if any other `@NAME@` placeholder is left. Commit
 afterward. Dependabot's
@@ -31,7 +31,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .github/ci-job-budgets | the template's budgets, with reasons; raise one with a reason of your own |
 | .github/mutants-exempts | empty; a survivor goes here with a reason, or the full mutation run goes red |
 | .github/coverage-exemptions | empty; a file that cannot run on the host goes here with a reason |
-| .github/dependabot.yml | cargo and github-actions ecosystems, both weekly |
+| .github/dependabot.yml | cargo and github-actions ecosystems, both weekly; each waits 7 days after a third-party release, and security updates and our own workflows do not wait |
 | .github/pull_request_template.md | what changed and why, then the EXAMPLES and BUGS checks |
 | .github/ISSUE_TEMPLATE/ | bug report and feature request forms, blank issues off |
 | `CODEOWNERS` | the crate-maintainers team owns every path |

@@ -316,9 +316,9 @@ requests for a dependency review; read [docs/arming-bot-pull-requests.md](docs/a
 
 ## Adopting it for a crate
 
-Copy `scaffold/` into a new crate repository, and replace the pins in the six workflow files. The
-pin is the commit SHA of the release you are adopting: run `git rev-parse v1^{commit}` in a
-checkout of this repository. Then run `script/apply-settings <owner/name>` once, from a checkout,
+Copy `scaffold/` into a new crate repository, and fill the pins with `helpers/scaffold_fill.py` (see
+`scaffold/README.md`). The pin is the commit SHA of the release you are adopting and its tag: run
+`git rev-parse v1^{commit}` in a checkout of this repository. Then run `script/apply-settings <owner/name>` once, from a checkout,
 as somebody with repository administration rights, **before the first push**: without its Actions
 allowlist the first run is rejected. `.github/ci-job-budgets` is optional; without
 it every heavy job assumes 20 minutes. `.github/mutants-exempts` is optional; without it one survivor
@@ -338,7 +338,7 @@ gh repo create partsfoundry/example_thing --public --clone
 script/apply-settings partsfoundry/example_thing --cargo-toml /path/to/Cargo.toml   # before the first push
 cd example_thing
 cp -R ../crate-workflows/scaffold/. .
-sed -i 's/@PINS@/@<release SHA>/g' .github/workflows/*.yml
+python3 ../crate-workflows/helpers/scaffold_fill.py --name example_thing --pins <release SHA> --tag <release tag> .
 # put the crate under src/, its proofs under src/ with #[kani::proof],
 # its falsification patches under falsifications/
 git add -A && git commit -m "adopt the shared crate workflows"
