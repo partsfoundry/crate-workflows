@@ -64,8 +64,10 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 STATES = ('replayable', 'unfalsifiable')
@@ -336,6 +338,41 @@ def loom_verdict(out):
     return 'error', 'no test result line could be read'
 
 
+def run_bounded(argv, limit, cwd, env=None):
+    """Run `argv` in `cwd` for at most `limit` seconds, stdout and stderr merged. Returns
+    (returncode, output, elapsed, timed_out); the return code is None when it timed out.
+
+    The whole process group is killed, not the child. `subprocess.run(timeout=...)` kills only the
+    process it started, which is `cargo`; `cbmc` is a grandchild and would go on holding a core and
+    several gigabytes after the replay had moved on. The child therefore starts its own session,
+    and on expiry the group gets SIGTERM, then SIGKILL after 10 s for whatever ignored it.
+    """
+    start = time.monotonic()
+    p = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, errors='replace', start_new_session=True,
+                         env=dict(os.environ, **env) if env else None)
+    try:
+        out, _ = p.communicate(timeout=limit)
+        return p.returncode, out, time.monotonic() - start, False
+    except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                p.wait(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        try:
+            os.killpg(p.pid, signal.SIGKILL)  # a descendant that outlived the child
+        except ProcessLookupError:
+            pass
+        out, _ = p.communicate()
+        return None, out or '', time.monotonic() - start, True
+
+
 def replay_loom(root, recs, limit, targets):
     bad = False
     env = dict(os.environ, RUSTFLAGS='--cfg loom -D warnings')
@@ -349,22 +386,23 @@ def replay_loom(root, recs, limit, targets):
                   f'{apply_in.stderr.strip()}', file=sys.stderr)
             bad = True
             continue
+        code, out, _elapsed, timed_out = run_bounded(
+            ['cargo', 'test', '--release', '--lib', qualified, '--', '--exact'], limit, root, env)
         try:
-            r = subprocess.run(['cargo', 'test', '--release', '--lib', qualified, '--', '--exact'],
-                               cwd=root, capture_output=True, text=True, timeout=limit, env=env)
-            verdict, detail = loom_verdict(r.stdout + r.stderr)
-            if verdict == 'red':
-                print(f'==> falsify: {qualified}: red under loom (patch {path})')
-            elif verdict == 'survivor':
-                print(f'falsify: {qualified}: SURVIVOR: {detail} ({path})', file=sys.stderr)
+            if timed_out:
+                print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
+                      file=sys.stderr)
                 bad = True
             else:
-                print(f'falsify: {qualified}: {detail} (exit {r.returncode})', file=sys.stderr)
-                bad = True
-        except subprocess.TimeoutExpired:
-            print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
-                  file=sys.stderr)
-            bad = True
+                verdict, detail = loom_verdict(out)
+                if verdict == 'red':
+                    print(f'==> falsify: {qualified}: red under loom (patch {path})')
+                elif verdict == 'survivor':
+                    print(f'falsify: {qualified}: SURVIVOR: {detail} ({path})', file=sys.stderr)
+                    bad = True
+                else:
+                    print(f'falsify: {qualified}: {detail} (exit {code})', file=sys.stderr)
+                    bad = True
         finally:
             git_apply(root, Path(path), '-R')
     return bad
@@ -509,13 +547,15 @@ def replay(root, recs, limit, targets):
                   f'{apply_in.stderr.strip()}', file=sys.stderr)
             bad = True
             continue
+        qualified = module_prefix(f, root, targets) + name
+        _code, out, _elapsed, timed_out = run_bounded(kani_argv(f, root, targets, qualified), limit, root)
         try:
-            qualified = module_prefix(f, root, targets) + name
-            r = subprocess.run(kani_argv(f, root, targets, qualified),
-                               cwd=root, capture_output=True, text=True, timeout=limit)
-            out = r.stdout + r.stderr
             m = VERDICT.search(out)
-            if m is None:
+            if timed_out:
+                print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
+                      file=sys.stderr)
+                bad = True
+            elif m is None:
                 print(f'falsify: {qualified}: no Kani verdict line; the run errored', file=sys.stderr)
                 bad = True
             else:
@@ -530,10 +570,6 @@ def replay(root, recs, limit, targets):
                     print(f'falsify: {qualified}: ran {total} harnesses ({failures} failures); '
                           f'the patch must turn exactly one red', file=sys.stderr)
                     bad = True
-        except subprocess.TimeoutExpired:
-            print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
-                  file=sys.stderr)
-            bad = True
         finally:
             git_apply(root, Path(path), '-R')
     return bad
@@ -746,6 +782,19 @@ fn check_add() {
                [('one', 'bin', 'src/one.rs'), ('pkg', 'lib', 'src/lib.rs')])
         for stale in (root / 'pkg').rglob('*.rs'):
             stale.unlink()
+
+        # The process group: a timed-out child and its grandchild both die.
+        started = time.monotonic()
+        code, out, elapsed, expired = run_bounded(
+            ['sh', '-c', 'echo $$; sleep 300 & exec sleep 300'], 1, root)
+        expect('a timeout is reported', (code, expired), (None, True))
+        expect('the timeout ends the run promptly', time.monotonic() - started < 30, True)
+        leader = out.split()[0]
+        alive = subprocess.run(['ps', '-e', '-o', 'sid='], capture_output=True, text=True).stdout.split()
+        expect('no process with that session id remains', leader in alive, False)
+        code, out, elapsed, expired = run_bounded(['sh', '-c', 'echo out; echo err >&2; exit 3'], 5, root)
+        expect('output is merged, the exit code kept', (code, sorted(out.split()), expired),
+               (3, ['err', 'out'], False))
 
         # Sharding: every replayable record lands on exactly one shard, round-robin in file order,
         # and an unfalsifiable record or a record with no patch is on none.
