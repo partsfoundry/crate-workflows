@@ -7,6 +7,11 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `helpers/falsify.py`'s `run_bounded` kills every process in the replay's session on a timeout,
+  not only its process group, so a descendant that moved to another group no longer outlives the
+  replay or holds the run open (#213). A descendant that starts its own session and holds the
+  output is no longer waited for: the read stops 5 s after the kill and the output says so. No
+  caller changes.
 - `decide` (provisional name), a new subcommand of `helpers/bot_pull_request.py`, turns the
   helper's verdict into what the arm workflow will do: arm, review, disarm or nothing (#207). It
   never arms a head that is not the event's, a pull request whose author is not one of the bots,
