@@ -467,7 +467,7 @@ def run_bounded(argv, limit, cwd, env=None):
             try:
                 return signal_session(p.pid, sig)
             except (OSError, RuntimeError) as e:
-                note = ('run_bounded: the session could not be listed (%s); only the process group '
+                note = ('\nrun_bounded: the session could not be listed (%s); only the process group '
                         'was killed\n' % e)
                 return 0
 
@@ -573,6 +573,9 @@ def replay_loom(root, recs, limit, targets):
             if timed_out:
                 print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
                       file=sys.stderr)
+                for note_line in out.splitlines():
+                    if note_line.startswith('run_bounded: '):
+                        print(f'falsify: {qualified}: {note_line}', file=sys.stderr)
                 bad = True
             else:
                 verdict, detail = loom_verdict(out)
@@ -799,6 +802,9 @@ def replay(root, recs, limit, targets, arch=None, launcher=HOST_LAUNCHER, target
             if timed_out:
                 print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
                       file=sys.stderr)
+                for note_line in out.splitlines():
+                    if note_line.startswith('run_bounded: '):
+                        print(f'falsify: {qualified}: {note_line}', file=sys.stderr)
                 bad = True
             elif m is None:
                 declared = None
@@ -1171,8 +1177,8 @@ fn check_add() {
             globals()['live_session_processes'] = listed
         expect('an unlisted session times out', (code, expired), (None, True))
         expect('an unlisted session does not hang the run', time.monotonic() - started < 30, True)
-        expect('the output says the session could not be listed',
-               'run_bounded: the session could not be listed' in out, True)
+        expect('the output says, on its own line, that the session could not be listed',
+               '\nrun_bounded: the session could not be listed' in out, True)
         lines = out.split()
         if lines and lines[0].isdigit():
             deadline = time.monotonic() + 5
