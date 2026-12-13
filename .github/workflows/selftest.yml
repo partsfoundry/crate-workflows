@@ -534,3 +534,42 @@ jobs:
           cat err
           grep -q 'no green full mutation run at this commit' err || { echo "refused, but not for the reason under test"; exit 1; }
           echo "==> the mutation gate refused a commit with no green run"
+
+  # The arm workflow, live and dry: #202 is our app's weekly changelog pull request (arm), and #206
+  # is a person's (nothing). Nothing is changed on either, and no secret is passed.
+  arm-ours:
+    name: selftest (arm, our app's pull request)
+    needs: lint
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/arm.yml
+    with:
+      bot-paths: CHANGELOG.md
+      dry-run: true
+      pull-request: 202
+  arm-person:
+    name: selftest (arm, a person's pull request)
+    needs: lint
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/arm.yml
+    with:
+      dry-run: true
+      pull-request: 206
+  arm-verdicts:
+    name: selftest (arm, what the dry runs decided)
+    needs: [arm-ours, arm-person]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          OURS: ${{ needs.arm-ours.outputs.verdict }} ${{ needs.arm-ours.outputs.action }}
+          PERSON: ${{ needs.arm-person.outputs.verdict }} ${{ needs.arm-person.outputs.action }}
+        run: |
+          echo "our app's pull request: $OURS; a person's: $PERSON"
+          [ "$OURS" = "arm arm" ] || { echo "our app's pull request should be armed: arm arm"; exit 1; }
+          [ "$PERSON" = "leave none" ] || { echo "a person's pull request should be left: leave none"; exit 1; }
+          echo "==> the arm workflow judged and decided both"
