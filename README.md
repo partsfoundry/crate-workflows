@@ -172,7 +172,7 @@ runs the package build and the door by hand, with no credential, and publishes n
 | falsification sweep | every patch applied with `-p1` must turn its harness red at its own assertion; the form check (every harness carries a patch or a reason, and each patch applies) runs once in `falsify-plan`; a patch applying only at an offset or with fuzz warns (fails under `exact-falsification-patches`), and the replays run in ceil(replayable records / `harnesses-per-shard`) shards, round-robin in file order, which the `falsify` verdict judges together | `proofs / falsify` |
 | kani-reach | dropped: a dispatch-only measurement of nife's reach | |
 | loom interleavings | the tests under `--cfg loom -D warnings` in release mode, when the manifest declares a `loom` dependency of any kind (`helpers/crate_info.py uses-loom`), and skipped otherwise; a crate opts in with `loom` under `[target.'cfg(loom)'.dependencies]`, `cfg(loom)` in its `unexpected_cfgs` list, and its models in `#[cfg(loom)]` tests. A run fails when no Rust file names `loom::model` or no test passes. A model (a `#[test]` whose body names `loom::model`) may carry a `Falsification:` record above it, opt-in; each patch is applied and that one model must fail under `--cfg loom` (`helpers/falsify.py --loom`) | `proofs / loom` |
-| cargo-deny | nife's policy without its exceptions, with git sources allowed on the project's organization only, pinned by `rev` | `check / supply-chain` |
+| cargo-deny | nife's policy without its exceptions, with git sources allowed on the project's organization only, pinned by `rev`. A repository with several committed lockfiles runs the same check over each through `helpers/deny-each-lockfile.sh` (provisional name), which nife calls at a pin. | `check / supply-chain` |
 | vendor-verify, vendor-watch | dropped: no vendored code | |
 | toolchain drift and bump | weekly build on newest stable and beta | `weekly / drift` |
 | MSRV build | the manifest's `rust-version` builds and tests | `weekly / msrv` |
@@ -307,9 +307,10 @@ allowlist the first run is rejected. `.github/ci-job-budgets` is optional; witho
 it every heavy job assumes 20 minutes. `.github/mutants-exempts` is optional; without it one survivor
 fails `mutation / mutation`.
 
-Before the first release, run the stranger test and record its date as `Last run: YYYY-MM-DD` in
-`docs/stranger-test.md` (ruled 2026-11-01 UTC). The scaffold starts at `Last run: none`, and
-`release / gate` and the weekly `stranger cadence` job both fail on it.
+Before the first release, run the stranger test with `script/stranger_run` from
+[nifeos/agent_workflow](https://github.com/nifeos/agent_workflow) and record its date as
+`Last run: YYYY-MM-DD` in `docs/stranger-test.md` (ruled 2026-11-01 UTC). Until then, `release / gate`
+and the weekly `stranger cadence` job both fail.
 
 ## EXAMPLES
 

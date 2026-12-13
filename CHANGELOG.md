@@ -12,11 +12,20 @@ call that lacks a release older than 7 days. Releases up to
   from git with a version. Each finding names the dependency and the manifest, and says to drop
   the git source or publish the dependency first. A rehearsal or a tag-only run prints the same
   findings as warnings and goes on (`helpers/publishable_dependencies.py`, provisional name).
+
+- `helpers/deny-each-lockfile.sh` (provisional name) runs cargo-deny once over every committed
+  `Cargo.lock`, since cargo-deny reads one graph at a time. It takes `--config` (default
+  `deny.toml`), `--skip PREFIX`, `--allow CHECK`, `--version-file` (default `.cargo-deny-version`)
+  and `--list`, and refuses a lockfile with no `Cargo.toml` beside it. No caller's behavior
+  changes: `check.yml` keeps its own single-manifest call.
 - A crate's first publish adds the crate's other crates.io owners with the first-publish token,
   which now carries the `change-owners` scope as well as `publish-new`. The owners are listed
   once, in `helpers/crates-io-owners.txt` (provisional name), and `helpers/crates_io_owners.py`
   (provisional name) adds each one the crate lacks. A rehearsal prints which it would add. Only
   the token door adds owners; trusted publishing never does.
+
+## v19 (2026-12-13)
+
 - `check` takes `mutation-diff-most-shards` (default 8, the figure that was fixed before): the most
   jobs `mutation-diff` splits a diff's mutants over. A large diff over 8 shards of
   `mutation-diff-mutants-per-shard` mutants gets shares above that figure and can pass the
