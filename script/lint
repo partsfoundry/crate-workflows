@@ -87,6 +87,10 @@ sh helpers/settings-main-selftest.sh
 "$py" script/apply-settings --help >/dev/null && echo "apply-settings --help ok"
 echo "ok"
 
+echo "==> deny-each-lockfile selftest"
+sh helpers/deny-each-lockfile-selftest.sh
+echo "ok"
+
 echo "==> the Kani lint shim covers every attribute the harnesses use"
 # check.yml's clippy (--cfg kani) pass compiles harnesses against helpers/kani-lint-shim; an
 # attribute the shim lacks fails that pass in every crate repository that uses it.
