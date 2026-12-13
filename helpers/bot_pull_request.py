@@ -1,0 +1,778 @@
+#!/usr/bin/env python3
+"""Read one bot pull request and say whether it is ours to arm (name provisional).
+
+    python3 helpers/bot_pull_request.py classify --repository OWNER/REPO --pull-request N [--bot-paths TEXT] [--github-output PATH]
+    python3 helpers/bot_pull_request.py --selftest
+
+`classify` needs GH_TOKEN in the environment (any token that reads the repository). `--bot-paths` is
+newline-separated path patterns that this repository's own apps may change; blank lines and lines
+starting with `#` are ignored. Standard output: the first line is `verdict: arm`, `verdict: review`
+or `verdict: leave`; each later line is `- <subject>: <finding>`, one per path, commit or dependency
+judged. With `--github-output PATH`, `verdict=<word>` is also appended to PATH. The exit code is 0
+whatever the verdict, 1 when the pull request, its commits or its file list cannot be read, 2 for
+bad usage or a missing GH_TOKEN.
+
+The rules, which judge provenance and never a name (a dependency that takes one of our names must
+not be armed):
+
+- A pull request whose author is neither Dependabot nor one of our apps is left alone.
+- Our app's pull request is `arm` when our app wrote and committed every commit, every changed path
+  matches a bot path, and each workflow reference a changed workflow file adds names a commit on the
+  default branch of one of our organizations' repositories. Otherwise it is left alone.
+- Dependabot's pull request is `arm` when Dependabot wrote every commit, GitHub committed and signed
+  it, it changes only the files Dependabot changes, and every dependency it adds is ours; at least
+  one must be judged. Otherwise it needs a dependency review.
+- A crates.io version is ours when every owner is one of ours (crates-io-owners.txt) and trusted
+  publishing recorded a run of one of our organizations' repositories, which was our release
+  workflow's caller at a commit on that repository's default branch and called our release workflow.
+- A git source or a workflow reference is ours when it names a commit on the default branch of a
+  repository of one of our organizations.
+- A lock entry whose checksum changed for a version already locked is never ours.
+- An unreadable dependency is never ours.
+"""
+
+import collections
+import fnmatch
+import json
+import os
+import re
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import crates_io_owners  # noqa: E402
+
+DEPENDABOT = 'dependabot[bot]'  # the login Dependabot's pull requests and commits carry
+OWN_APPS = ('nife-smelter[bot]', 'partsfoundry-smelter[bot]')  # the apps that author and commit ours
+OWN_ORGANIZATIONS = ('nifeos', 'partsfoundry')  # owners of the repositories whose commits we trust
+CRATES_IO_SOURCES = ('registry+https://github.com/rust-lang/crates.io-index',
+                     'sparse+https://index.crates.io/')  # the Cargo.lock sources that mean crates.io
+RELEASE_CALLER = '.github/workflows/release.yml'  # the workflow in a crate that calls ours
+RELEASE_WORKFLOW = 'partsfoundry/crate-workflows/.github/workflows/release.yml@'  # ours, up to the ref
+DEPENDABOT_PATHS = ('Cargo.toml', 'Cargo.lock', '*/Cargo.toml', '*/Cargo.lock', '*/*/Cargo.toml',
+                    '*/*/Cargo.lock', '.github/workflows/*.yml',
+                    '.github/workflows/*.yaml')  # the files Dependabot changes for Cargo and Actions
+GITHUB_API = 'https://api.github.com'  # the root every GitHub path is taken from
+CRATES_IO_API = 'https://crates.io/api/v1'  # the root every crates.io path is taken from
+AGENT = 'partsfoundry-crate-workflows bot-pull-request (https://github.com/partsfoundry/crate-workflows)'  # crates.io asks for a contact
+
+
+class ReadError(Exception):
+    """A pull request, a file or a registry answer could not be read."""
+
+
+class NotFound(ReadError):
+    """The server answered 404."""
+
+
+class HttpReader:
+    """All network access, so that the selftest replaces it."""
+
+    def __init__(self, token):
+        self.token = token
+
+    def github(self, path, raw=False):
+        headers = {
+            'Authorization': f'Bearer {self.token}',
+            'X-GitHub-Api-Version': '2022-11-28',
+            'User-Agent': AGENT,
+            'Accept': 'application/vnd.github.raw' if raw else 'application/vnd.github+json',
+        }
+        url = GITHUB_API + path
+        body = self._get(url, headers)
+        return body if raw else self._parse(url, body)
+
+    def crates_io(self, path):
+        time.sleep(1)  # crates.io's crawler policy asks for one request a second
+        url = CRATES_IO_API + path
+        return self._parse(url, self._get(url, {'User-Agent': AGENT}))
+
+    @staticmethod
+    def _parse(url, body):
+        try:
+            return json.loads(body)
+        except ValueError as e:
+            raise ReadError(f'{url}: not JSON: {e}') from None
+
+    @staticmethod
+    def _get(url, headers):
+        request = urllib.request.Request(url, headers=headers)
+        reason = ''
+        for attempt in (1, 2):
+            try:
+                with urllib.request.urlopen(request, timeout=30) as r:
+                    return r.read().decode('utf-8', errors='replace')
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    raise NotFound(f'{url}: 404') from None
+                reason = f'HTTP {e.code}'
+                if not (e.code == 429 or e.code >= 500):
+                    raise ReadError(f'{url}: {reason}') from None
+            except (urllib.error.URLError, OSError) as e:
+                reason = str(e)
+            if attempt == 1:
+                time.sleep(10)
+        raise ReadError(f'{url}: {reason}')
+
+
+def github_pages(reader, path):
+    """Every item of a paged list, reading pages of 100 until one is short."""
+    items = []
+    page = 1
+    while True:
+        got = reader.github(f'{path}?per_page=100&page={page}')
+        items.extend(got)
+        if len(got) < 100:
+            return items
+        page += 1
+
+
+def read_file(reader, repository, path, sha):
+    """A file's text at a commit; a file that is not there reads as the empty string."""
+    try:
+        return reader.github(f'/repos/{repository}/contents/{urllib.parse.quote(path)}?ref={sha}',
+                             raw=True)
+    except NotFound:
+        return ''
+
+
+def read_pull_request(reader, repository, number):
+    base = f'/repos/{repository}'
+    pull = reader.github(f'{base}/pulls/{number}')
+    head_sha = pull['head']['sha']
+    base_sha = pull['base']['sha']
+    merge_base_sha = reader.github(f'{base}/compare/{base_sha}...{head_sha}')['merge_base_commit']['sha']
+    commits = []
+    for c in github_pages(reader, f'{base}/pulls/{number}/commits'):
+        commits.append(((c.get('author') or {}).get('login'),
+                        (c.get('committer') or {}).get('login'),
+                        bool(c['commit']['verification']['verified'])))
+    if len(commits) != pull['commits']:
+        raise ReadError(f'{number}: the API lists {len(commits)} of {pull["commits"]} commits')
+    entries = github_pages(reader, f'{base}/pulls/{number}/files')
+    if len(entries) != pull['changed_files']:
+        raise ReadError(f'{number}: the API lists {len(entries)} of {pull["changed_files"]} files')
+    files = []
+    for e in entries:
+        files.append(e['filename'])
+        if e.get('previous_filename'):
+            files.append(e['previous_filename'])
+    return {'author': pull['user']['login'], 'head_sha': head_sha, 'base_sha': base_sha,
+            'merge_base_sha': merge_base_sha, 'commits': commits, 'files': files}
+
+
+def path_matches(path, pattern):
+    """Segment by segment, so that `*` never crosses a `/`."""
+    path_parts = path.split('/')
+    pattern_parts = pattern.split('/')
+    return len(path_parts) == len(pattern_parts) and all(
+        fnmatch.fnmatchcase(a, b) for a, b in zip(path_parts, pattern_parts))
+
+
+def matches_any(path, patterns):
+    return any(path_matches(path, p) for p in patterns)
+
+
+def lock_packages(text):
+    """The `[[package]]` entries of a Cargo.lock as (name, version, source, checksum) tuples."""
+    try:
+        data = tomllib.loads(text) if text else {}
+    except tomllib.TOMLDecodeError as e:
+        raise ReadError(f'not a Cargo.lock: {e}') from None
+    return {(p['name'], p['version'], p.get('source'), p.get('checksum'))
+            for p in data.get('package', [])}
+
+
+def lock_changes(old_text, new_text):
+    """The entries in the new lock and not in the old, sorted."""
+    changed = lock_packages(new_text) - lock_packages(old_text)
+    return sorted(changed, key=lambda e: tuple('' if x is None else x for x in e))
+
+
+USES = re.compile(r'''^\s*(?:-\s+)?uses:\s*['"]?([^\s'"#]+)''')
+
+
+def workflow_references(text):
+    """Each `uses:` reference in a workflow file, counted."""
+    found = collections.Counter()
+    for line in text.splitlines():
+        m = USES.match(line)
+        if m:
+            found[m.group(1)] += 1
+    return found
+
+
+def reference_changes(old_text, new_text):
+    """The references whose count grew, sorted."""
+    old = workflow_references(old_text)
+    new = workflow_references(new_text)
+    return sorted(r for r in new if new[r] > old[r])
+
+
+def on_default_branch(reader, repository, sha):
+    default = reader.github(f'/repos/{repository}')['default_branch']
+    return reader.github(f'/repos/{repository}/compare/{sha}...{default}')['status'] in (
+        'ahead', 'identical')
+
+
+def check_crate(reader, name, version, owners):
+    wanted = {o.lower() for o in owners}
+    logins = [u['login'] for u in reader.crates_io(f'/crates/{name}/owners').get('users', [])]
+    if not logins:
+        return False, 'no crates.io owners'
+    for login in logins:
+        if login.lower() not in wanted:
+            return False, f'crates.io owner {login} is not ours'
+    answer = reader.crates_io(f'/crates/{name}/{version}')
+    if not isinstance(answer.get('version'), dict):
+        raise ReadError(f'/crates/{name}/{version}: no version object')
+    data = answer['version'].get('trustpub_data')
+    if not isinstance(data, dict):
+        return False, 'not published by trusted publishing'
+    if data.get('provider') != 'github':
+        return False, f'published from {data.get("provider")}'
+    repository = data['repository']
+    run_id = data['run_id']
+    sha = data['sha']
+    if repository.split('/')[0].lower() not in OWN_ORGANIZATIONS:
+        return False, f'published from {repository}, not one of our organizations'
+    run = reader.github(f'/repos/{repository}/actions/runs/{run_id}')
+    if run.get('path') != RELEASE_CALLER:
+        return False, f'published by {run.get("path")}, not {RELEASE_CALLER}'
+    if run.get('head_sha') != sha:
+        return False, f'run {run_id} ran at {run.get("head_sha")}, not {sha}'
+    if not any((w.get('path') or '').startswith(RELEASE_WORKFLOW)
+               for w in run.get('referenced_workflows') or []):
+        return False, f'run {run_id} did not call our release workflow'
+    if not on_default_branch(reader, repository, sha):
+        return False, f"published from {sha}, which is not on {repository}'s default branch"
+    return True, f'owners {", ".join(logins)}; published by {repository} run {run_id} at {sha}'
+
+
+GIT_SOURCE = re.compile(
+    r'^git\+https://github\.com/([^/]+)/([^/?#]+?)(?:\.git)?(?:\?[^#]*)?#([0-9a-f]{40})$')
+
+
+def check_git_source(reader, source):
+    m = GIT_SOURCE.match(source)
+    if not m:
+        return False, f'git source {source} is not a GitHub commit'
+    owner, repo, sha = m.groups()
+    if owner.lower() not in OWN_ORGANIZATIONS:
+        return False, f'git source in {owner}/{repo}, not one of our organizations'
+    if not on_default_branch(reader, f'{owner}/{repo}', sha):
+        return False, f"commit {sha} is not on {owner}/{repo}'s default branch"
+    return True, f"commit {sha} on {owner}/{repo}'s default branch"
+
+
+def check_workflow_reference(reader, reference):
+    if reference.startswith('docker://') or '@' not in reference:
+        return False, 'not a repository reference'
+    target, ref = reference.rsplit('@', 1)
+    parts = target.split('/')
+    if len(parts) < 2:
+        return False, 'not a repository reference'
+    owner, repo = parts[0], parts[1]
+    if owner.lower() not in OWN_ORGANIZATIONS:
+        return False, 'third-party action or workflow'
+    if not re.fullmatch(r'[0-9a-f]{40}', ref):
+        return False, f'ref {ref} is not a commit SHA'
+    if not on_default_branch(reader, f'{owner}/{repo}', ref):
+        return False, f"commit {ref} is not on {owner}/{repo}'s default branch"
+    return True, f"commit {ref} on {owner}/{repo}'s default branch"
+
+
+def judge_references(reader, repository, pull_request, path):
+    """(subject, ours, text) for each workflow reference the file adds."""
+    try:
+        old = read_file(reader, repository, path, pull_request['merge_base_sha'])
+        new = read_file(reader, repository, path, pull_request['head_sha'])
+    except ReadError as e:
+        return [(path, False, f'could not read {path}: {e}')]
+    judged = []
+    for reference in reference_changes(old, new):
+        if reference.startswith('./'):
+            continue
+        try:
+            ours, text = check_workflow_reference(reader, reference)
+        except ReadError as e:
+            ours, text = False, f'could not read its provenance: {e}'
+        judged.append((reference, ours, text))
+    return judged
+
+
+def is_workflow(path):
+    return matches_any(path, ('.github/workflows/*.yml', '.github/workflows/*.yaml'))
+
+
+def check_own_app(reader, repository, pull_request, bot_paths):
+    findings = []
+    failed = False
+    if not bot_paths:
+        failed = True
+        findings.append(('paths', 'this repository lists no paths its own apps may change'))
+    for n, (author, committer, _verified) in enumerate(pull_request['commits'], 1):
+        if author not in OWN_APPS:
+            failed = True
+            findings.append((f'commit {n}', f'authored by {author}, not by our app'))
+        elif committer not in OWN_APPS:
+            failed = True
+            findings.append((f'commit {n}', f'committed by {committer}, not by our app'))
+    inside = []
+    for path in pull_request['files']:
+        if matches_any(path, bot_paths):
+            inside.append(path)
+        else:
+            failed = True
+            findings.append((path, 'outside the paths this repository lets its own apps change'))
+    references = []
+    for path in inside:
+        if is_workflow(path):
+            for subject, ours, text in judge_references(reader, repository, pull_request, path):
+                references.append((subject, text))
+                if not ours:
+                    failed = True
+                    findings.append((subject, text))
+    if failed:
+        return 'leave', findings
+    findings = [(path, 'within the bot paths') for path in inside] + references
+    return 'arm', findings
+
+
+def check_dependabot(reader, repository, pull_request, owners):
+    findings = []
+    failed = False
+    ours_count = 0
+    judged = 0
+    for n, (author, committer, verified) in enumerate(pull_request['commits'], 1):
+        if author != DEPENDABOT:
+            failed = True
+            findings.append((f'commit {n}', f'authored by {author}'))
+        elif committer != 'web-flow':
+            failed = True
+            findings.append((f'commit {n}', f'committed by {committer}, not by GitHub for Dependabot'))
+        elif not verified:
+            failed = True
+            findings.append((f'commit {n}', 'not signed by GitHub'))
+    files = list(dict.fromkeys(pull_request['files']))
+    for path in files:
+        if not matches_any(path, DEPENDABOT_PATHS):
+            failed = True
+            findings.append((path, 'Dependabot does not change this file'))
+    names = [p.split('/')[-1] for p in files]
+    if 'Cargo.lock' not in names:
+        for path in files:
+            if path.split('/')[-1] == 'Cargo.toml':
+                failed = True
+                findings.append((path, 'changed without a Cargo.lock to read the resolved versions from'))
+    for path in files:
+        if path.split('/')[-1] == 'Cargo.lock':
+            try:
+                old = read_file(reader, repository, path, pull_request['merge_base_sha'])
+                new = read_file(reader, repository, path, pull_request['head_sha'])
+                old_keys = {p[:3] for p in lock_packages(old)}
+                changes = lock_changes(old, new)
+            except ReadError as e:
+                failed = True
+                judged += 1
+                findings.append((path, f'could not read {path}: {e}'))
+                continue
+            for name, version, source, _checksum in changes:
+                if source is None:
+                    continue
+                subject = f'{name} {version}'
+                judged += 1
+                if (name, version, source) in old_keys:
+                    ours, text = False, 'checksum changed for a version already locked'
+                else:
+                    try:
+                        if source in CRATES_IO_SOURCES:
+                            ours, text = check_crate(reader, name, version, owners)
+                        elif source.startswith('git+'):
+                            ours, text = check_git_source(reader, source)
+                        else:
+                            ours, text = False, f'source {source} is neither crates.io nor git'
+                    except ReadError as e:
+                        ours, text = False, f'could not read its provenance: {e}'
+                findings.append((subject, text))
+                if ours:
+                    ours_count += 1
+                else:
+                    failed = True
+    for path in files:
+        if is_workflow(path):
+            for subject, ours, text in judge_references(reader, repository, pull_request, path):
+                judged += 1
+                findings.append((subject, text))
+                if ours:
+                    ours_count += 1
+                else:
+                    failed = True
+    if not judged:
+        failed = True
+        findings.append(('dependencies', 'no dependency change found to judge'))
+    return ('arm' if not failed and ours_count else 'review'), findings
+
+
+def classify(reader, repository, pull_request, bot_paths, owners):
+    """(verdict, findings), findings a list of (subject, text)."""
+    author = pull_request['author']
+    if author == DEPENDABOT:
+        return check_dependabot(reader, repository, pull_request, owners)
+    if author in OWN_APPS:
+        return check_own_app(reader, repository, pull_request, bot_paths)
+    return 'leave', [('author', f'{author} is not a bot of ours')]
+
+
+def parse_bot_paths(text):
+    return [line.strip() for line in text.splitlines()
+            if line.strip() and not line.strip().startswith('#')]
+
+
+def main(argv, environ=None):
+    environ = os.environ if environ is None else environ
+    if argv[1:] == ['--selftest']:
+        return selftest()
+    if len(argv) < 2 or argv[1] != 'classify':
+        print(__doc__, file=sys.stderr)
+        return 2
+    options = {}
+    rest = argv[2:]
+    names = ('--repository', '--pull-request', '--bot-paths', '--github-output')
+    while rest:
+        if len(rest) < 2 or rest[0] not in names or rest[0] in options:
+            print(__doc__, file=sys.stderr)
+            return 2
+        options[rest[0]] = rest[1]
+        rest = rest[2:]
+    repository = options.get('--repository', '')
+    number = options.get('--pull-request', '')
+    if '/' not in repository or not number.isdigit():
+        print(__doc__, file=sys.stderr)
+        return 2
+    token = environ.get('GH_TOKEN', '')
+    if not token:
+        print('GH_TOKEN is empty: classify reads the pull request through the GitHub API',
+              file=sys.stderr)
+        return 2
+    reader = HttpReader(token)
+    try:
+        pull_request = read_pull_request(reader, repository, int(number))
+        verdict, findings = classify(reader, repository, pull_request,
+                                     parse_bot_paths(options.get('--bot-paths', '')),
+                                     crates_io_owners.read_owners(crates_io_owners.OWNERS_FILE))
+    except ReadError as e:
+        print(f'bot_pull_request: {e}', file=sys.stderr)
+        return 1
+    print(f'verdict: {verdict}')
+    for subject, text in findings:
+        print(f'- {subject}: {text}')
+    if '--github-output' in options:
+        with open(options['--github-output'], 'a') as f:
+            f.write(f'verdict={verdict}\n')
+    return 0
+
+
+NOT_FOUND = object()  # a fixture answer that raises NotFound
+
+
+class FixtureReader:
+    """Answers from two dicts keyed by the exact path passed, query included."""
+
+    def __init__(self, github, crates_io):
+        self.github_answers = github
+        self.crates_io_answers = crates_io
+
+    def _answer(self, answers, path):
+        if path not in answers:
+            raise ReadError(f'{path}: no fixture')
+        answer = answers[path]
+        if answer is NOT_FOUND:
+            raise NotFound(f'{path}: 404')
+        return answer
+
+    def github(self, path, raw=False):
+        return self._answer(self.github_answers, path)
+
+    def crates_io(self, path):
+        return self._answer(self.crates_io_answers, path)
+
+
+def selftest():
+    here = os.path.dirname(os.path.abspath(__file__))
+    with open(os.path.join(here, '..', 'fixtures', 'bot-pull-request',
+                           'cargo-semver-checks-0.52.0.json')) as f:
+        capture = json.load(f)
+
+    repo = 'partsfoundry/example'
+    workflows = 'partsfoundry/crate-workflows'
+    base_sha, merge_base, head = 'a' * 40, 'b' * 40, 'c' * 40
+    published, caller_pin = 'd' * 40, 'e' * 40
+    pin_old, pin_new = '1' * 40, '2' * 40
+    team = 'github:partsfoundry:crate-maintainers'
+    ours_owners = ['calef', team]
+    registry = CRATES_IO_SOURCES[0]
+    dependabot = (DEPENDABOT, 'web-flow', True)
+    smelter = ('partsfoundry-smelter[bot]', 'partsfoundry-smelter[bot]', True)
+
+    def fail(label, message):
+        print(f'bot_pull_request selftest FAILED at {label}: {message}')
+        sys.exit(1)
+
+    def commit_entry(author, committer, verified):
+        return {'author': None if author is None else {'login': author},
+                'committer': None if committer is None else {'login': committer},
+                'commit': {'verification': {'verified': verified}}}
+
+    def contents_key(path, sha):
+        return f'/repos/{repo}/contents/{path}?ref={sha}'
+
+    def world(author, commits, files, contents=()):
+        g = {}
+        pull = f'/repos/{repo}/pulls/1'
+        g[pull] = {'user': {'login': author}, 'head': {'sha': head}, 'base': {'sha': base_sha},
+                   'commits': len(commits), 'changed_files': len(files)}
+        g[f'/repos/{repo}/compare/{base_sha}...{head}'] = {'merge_base_commit': {'sha': merge_base}}
+        g[f'{pull}/commits?per_page=100&page=1'] = [commit_entry(*c) for c in commits]
+        g[f'{pull}/files?per_page=100&page=1'] = [{'filename': name} for name in files]
+        for path, old, new in contents:
+            g[contents_key(path, merge_base)] = old
+            g[contents_key(path, head)] = new
+        return g
+
+    def on_main(g, repository, sha, status='ahead'):
+        g[f'/repos/{repository}'] = {'default_branch': 'main'}
+        g[f'/repos/{repository}/compare/{sha}...main'] = {'status': status}
+
+    def lock(*packages):
+        out = []
+        for name, version, source, checksum in packages:
+            out.append(f'[[package]]\nname = "{name}"\nversion = "{version}"\n')
+            if source:
+                out[-1] += f'source = "{source}"\n'
+            if checksum:
+                out[-1] += f'checksum = "{checksum}"\n'
+        return '\n'.join(out)
+
+    def crate(name='ours', version='0.2.0', logins=tuple(ours_owners), version_answer=None):
+        g = {}
+        on_main(g, repo, published)
+        g[f'/repos/{repo}/actions/runs/7'] = {
+            'path': RELEASE_CALLER, 'head_sha': published,
+            'referenced_workflows': [{'path': RELEASE_WORKFLOW + caller_pin}]}
+        c = {f'/crates/{name}/owners': {'users': [{'login': x} for x in logins]},
+             f'/crates/{name}/{version}': version_answer or {'version': {'trustpub_data': {
+                 'provider': 'github', 'repository': repo, 'run_id': '7', 'sha': published}}}}
+        return g, c
+
+    workspace = ('example', '0.1.0', None, None)
+    old_lock = lock(workspace, ('ours', '0.1.0', registry, 'aa'))
+    new_lock = lock(workspace, ('ours', '0.2.0', registry, 'bb'))
+    cases = []
+
+    def case(label, verdict, text, github, crates=None, bot_paths=()):
+        cases.append((label, verdict, text, github, crates or {}, list(bot_paths)))
+
+    def dependabot_case(label, verdict, text, commits=None, files=('Cargo.lock',), old=old_lock,
+                        new=new_lock, contents=None, mutate=None, crate_args=None):
+        g, c = crate(**(crate_args or {}))
+        g.update(world(DEPENDABOT, commits or [dependabot], list(files),
+                       contents if contents is not None else [('Cargo.lock', old, new)]))
+        if mutate:
+            mutate(g, c)
+        case(label, verdict, text, g, c)
+
+    def workflow_text(*references):
+        return 'jobs:\n' + ''.join(f'  j{i}:\n    uses: {r}\n' for i, r in enumerate(references))
+
+    check_yml = f'{workflows}/.github/workflows/check.yml'
+    workflow_path = '.github/workflows/ci.yml'
+    default_branch_text = f"on {workflows}'s default branch"
+
+    def workflow_world(author, commits, old, new):
+        g = world(author, commits, [workflow_path], [(workflow_path, old, new)])
+        on_main(g, workflows, pin_new)
+        return g
+
+    # the pull request's authors and our app's rules
+    case('a person\'s pull request', 'leave', 'is not a bot of ours',
+         world('calef', [('calef', 'calef', True)], ['x']))
+    case('our app, CHANGELOG.md', 'arm', 'within the bot paths',
+         world('partsfoundry-smelter[bot]', [smelter], ['CHANGELOG.md']), bot_paths=['CHANGELOG.md'])
+    case('our app, the smelter writes and commits', 'arm', 'within the bot paths',
+         world('partsfoundry-smelter[bot]',
+               [('partsfoundry-smelter[bot]', 'nife-smelter[bot]', True),
+                ('nife-smelter[bot]', 'nife-smelter[bot]', True)], ['CHANGELOG.md']),
+         bot_paths=['CHANGELOG.md'])
+    case('our app, a path outside the bot paths', 'leave', 'outside the paths',
+         world('partsfoundry-smelter[bot]', [smelter], ['src/lib.rs']), bot_paths=['CHANGELOG.md'])
+    case('our app, no bot paths', 'leave', 'lists no paths',
+         world('partsfoundry-smelter[bot]', [smelter], ['CHANGELOG.md']))
+    case('our app, a commit by calef', 'leave', 'authored by calef, not by our app',
+         world('partsfoundry-smelter[bot]', [smelter, ('calef', 'calef', True)], ['CHANGELOG.md']),
+         bot_paths=['CHANGELOG.md'])
+    case('our app, committed by calef', 'leave', 'committed by calef, not by our app',
+         world('partsfoundry-smelter[bot]', [('nife-smelter[bot]', 'calef', True)], ['CHANGELOG.md']),
+         bot_paths=['CHANGELOG.md'])
+    case('our app, a workflow pin to our commit on main', 'arm', default_branch_text,
+         workflow_world('partsfoundry-smelter[bot]', [smelter],
+                        workflow_text(f'{check_yml}@{pin_old}'), workflow_text(f'{check_yml}@{pin_new}')),
+         bot_paths=['.github/workflows/*.yml'])
+    case('our app, a workflow pin to a third-party action', 'leave', 'third-party action or workflow',
+         workflow_world('partsfoundry-smelter[bot]', [smelter],
+                        workflow_text(f'taiki-e/install-action@{pin_old}'),
+                        workflow_text(f'taiki-e/install-action@{pin_new}')),
+         bot_paths=['.github/workflows/*.yml'])
+
+    # Dependabot's crates
+    dependabot_case('Dependabot, our crate', 'arm', f'published by {repo} run 7')
+    dependabot_case('Dependabot, plus a commit by calef', 'review', 'authored by calef',
+                    commits=[dependabot, ('calef', 'web-flow', True)])
+    dependabot_case('Dependabot, committed by calef', 'review',
+                    'committed by calef, not by GitHub for Dependabot',
+                    commits=[dependabot, (DEPENDABOT, 'calef', True)])
+    dependabot_case('Dependabot, an unverified commit', 'review', 'not signed by GitHub',
+                    commits=[dependabot, (DEPENDABOT, 'web-flow', False)])
+    dependabot_case('Dependabot, a checksum changed alone', 'review', 'checksum changed',
+                    old=lock(workspace, ('ours', '0.1.0', registry, 'aa'), ('pinned', '1.0.0', registry, 'aa')),
+                    new=lock(workspace, ('ours', '0.2.0', registry, 'bb'), ('pinned', '1.0.0', registry, 'bb')))
+    dependabot_case('Dependabot, plus src/lib.rs', 'review', 'does not change this file',
+                    files=('Cargo.lock', 'src/lib.rs'))
+    dependabot_case('Dependabot, an extra owner', 'review', 'owner someone is not ours',
+                    crate_args={'logins': ours_owners + ['someone']})
+    dependabot_case('Dependabot, no owners', 'review', 'no crates.io owners',
+                    crate_args={'logins': []})
+    dependabot_case('Dependabot, trustpub_data null', 'review', 'not published by trusted publishing',
+                    crate_args={'version_answer': {'version': {'trustpub_data': None}}})
+    dependabot_case('Dependabot, the cargo-semver-checks capture', 'review',
+                    'published from obi1kenobi/cargo-semver-checks',
+                    old=lock(workspace, ('cargo-semver-checks', '0.51.0', registry, 'aa')),
+                    new=lock(workspace, ('cargo-semver-checks', '0.52.0', registry, 'bb')),
+                    crate_args={'name': 'cargo-semver-checks', 'version': '0.52.0',
+                                'version_answer': capture})
+    dependabot_case('Dependabot, a run of another workflow file', 'review',
+                    'not .github/workflows/release.yml',
+                    mutate=lambda g, c: g[f'/repos/{repo}/actions/runs/7'].update(
+                        path='.github/workflows/publish.yml'))
+    dependabot_case('Dependabot, a run at another commit', 'review', 'ran at',
+                    mutate=lambda g, c: g[f'/repos/{repo}/actions/runs/7'].update(head_sha='f' * 40))
+    dependabot_case('Dependabot, no call to our release workflow', 'review',
+                    'did not call our release workflow',
+                    mutate=lambda g, c: g[f'/repos/{repo}/actions/runs/7'].update(
+                        referenced_workflows=[{'path': 'someone/else/.github/workflows/x.yml@main'}]))
+    dependabot_case('Dependabot, a commit off the default branch', 'review',
+                    f"not on {repo}'s default branch",
+                    mutate=lambda g, c: on_main(g, repo, published, 'diverged'))
+    dependabot_case('Dependabot, the owners unreadable', 'review', 'could not read',
+                    mutate=lambda g, c: c.pop('/crates/ours/owners'))
+    dependabot_case('Dependabot, a new third-party crate', 'review', 'is not ours',
+                    new=lock(workspace, ('ours', '0.2.0', registry, 'bb'), ('theirs', '1.0.0', registry, 'cc')),
+                    mutate=lambda g, c: c.update({'/crates/theirs/owners': {'users': [{'login': 'someone'}]}}))
+    dependabot_case('Dependabot, only a workspace version', 'review', 'no dependency change found',
+                    old=lock(workspace), new=lock(('example', '0.2.0', None, None)))
+    dependabot_case('Dependabot, Cargo.toml without Cargo.lock', 'review', 'without a Cargo.lock',
+                    files=('Cargo.toml',), contents=[])
+
+    # Dependabot's git sources and workflow references
+    git_sha = '9' * 40
+
+    def git_mutate(owner):
+        def mutate(g, c):
+            on_main(g, f'{owner}/example', git_sha)
+        return mutate
+
+    for owner, verdict, text in (('partsfoundry', 'arm', f"on {repo}'s default branch"),
+                                 ('someone', 'review', 'not one of our organizations')):
+        dependabot_case(f'Dependabot, a git source in {owner}/example', verdict, text,
+                        old=lock(workspace),
+                        new=lock(workspace, ('lib', '1.0.0', f'git+https://github.com/{owner}/example#{git_sha}', None)),
+                        mutate=git_mutate(owner))
+
+    def reference_case(label, verdict, text, old, new, old_answer=None):
+        g = world(DEPENDABOT, [dependabot], [workflow_path],
+                  [(workflow_path, old if old_answer is None else old_answer, new)])
+        on_main(g, workflows, pin_new)
+        case(label, verdict, text, g)
+
+    reference_case('Dependabot, a workflow pin to our commit', 'arm', default_branch_text,
+                   workflow_text(f'{check_yml}@{pin_old}'), workflow_text(f'{check_yml}@{pin_new}'))
+    reference_case('Dependabot, a new workflow file', 'arm', default_branch_text,
+                   '', workflow_text(f'{check_yml}@{pin_new}'), old_answer=NOT_FOUND)
+    reference_case('Dependabot, a third-party action', 'review', 'third-party action or workflow',
+                   workflow_text(f'taiki-e/install-action@{pin_old}'),
+                   workflow_text(f'taiki-e/install-action@{pin_new}'))
+    reference_case('Dependabot, a tag instead of a SHA', 'review', 'is not a commit SHA',
+                   workflow_text(f'{check_yml}@v21'), workflow_text(f'{check_yml}@v22'))
+    reference_case('Dependabot, our bump and a third-party action', 'review',
+                   'third-party action or workflow',
+                   workflow_text(f'{check_yml}@{pin_old}', f'taiki-e/install-action@{pin_old}'),
+                   workflow_text(f'{check_yml}@{pin_new}', f'taiki-e/install-action@{pin_new}'))
+
+    # direct assertions first, so that a broken path rule is the first failure
+    direct = [
+        ('path_matches a workflow', path_matches('.github/workflows/ci.yml', '.github/workflows/*.yml'), True),
+        ('path_matches a deeper workflow', path_matches('.github/workflows/sub/ci.yml',
+                                                        '.github/workflows/*.yml'), False),
+        ('path_matches a nested lock', path_matches('crates/a/Cargo.lock', '*/*/Cargo.lock'), True),
+        ('workflow_references', sorted(workflow_references(
+            "a:\n  uses: a/b@c # v1\n- uses: 'a/b@c'\n# uses: x/y@z\n").items()), [('a/b@c', 2)]),
+        ('reference_changes counts', reference_changes('uses: a/b@c\n', 'uses: a/b@c\nuses: a/b@c\n'),
+         ['a/b@c']),
+    ]
+    for label, got, want in direct:
+        if got != want:
+            fail(label, f'expected {want}, got {got}')
+
+    # the reading itself
+    g = world('calef', [('calef', 'calef', True)], ['x'])
+    g[f'/repos/{repo}/pulls/1']['commits'] = 2
+    try:
+        read_pull_request(FixtureReader(g, {}), repo, 1)
+        fail('a short commit list', 'no ReadError')
+    except ReadError as e:
+        if 'lists 1 of 2 commits' not in str(e):
+            fail('a short commit list', str(e))
+    g = world('calef', [('calef', 'calef', True)], ['x'])
+    g[f'/repos/{repo}/pulls/1']['changed_files'] = 3
+    try:
+        read_pull_request(FixtureReader(g, {}), repo, 1)
+        fail('a short file list', 'no ReadError')
+    except ReadError as e:
+        if 'lists 1 of 3 files' not in str(e):
+            fail('a short file list', str(e))
+    g = world('calef', [('calef', 'calef', True)], ['x'])
+    g[f'/repos/{repo}/pulls/1/files?per_page=100&page=1'] = [{'filename': 'new', 'previous_filename': 'old'}]
+    g[f'/repos/{repo}/pulls/1']['changed_files'] = 1
+    got = read_pull_request(FixtureReader(g, {}), repo, 1)['files']
+    if got != ['new', 'old']:
+        fail('a renamed file', f'expected both names, got {got}')
+    g = world('calef', [('calef', 'calef', True)] * 101, ['x'])
+    g[f'/repos/{repo}/pulls/1/commits?per_page=100&page=1'] = [commit_entry('calef', 'calef', True)] * 100
+    g[f'/repos/{repo}/pulls/1/commits?per_page=100&page=2'] = [commit_entry('calef', 'calef', True)]
+    got = len(read_pull_request(FixtureReader(g, {}), repo, 1)['commits'])
+    if got != 101:
+        fail('two pages of commits', f'expected 101, got {got}')
+    checked = len(direct) + 4
+
+    for label, verdict, text, github, crates, bot_paths in cases:
+        reader = FixtureReader(github, crates)
+        try:
+            pull_request = read_pull_request(reader, repo, 1)
+            got_verdict, findings = classify(reader, repo, pull_request, bot_paths, ours_owners)
+        except ReadError as e:
+            fail(label, f'unexpected ReadError: {e}')
+        if got_verdict != verdict:
+            fail(label, f'expected verdict {verdict}, got {got_verdict}: {findings}')
+        if not any(text in f'{s}: {t}' for s, t in findings):
+            fail(label, f'no finding contains {text!r}: {findings}')
+        checked += 1
+    print(f'bot_pull_request selftest: {checked} cases passed')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
