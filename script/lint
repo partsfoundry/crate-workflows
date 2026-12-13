@@ -429,11 +429,11 @@ if "$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" --tag v0 "$f/u
 fi
 echo "ok"
 
-echo "==> actions are pinned to a commit SHA"
+echo "==> actions are pinned to a commit SHA with their version"
 unpinned="$(git grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]' -- .github |
 	grep -vE 'uses:[[:space:]]+\./' |
-	grep -vE 'uses:[[:space:]]+[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$)' || true)"
-[ -z "$unpinned" ] || fail "an action is not pinned to a full SHA:
+	grep -vE 'uses:[[:space:]]+[^@[:space:]]+@[0-9a-f]{40}[[:space:]]+#[[:space:]]+v?[0-9]' || true)"
+[ -z "$unpinned" ] || fail "an action is not pinned to a full SHA with its version in a trailing comment:
 $unpinned"
 echo "ok"
 
