@@ -11,6 +11,11 @@ call that lacks a release older than 7 days. Releases up to
   `[package.metadata.kani] unstable` for `cargo kani list`, so a crate that uses `#[kani::stub]`
   failed to compile while listing. `helpers/kani_shards.py` now passes `-Z <feature>` for each
   feature the table sets to true. The run is unchanged, since `cargo kani` reads the table.
+- `release` refuses, before it tags a real publish, a dependency `cargo publish` cannot package:
+  a normal or build dependency from git or given by a path with no version, and a dev-dependency
+  from git with a version. Each finding names the dependency and the manifest, and says to drop
+  the git source or publish the dependency first. A rehearsal or a tag-only run prints the same
+  findings as warnings and goes on (`helpers/publishable_dependencies.py`, provisional name).
 - The Kani lint shim gains `kani::any_where` and the function form `kani::cover(condition,
   message)`, so a harness that uses either compiles under `clippy (--cfg kani)` instead of failing
   with E0425. The shim's selftest fixture calls both.
