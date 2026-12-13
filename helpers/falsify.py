@@ -459,21 +459,23 @@ def run_bounded(argv, limit, cwd, env=None):
         return None, out or '', time.monotonic() - start, True
 
 
-def live_session_processes(session_id):
-    """The pids of the processes in session `session_id` that have not exited, sorted.
+def live_group_processes(process_group_id):
+    """The pids of the processes in process group `process_group_id` that have not exited, sorted.
 
     A zombie has exited and holds no core or memory, and its parent, which may be a subreaper this
-    program does not own, reaps it in its own time, so it is not counted.
+    program does not own, reaps it in its own time, so it is not counted. `run_bounded` kills the
+    child's process group, so this is the set it must leave empty.
     """
-    out = subprocess.run(['ps', '-e', '-o', 'pid=,sid=,stat='], capture_output=True,
-                         text=True).stdout
+    r = subprocess.run(['ps', '-e', '-o', 'pid=,pgid=,stat='], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError('ps -e -o pid=,pgid=,stat= exited %d: %s' % (r.returncode, r.stderr.strip()))
     pids = []
-    for line in out.splitlines():
+    for line in r.stdout.splitlines():
         fields = line.split()
         if len(fields) != 3:
             continue
-        pid, sid, stat = fields
-        if sid == str(session_id) and not stat.startswith('Z'):
+        pid, pgid, stat = fields
+        if pgid == str(process_group_id) and not stat.startswith('Z'):
             pids.append(int(pid))
     return sorted(pids)
 
@@ -1021,11 +1023,11 @@ fn check_add() {
         leader = out.split()[0]
         deadline = time.monotonic() + 5
         while True:
-            remaining = live_session_processes(int(leader))
+            remaining = live_group_processes(int(leader))
             if not remaining or time.monotonic() > deadline:
                 break
             time.sleep(0.05)
-        expect('no live process with that session id remains', remaining, [])
+        expect('no live process in that process group remains', remaining, [])
         # A child that has exited but is not reaped (a zombie) is not a live process.
         zombie = subprocess.Popen(['sh', '-c', 'exit 0'], start_new_session=True)
         deadline = time.monotonic() + 10
@@ -1037,10 +1039,10 @@ fn check_add() {
                 break
             time.sleep(0.05)
         expect('the unreaped child is a zombie', stat.startswith('Z'), True)
-        expect('a zombie is not a live process of its session', live_session_processes(zombie.pid), [])
+        expect('a zombie is not a live process of its group', live_group_processes(zombie.pid), [])
         running = subprocess.Popen(['sleep', '300'], start_new_session=True)
-        expect('a running child is a live process of its session',
-               live_session_processes(running.pid), [running.pid])
+        expect('a running child is a live process of its group',
+               live_group_processes(running.pid), [running.pid])
         running.kill()
         running.wait()
         zombie.wait()
