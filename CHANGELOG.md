@@ -7,6 +7,13 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- Every `dependabot.yml` the scaffold ships waits 7 days after a release before proposing it, except
+  security updates and, in the github-actions ecosystem, our own `partsfoundry/*` and `nifeos/*`
+  workflows and actions (#220). `helpers/scaffold_fill.py` takes the release tag (`--tag v<N>`, now
+  required), checks the SHA against it when the checkout has the tag, and writes each pin as
+  `@<SHA> # v<N>`; the canary's adoption does the same. This repository's own lint now requires the
+  version comment on every `uses:`; the callers' `check / supply-chain` will once every caller
+  carries it (#222).
 - `arm.yml` (provisional name) acts on the helper's verdict at each pull request event (#209). It
   arms our own bots' pull requests and Dependabot bumps of our own code at the commit it judged,
   and marks every other Dependabot pull request with `dependency-review` (provisional name) and
