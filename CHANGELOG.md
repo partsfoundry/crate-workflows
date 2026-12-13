@@ -7,6 +7,9 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- The Kani lint shim gains `kani::any_where` and the function form `kani::cover(condition,
+  message)`, so a harness that uses either compiles under `clippy (--cfg kani)` instead of failing
+  with E0425. The shim's selftest fixture calls both.
 - A crate's first publish adds the crate's other crates.io owners with the first-publish token,
   which now carries the `change-owners` scope as well as `publish-new`. The owners are listed
   once, in `helpers/crates-io-owners.txt` (provisional name), and `helpers/crates_io_owners.py`
