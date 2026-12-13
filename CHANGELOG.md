@@ -16,6 +16,11 @@ call that lacks a release older than 7 days. Releases up to `v13` are in
   published it through trusted publishing. A git or workflow reference is ours when it names a commit
   on the default branch of a nifeos or partsfoundry repository. The helper needs no secret, and no
   workflow calls it yet.
+- The scaffold's `.githooks` gain `lane-owner`, `pre-commit`, `pre-merge-commit` and `pre-push`
+  (provisional names, the three git ones being git's own). A commit, merge or push in a worktree whose
+  open pull request names another lane owner is refused; nothing happens where `lane.owner` is unset.
+  `commit-msg` is now executable. No workflow changes, so no caller changes; an existing crate
+  repository copies the files to take them up.
 
 ## v22 (2026-12-13)
 
