@@ -7,6 +7,12 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- `helpers/falsify.py` replays for a named architecture: `--architecture ARCH` (default the host's) and
+  `--cargo-kani PATH` (provisional name), the launcher run in place of `cargo kani`. A foreign run
+  replays only the records whose patch declares that architecture, passes `--target <triple> -Z
+  unstable-options`, and fails a record whose replay wrote no Kani output for the triple. A host run
+  is unchanged, and this repository's workflows never pass either option.
+
 - `helpers/orphan_modules.py` takes the `path` of `[lib]` and of every `[[bin]]`, `[[test]]`,
   `[[example]]` and `[[bench]]` in `Cargo.toml` as roots, so their children are no longer reported,
   and `--exemptions FILE` (`<path> <reason>`, wired as `.github/orphan-modules-exemptions`) lists
