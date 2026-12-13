@@ -61,6 +61,7 @@ provisional too.
 """
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -335,13 +336,13 @@ def loom_verdict(out):
     return 'error', 'no test result line could be read'
 
 
-def replay_loom(root, recs, limit):
+def replay_loom(root, recs, limit, targets):
     bad = False
     env = dict(os.environ, RUSTFLAGS='--cfg loom -D warnings')
     for f, line, name, state, path, _rest in recs:
         if state != 'replayable' or not path:
             continue
-        qualified = module_prefix(f, root) + name
+        qualified = module_prefix(f, root, targets) + name
         apply_in = git_apply(root, Path(path), '')
         if apply_in.returncode != 0:
             print(f'falsify: {f.relative_to(root)}:{line}: patch {path} would not apply: '
@@ -369,15 +370,61 @@ def replay_loom(root, recs, limit):
     return bad
 
 
-def module_path(f, root):
-    """The crate-relative module path of a file, for the conventional patch name."""
-    rel = f.relative_to(root / 'src').with_suffix('')
-    parts = list(rel.parts)
-    if parts and parts[-1] == 'mod':
-        parts = parts[:-1]
-    if parts[:1] == ['lib'] or parts[:1] == ['main']:
-        parts = parts[1:]
-    return parts
+LIB_KINDS = ('lib', 'rlib', 'dylib', 'cdylib', 'staticlib', 'proc-macro')
+
+
+def crate_targets(root):
+    """[(name, kind, rel_src_path)] for the package at root/Cargo.toml, from one `cargo metadata`.
+
+    `kind` is `lib` for any library flavor, `bin` for a binary, and the Cargo kind itself for a
+    test, bench, example or build script; `target_of` never chooses those last. The path is
+    relative to root. A manifest with no package of its own gives no targets.
+    """
+    manifest = (Path(root) / 'Cargo.toml').resolve()
+    r = subprocess.run(['cargo', 'metadata', '--no-deps', '--format-version', '1',
+                        '--manifest-path', str(manifest)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f'cargo metadata failed for {manifest}: {r.stderr.strip()}')
+    for package in json.loads(r.stdout)['packages']:
+        if Path(package['manifest_path']).resolve() != manifest:
+            continue
+        out = []
+        for t in package['targets']:
+            kinds = t['kind']
+            kind = 'lib' if any(k in LIB_KINDS for k in kinds) else 'bin' if 'bin' in kinds else kinds[0]
+            out.append((t['name'], kind, os.path.relpath(t['src_path'], Path(root).resolve()).replace(os.sep, '/')))
+        return out
+    return []
+
+
+def target_of(rel, targets):
+    """(target, is_root) for the file `rel` (relative to the crate): the lib or bin target whose
+    source directory is the longest prefix of it, and whether the file is that target's root."""
+    chosen = [t for t in targets if t[1] in ('lib', 'bin')]
+    if rel.endswith('.rs'):
+        for t in chosen:
+            if t[2] == rel:
+                return t, True
+    best = None
+    for t in chosen:
+        d = os.path.dirname(t[2]) + '/'
+        if rel.startswith(d) and (best is None or len(d) > len(os.path.dirname(best[2]) + '/')):
+            best = t
+    return best, False
+
+
+def file_mods(rel, targets):
+    """The module segments a file contributes, from its target's root down: `src/a/b.rs` under a
+    `src/lib.rs` root is `['a', 'b']`; a target's own root, such as `src/console.rs` for a binary,
+    is `[]`, and a trailing `lib`, `mod` or `main` adds none."""
+    target, is_root = target_of(rel, targets)
+    if target is None or is_root:
+        return []
+    tail = rel[len(os.path.dirname(target[2]) + '/'):].split('/')
+    tail[-1] = tail[-1][:-len('.rs')] if tail[-1].endswith('.rs') else tail[-1]
+    if tail[-1] in ('lib', 'mod', 'main'):
+        tail = tail[:-1]
+    return tail
 
 
 def check(root, recs, exact=False):
@@ -434,12 +481,24 @@ def check(root, recs, exact=False):
     return bad
 
 
-def module_prefix(f, root):
-    parts = module_path(f, root)
+def module_prefix(f, root, targets):
+    parts = file_mods(f.relative_to(root).as_posix(), targets)
     return '::'.join(parts) + '::' if parts else ''
 
 
-def replay(root, recs, limit):
+def kani_argv(f, root, targets, qualified):
+    """The `cargo kani` command for one harness. A package of several lib or bin targets names the
+    one the harness sits in, before `--harness`, so two targets that hold a harness of the same
+    name are not both compiled and the filter is not ambiguous."""
+    argv = ['cargo', 'kani']
+    if len([t for t in targets if t[1] in ('lib', 'bin')]) > 1:
+        target, _ = target_of(f.relative_to(root).as_posix(), targets)
+        if target is not None:
+            argv += ['--lib'] if target[1] == 'lib' else ['--bin', target[0]]
+    return argv + ['--harness', qualified, '--exact']
+
+
+def replay(root, recs, limit, targets):
     bad = False
     for f, line, name, state, path, _rest in recs:
         if state != 'replayable' or not path:
@@ -451,8 +510,8 @@ def replay(root, recs, limit):
             bad = True
             continue
         try:
-            qualified = module_prefix(f, root) + name
-            r = subprocess.run(['cargo', 'kani', '--harness', qualified, '--exact'],
+            qualified = module_prefix(f, root, targets) + name
+            r = subprocess.run(kani_argv(f, root, targets, qualified),
                                cwd=root, capture_output=True, text=True, timeout=limit)
             out = r.stdout + r.stderr
             m = VERDICT.search(out)
@@ -542,7 +601,12 @@ def main(argv):
                   file=sys.stderr)
             return 1
         mine = shard_of(recs, k, n)
-        if replay(root, mine, args.limit):
+        try:
+            targets = crate_targets(root)
+        except RuntimeError as e:
+            print(f'falsify: {e}', file=sys.stderr)
+            return 1
+        if replay(root, mine, args.limit, targets):
             print(f'falsify: shard {k} of {n}: a record does not hold; see the findings above',
                   file=sys.stderr)
             return 1
@@ -556,7 +620,12 @@ def main(argv):
         return 0
     bad = check(root, recs, args.exact_patches)
     if not args.check:
-        bad = (replay_loom if args.loom else replay)(root, recs, args.limit) or bad
+        try:
+            targets = crate_targets(root)
+        except RuntimeError as e:
+            print(f'falsify: {e}', file=sys.stderr)
+            return 1
+        bad = (replay_loom if args.loom else replay)(root, recs, args.limit, targets) or bad
     if bad:
         print('falsify: a record does not hold; see the findings above', file=sys.stderr)
         return 1
@@ -591,7 +660,7 @@ fn check_add() {
         expect('one record', len(recs), 1)
         expect('state', recs[0][3], 'replayable')
         expect('path', recs[0][4], 'falsifications/src.lib.check_add.patch')
-        expect('module path', module_path(recs[0][0], root), [])
+        expect('module path', file_mods('src/lib.rs', [('c', 'lib', 'src/lib.rs')]), [])
         expect('conventional matches', bool(CONVENTIONAL.match(recs[0][4])), True)
 
         (root / 'src' / 'lib.rs').write_text(
@@ -615,7 +684,7 @@ fn check_add() {
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
             rec = [r for r in records(root) if r[0] == path]
-            return [module_prefix(r[0], root) + r[2] for r in rec]
+            return [module_prefix(r[0], root, [('c', 'lib', 'src/lib.rs')]) + r[2] for r in rec]
 
         for stale in (root / 'src').rglob('*.rs'):
             stale.unlink()
@@ -643,6 +712,40 @@ fn check_add() {
         expect('sibling after inline module',
                qualified('lib.rs', 'mod v {\n' + proof + '}\n' + proof.replace('h', 'g')),
                ['v::h', 'g'])
+
+        # Targets: a binary root contributes no segment, a lib's files do, the longest directory wins,
+        # and kinds other than lib and bin are never chosen.
+        many = [('c', 'lib', 'src/lib.rs'), ('one', 'bin', 'src/one.rs'),
+                ('two', 'bin', 'src/bin/two/main.rs'), ('t', 'test', 'tests/t.rs')]
+        expect('lib root', file_mods('src/lib.rs', many), [])
+        expect('bin root', file_mods('src/one.rs', many), [])
+        expect('bin root named main in its own directory', file_mods('src/bin/two/main.rs', many), [])
+        expect('file below a bin root directory', file_mods('src/bin/two/util.rs', many), ['util'])
+        expect('file below the lib directory', file_mods('src/a/b.rs', many), ['a', 'b'])
+        expect('mod.rs', file_mods('src/a/mod.rs', many), ['a'])
+        expect('a test target is never chosen', target_of('tests/t.rs', many), (None, False))
+        expect('no target', file_mods('src/x.rs', []), [])
+        expect('the lib is chosen', target_of('src/a.rs', many)[0][0], 'c')
+        expect('the nearer directory wins', target_of('src/bin/two/util.rs', many)[0][0], 'two')
+        k = lambda rel, targets: kani_argv(root / rel, root, targets, 'q')
+        expect('one target: today\'s argv', k('src/lib.rs', many[:1]),
+               ['cargo', 'kani', '--harness', 'q', '--exact'])
+        expect('a lib and a test target are one target', k('src/lib.rs', [many[0], many[3]]),
+               ['cargo', 'kani', '--harness', 'q', '--exact'])
+        expect('several targets, a lib harness', k('src/a.rs', many),
+               ['cargo', 'kani', '--lib', '--harness', 'q', '--exact'])
+        expect('several targets, a bin harness', k('src/one.rs', many),
+               ['cargo', 'kani', '--bin', 'one', '--harness', 'q', '--exact'])
+        (root / 'pkg' / 'src' / 'bin').mkdir(parents=True)
+        (root / 'pkg' / 'Cargo.toml').write_text(
+            '[package]\nname = "pkg"\nversion = "0.1.0"\nedition = "2021"\n'
+            '[[bin]]\nname = "one"\npath = "src/one.rs"\n')
+        (root / 'pkg' / 'src' / 'lib.rs').write_text('')
+        (root / 'pkg' / 'src' / 'one.rs').write_text('fn main() {}\n')
+        expect('crate_targets reads the manifest', sorted(crate_targets(root / 'pkg')),
+               [('one', 'bin', 'src/one.rs'), ('pkg', 'lib', 'src/lib.rs')])
+        for stale in (root / 'pkg').rglob('*.rs'):
+            stale.unlink()
 
         # Sharding: every replayable record lands on exactly one shard, round-robin in file order,
         # and an unfalsifiable record or a record with no patch is on none.
