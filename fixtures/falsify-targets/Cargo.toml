@@ -1,0 +1,28 @@
+[package]
+name = "falsify-targets"
+version = "0.1.0"
+edition = "2024"
+publish = false            # a fixture for the falsify targets selftest, never released
+
+[[bin]]
+name = "one"
+path = "src/one.rs"
+
+[[bin]]
+name = "two"
+path = "src/two.rs"
+
+[lints.rust]
+missing_docs = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+# The model checker sets cfg(kani) and cargo does not know it.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
+
+[dependencies]
+
+# The replay and `cargo kani` itself both read this table where they run: the library's stub
+# harness needs stubbing, and its global assembly item needs --ignore-global-asm (an unstable
+# option, hence unstable-options).
+[package.metadata.kani]
+flags = { ignore-global-asm = true }
+unstable = { stubbing = true, unstable-options = true }

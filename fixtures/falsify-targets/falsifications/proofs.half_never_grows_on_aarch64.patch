@@ -1,0 +1,17 @@
+A halved byte grows instead. Only an aarch64 host compiles the harness.
+
+Architecture: aarch64
+
+diff --git a/src/lib.rs b/src/lib.rs
+index f4403da..829e40c 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -11,7 +11,7 @@ pub fn larger(a: u8, b: u8) -> u8 {
+ 
+ /// A byte halved, rounding down.
+ pub fn half(a: u8) -> u8 {
+-    a / 2
++    a.wrapping_add(1)
+ }
+ 
+ /// A byte limited to 100.

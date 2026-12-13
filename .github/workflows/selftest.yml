@@ -395,6 +395,43 @@ jobs:
       harnesses-per-shard: 2
       kani-shards: 2
 
+  # The falsify replay on a package of several Cargo targets, live: a library with a stub harness,
+  # global assembly and a harness only an aarch64 host compiles, and two binaries that each hold a
+  # harness of one name. proofs.yml is not called, since its proving step does not yet select a
+  # target per harness; the replay is run directly, and the job fails unless the form check passes
+  # and the replay passes with exactly one hostless verdict, the aarch64 harness on this x86_64 runner.
+  falsify-targets:
+    name: selftest (falsify replays each harness in its own target)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      # The same pinned Kani as the falsify shard job in proofs.yml.
+      - name: Install Kani
+        run: |
+          cd "$RUNNER_TEMP"
+          cargo install --locked kani-verifier --version "$(cat "$GITHUB_WORKSPACE/.kani-version")"
+          cargo kani setup
+      - name: form check
+        run: python3 helpers/falsify.py --manifest-path fixtures/falsify-targets/Cargo.toml --check
+      - name: replay
+        run: |
+          python3 helpers/falsify.py --manifest-path fixtures/falsify-targets/Cargo.toml | tee replay.out
+          hostless=$(grep -c '^==> falsify: .*: hostless: ' replay.out || true)
+          if [ "$hostless" != 1 ]; then
+            echo "::error::expected exactly one hostless verdict line, found $hostless"
+            exit 1
+          fi
+          grep -q 'half_never_grows_on_aarch64: hostless: ' replay.out || {
+            echo "::error::the hostless line is not the aarch64 harness"
+            exit 1
+          }
+
   # A reusable workflow's failure cannot be inverted by its caller, so each broken variant runs the
   # script the loom job runs, with the real loom, and passes only when the script is red for the
   # reason under test: a Relaxed store that loom catches, a crate with no model, and a model that
