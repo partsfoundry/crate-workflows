@@ -225,12 +225,17 @@ def records(root):
             if name is None:
                 out.append((f, n + 1, None, '', '', 'no fn follows the harness attribute'))
                 continue
-            comment, start = [], n
+            start = n
+            while start > 0 and lines[start - 1].lstrip().startswith('#['):
+                start -= 1
+            comment = []
             while start > 0 and lines[start - 1].lstrip().startswith('///'):
                 comment.insert(0, lines[start - 1].lstrip()[3:].strip())
                 start -= 1
-            text = ' '.join(comment)
-            m = re.match(r'Falsification:\s*(\w+)[,: ]*(.*)', text)
+            record = next((i for i, c in enumerate(comment) if c.startswith('Falsification:')), None)
+            m = None
+            if record is not None:
+                m = re.match(r'Falsification:\s*(\w+)[,: ]*(.*)', ' '.join(comment[record:]))
             if not m:
                 out.append((f, n + 1, name, '', '',
                             'the comment above the harness carries no "Falsification:" record'))
@@ -673,6 +678,23 @@ fn check_add() {
         expect('loom records', [r[2] for r in loom], ['interleavings::m', 'interleavings::p'])
         expect('loom patch path', loom[0][4], 'falsifications/interleavings.m.patch')
         expect('loom ignores Kani', records(root), [])
+        # A Kani record may follow doc prose and attributes, as a loom record may.
+        for stale in (root / 'src').rglob('*.rs'):
+            stale.unlink()
+        (root / 'src' / 'lib.rs').write_text(
+            '/// **A property.**\n///\n/// Falsification: replayable `falsifications/a.patch`\n'
+            '/// and more words\n#[cfg(kani)]\n#[kani::proof]\nfn a() {}\n\n'
+            '/// Prose only.\n#[kani::proof]\nfn b() {}\n\n'
+            '/// Falsification: unfalsifiable, a reason\n/// continued\n#[kani::proof]\nfn c() {}\n\n'
+            '/// Falsification: replayable `falsifications/d.patch`\n'
+            '/// Falsification: replayable `falsifications/e.patch`\n#[kani::proof]\nfn d() {}\n')
+        kani = records(root)
+        expect('prose and attribute: state', [r[3] for r in kani], ['replayable', '', 'unfalsifiable', 'replayable'])
+        expect('prose and attribute: path', kani[0][4], 'falsifications/a.patch')
+        expect('prose and attribute: later line joined', 'and more words' in kani[0][5], True)
+        expect('prose only has no record', 'no "Falsification:" record' in kani[1][5], True)
+        expect('record line and after, joined with a space', kani[2][5], 'a reason continued')
+        expect('the first record line wins', kani[3][4], 'falsifications/d.patch')
         expect('loom red', loom_verdict('running 1 test\ntest result: FAILED. 0 passed; 1 failed;')[0], 'red')
         expect('loom survivor', loom_verdict('running 1 test\ntest result: ok. 1 passed;')[0], 'survivor')
         expect('loom none selected', loom_verdict('running 0 tests\ntest result: ok. 0 passed;')[0], 'error')
