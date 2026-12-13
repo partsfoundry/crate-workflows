@@ -4,9 +4,8 @@
 # (nifeos/record:notes/held-on-line.md). Its scheduled job is what turns that red green once the
 # target merges, since a crate repository has no merge queue to rerun it.
 
-# calef ruled to keep the hold on the crates ("We should keep the needs-architect hold on the
-# crates"): a semver-breaking API change, or a new dependency, waits for him, and a hold nobody can
-# trigger holds nothing, so the label workflow is what puts the label on.
+# The architect ruled to keep the needs-architect hold on the crates: a semver-breaking API change,
+# or a new dependency, waits for an architect, and a hold nobody can trigger holds nothing, so the label workflow is what puts the label on.
 
 name: architect hold
 
