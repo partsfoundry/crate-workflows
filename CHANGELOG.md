@@ -10,8 +10,8 @@ call that lacks a release older than 7 days. Releases up to `v13` are in
 - `decide` (provisional name), a new subcommand of `helpers/bot_pull_request.py`, turns the
   helper's verdict into what the arm workflow will do: arm, review, disarm or nothing (#207). It
   never arms a head that is not the event's, a pull request whose author is not one of the bots,
-  or a push that anyone but the author sent. It never arms a pull request that carries
-  `dependency-review` (provisional name). No workflow calls it yet.
+  or a push that anyone but the author sent. It disarms, and never arms, a pull request that
+  carries `dependency-review` (provisional name). No workflow calls it yet.
 - `helpers/bot_pull_request.py` (provisional name) reads one bot pull request and says whether it is
   ours to arm, needs a dependency review, or is left alone (#205). Our own app's pull request is ours
   when our app wrote and committed every commit, and every changed path is one the repository lets it
