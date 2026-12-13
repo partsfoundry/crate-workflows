@@ -4,6 +4,9 @@
 
 [default]
 locale = "en-us"
+# signal_traps.py's shebang pattern spells the shells as a regex alternation, `(?:ba|da|k|z)?sh`;
+# typos reads its `ba` as a misspelling.
+extend-ignore-re = ['\(\?:ba\|da\|k\|z\)\?sh']
 
 [files]
 # These files list British forms so that the naming gate can refuse them. Spell-checking the list
