@@ -25,6 +25,9 @@ call that lacks a release older than 7 days. Releases up to
     `crate_targets`, `target_of`, `file_mods`, `run_bounded`, `patch_architectures`,
     `host_architecture` and `ARCHITECTURES` are provisional.
 
+- `helpers/naming_words.toml` maps the British double-l spelling of `labeled` to `labeled`; it had
+  mapped `labeled` to itself, which refused the American form and let the British one pass.
+
 ## v21 (2026-12-13)
 
 - Sharded Kani lists harnesses with the crate's unstable features. Kani 0.68.0 ignores
