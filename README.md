@@ -307,9 +307,10 @@ allowlist the first run is rejected. `.github/ci-job-budgets` is optional; witho
 it every heavy job assumes 20 minutes. `.github/mutants-exempts` is optional; without it one survivor
 fails `mutation / mutation`.
 
-Before the first release, run the stranger test and record its date as `Last run: YYYY-MM-DD` in
-`docs/stranger-test.md` (ruled 2026-11-01 UTC). The scaffold starts at `Last run: none`, and
-`release / gate` and the weekly `stranger cadence` job both fail on it.
+Before the first release, run the stranger test with `script/stranger_run` from
+[nifeos/agent_workflow](https://github.com/nifeos/agent_workflow) and record its date as
+`Last run: YYYY-MM-DD` in `docs/stranger-test.md` (ruled 2026-11-01 UTC). Until then, `release / gate`
+and the weekly `stranger cadence` job both fail.
 
 ## EXAMPLES
 
