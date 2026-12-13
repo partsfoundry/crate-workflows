@@ -26,7 +26,7 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 | `.github/workflows/label.yml` | every pull request push; adds `needs-architect` when a rule fires and removes its own when none does | `label` |
 | `.github/workflows/hold.yml` | pull request, body and label events; every 15 minutes | `hold`, `rerun` |
 | `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
-| `.github/workflows/arm.yml` | every pull request event, through `pull_request_target` | `arm` |
+| `.github/workflows/arm.yml` (provisional name) | every pull request event, through `pull_request_target` | `judge`, `act`, `disarm-after-failure` |
 | `.github/workflows/arm-this-repository.yml` (provisional name) | this repository only: its own pull request events | `arm` |
 
 Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),

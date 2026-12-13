@@ -17,7 +17,8 @@ The required checks still gate the merge. A push sent by anyone but the pull req
 never armed: Dependabot's becomes a review, and our app's is left. Our apps never reopen a pull
 request, so a reopen of theirs is not armed either. A pull request with `dependency-review`
 (provisional name) on is never armed here, and is disarmed at each push; the dependency review arms
-it again, or a person does. A run that fails disarms a bot's pull request.
+it again, or a person does. A run that fails or is cancelled disarms a pull request from Dependabot
+or our app.
 
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
@@ -33,8 +34,9 @@ without it a review fails naming the label.
 - An arm outlives a push by anyone with write access. Between that push and the arm run that judges
   it, the pull request stays armed, and the required checks, which run again on every push, hold
   the merge.
-- When a run fails, it disarms a bot's pull request. If that disarm also fails (the app's secrets
-  are missing), the pull request stays armed until the next push or a rerun judges it.
+- When a run fails or is cancelled, it disarms a pull request from Dependabot or our app. If that
+  disarm also fails (the app's secrets are missing), the pull request stays armed until the next
+  push or a rerun judges it.
 - Our app's commits are unsigned, so `arm.yml` trusts our app's pull request only through the
   sender of its last push. That holds because every app job force-pushes its branch from main. An
   app job that pushes on top of a branch must sign its commits first.

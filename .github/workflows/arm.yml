@@ -215,7 +215,7 @@ jobs:
               fi
               exit 1
             fi
-            echo "armed at $HEAD_SHA with --$methods"
+            echo "armed, or merged at once, at $HEAD_SHA with --$methods"
           elif [ "$ACTION" = "review" ]; then
             if [ "$armed" = "true" ]; then
               gh pr merge "$NUMBER" -R "$r" --disable-auto
@@ -257,12 +257,13 @@ jobs:
             fi
           fi
 
-  # A run that failed says nothing reliable about the head, so a bot's armed pull request is
-  # disarmed: the next push, or a rerun, judges it again. A person's pull request is never touched.
+  # A run that fails or is cancelled says nothing reliable about the head, so a pull request from
+  # Dependabot or our app is disarmed: the next push, or a rerun, judges it again. Nobody else's is
+  # touched.
   disarm-after-failure:
-    name: disarm after a failed run
+    name: disarm after a run that did not finish
     needs: [judge, act]
-    if: ${{ failure() && !inputs.dry-run }}
+    if: ${{ !inputs.dry-run && (failure() || cancelled()) && contains(fromJSON('["dependabot[bot]","nife-smelter[bot]","partsfoundry-smelter[bot]"]'), github.event.pull_request.user.login) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
@@ -293,20 +294,18 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           NUMBER: ${{ github.event.pull_request.number }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
           set -euo pipefail
           if [ -z "$NUMBER" ]; then
             echo "no pull request in this event; nothing to disarm"
             exit 0
           fi
-          if [[ "$AUTHOR" != *"[bot]" ]]; then
-            echo "not a bot's pull request; the run failed and nothing changed"
-            exit 0
-          fi
+          if [ "$AUTHOR" != "dependabot[bot]" ] && [ "$AUTHOR" != "${APP_SLUG}[bot]" ]; then echo "not a pull request arm.yml acts on; the run did not finish and nothing changed"; exit 0; fi
           armed="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.auto_merge != null')"
           if [ "$armed" = "true" ]; then
             gh pr merge "$NUMBER" -R "$GITHUB_REPOSITORY" --disable-auto
-            echo "disarmed: the run failed"
+            echo "disarmed: the run did not finish"
           else
-            echo "not armed; the run failed"
+            echo "not armed; the run did not finish"
           fi
