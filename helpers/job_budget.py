@@ -2,7 +2,8 @@
 """A CI job has a wall-time budget, and nothing may exceed it quietly.
 
     helpers/job_budget.py check <job> <started-epoch>   # the last step of the heavy jobs
-    helpers/job_budget.py lint                          # script/lint: every job carries the check
+    helpers/job_budget.py lint [WORKFLOW...]            # script/lint: every job carries the check
+                                                        # (the workflows default to this template's)
     helpers/job_budget.py --selftest
 
 Ported from nife's helpers/job-budget.py (milestone 721, calef, 2026-10-03 UTC: "I think 20
@@ -202,7 +203,7 @@ def lint_workflow(path, text, ratchet):
     return problems
 
 
-def lint(root="."):
+def lint(root=".", workflows=WORKFLOWS):
     ratchet_text = ""
     try:
         with open(os.path.join(root, RATCHET)) as f:
@@ -211,12 +212,12 @@ def lint(root="."):
         pass
     ratchet, problems = parse_ratchet(ratchet_text)
     seen = set()
-    for wf in WORKFLOWS:
+    for wf in workflows:
         with open(os.path.join(root, wf)) as f:
             text = f.read()
         seen |= set(jobs_of(text))
         problems += lint_workflow(wf, text, ratchet)
-    problems += ["%s: %s names no job in %s" % (RATCHET, j, ", ".join(WORKFLOWS))
+    problems += ["%s: %s names no job in %s" % (RATCHET, j, ", ".join(workflows))
                  for j in ratchet if j not in seen]
     return problems
 
@@ -291,6 +292,21 @@ def selftest():
     expect("timeout missing", len(lint_workflow("f", bad, {})), 1)
     expect("gate with no checkout is exempt from the steps", [p for p in lint_workflow("f", GOOD, {}) if "gate" in p], [])
 
+    # lint() reads the workflows it is given, not only this template's.
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        other = os.path.join(tmp, ".github", "workflows", "other.yml")
+        os.makedirs(os.path.dirname(other))
+        with open(other, "w") as f:
+            f.write(GOOD)
+        expect("other workflow, good", lint(tmp, [".github/workflows/other.yml"]), [])
+        no_budget = GOOD.replace(
+            "      # a trailing comment\n      - name: budget\n        if: always()\n"
+            '        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"\n', "")
+        with open(other, "w") as f:
+            f.write(no_budget)
+        expect("other workflow, no budget step", bool(lint(tmp, [".github/workflows/other.yml"])), True)
+
     print("job-budget selftest: %s" % ("ok" if ok else "FAILED"))
     return 0 if ok else 1
 
@@ -315,8 +331,8 @@ def main(argv):
         print(msg)
         write_summary(argv[2], int(argv[3]), now, ratchet)
         return code
-    if argv[1:] == ["lint"]:
-        problems = lint()
+    if argv[1:2] == ["lint"]:
+        problems = lint(workflows=argv[2:] or WORKFLOWS)
         for p in problems:
             print("job-budget: " + p, file=sys.stderr)
         return 1 if problems else 0
