@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+- `helpers/prose_caps.py` ends a sentence at a blank line and at a stop followed by closing markup
+  (`**`, `)`, `]`, a quote mark), and counts bold as spans outside fenced blocks and code spans. Each
+  change splits a sentence or counts less, so no caller that passes fails afterwards.
+
 - `helpers/mutation_ledger.py` (provisional name) is the triage-ledger survivor model from nife: a
   ledger keyed by crate, function and mutation, with the inflow check, the per-pull-request gate
   and the census check that read it. It is opt-in and called with a settings file; the exempts
