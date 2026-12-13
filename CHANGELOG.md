@@ -7,6 +7,15 @@ call that lacks a release older than 7 days. Releases up to `v13` are in
 
 ## Unreleased
 
+- `helpers/prose_caps.py` leaves table rows out of the bold count: a bold cell label is how a table is
+  laid out, not emphasis. The word count and the cap are unchanged, and the change only counts less, so
+  no caller that passes today fails afterwards.
+
+- `helpers/imperial_units.py` (provisional name) is nife's imperial-quantity check as a fixed check at 0:
+  `python3 helpers/imperial_units.py FILE...` exits 1 and names each quantity it finds, with nife's
+  patterns, idiom and product-designation exclusions. It is opt-in and `check.yml` does not call it,
+  so no caller that passes today fails afterwards.
+
 - `helpers/falsify.py` replays for a named architecture: `--architecture ARCH` (default the host's) and
   `--cargo-kani PATH` (provisional name), the launcher run in place of `cargo kani`. A foreign run
   replays only the records whose patch declares that architecture, passes `--target <triple> -Z
