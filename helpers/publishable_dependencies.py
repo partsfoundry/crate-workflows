@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""List the dependencies `cargo publish` cannot package (provisional name).
+
+    python3 helpers/publishable_dependencies.py refuse MANIFEST
+    python3 helpers/publishable_dependencies.py report MANIFEST
+    python3 helpers/publishable_dependencies.py --selftest
+
+`cargo publish` keeps only a dependency's version requirement, so a dependency that has no version
+to keep, or whose version crates.io cannot resolve, fails the publish. The release workflow's `gate`
+job runs this before `tag`, so the failure comes before a release tag exists and not after it.
+
+THE RULE. Every dependency of the package at MANIFEST is read from `cargo metadata --no-deps`, which
+resolves `dep.workspace = true` and lists optional dependencies and the
+`[target.'cfg(...)'.dependencies]` tables with the rest. A dependency is a finding when:
+
+  - it is a normal or build dependency from git, with or without a version;
+  - it is a normal or build dependency given by a path with no version requirement;
+  - it is a dev-dependency from git with a version requirement.
+
+It is no finding when it is a dev-dependency from git or by path with no version (`cargo publish`
+drops it from the package), a dependency by path with a version (the crate's own dependency order,
+which this helper leaves alone), or a dependency from a registry.
+
+WHY EACH KIND. Measured on cargo 1.100.1 with a dependency that crates.io lacks: a dev-dependency
+with `git` and `version` fails `cargo publish --dry-run` with `no matching package named ...`; one
+with `git` and no `version` is dropped from the package and passes. A git dependency with a version
+that crates.io does have publishes, but it is still a finding: the package then builds against
+crates.io's copy and not the commit the crate was tested with, and the fix is one key.
+
+MODES. `refuse` is for a real publish: each finding prints plain and as an `::error::` workflow
+command, and the exit code is 1. `report` is for a rehearsal or a tag-only run: each finding prints
+plain and as a `::warning::` workflow command, and the exit code is 0, because a rehearsal of a crate
+with `publish = false` stands in for an unpublished sibling on purpose (helpers/unpublished_siblings.py).
+
+EXIT CODES. 0: no finding, or `report` mode. 1: `refuse` mode with a finding. 2: a usage error, or
+a MANIFEST that is not a package (a virtual workspace root names none) or that cargo cannot read.
+"""
+
+import contextlib
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+from unpublished_siblings import git_url
+
+USAGE = ('usage: publishable_dependencies.py refuse MANIFEST\n'
+         '       publishable_dependencies.py report MANIFEST\n'
+         '       publishable_dependencies.py --selftest')
+KIND_ORDER = {None: 0, 'build': 1, 'dev': 2}
+
+
+def metadata(manifest):
+    run = subprocess.run(['cargo', 'metadata', '--no-deps', '--format-version', '1',
+                          '--manifest-path', manifest], capture_output=True, text=True, check=False)
+    if run.returncode:
+        raise RuntimeError(run.stderr.strip() or 'cargo metadata failed')
+    meta = json.loads(run.stdout)
+    here = os.path.realpath(manifest)
+    for p in meta['packages']:
+        if os.path.realpath(p['manifest_path']) == here:
+            return p
+    raise RuntimeError(f'{manifest} is not a package (a virtual workspace root names none)')
+
+
+def findings(package, manifest):
+    """One string per dependency `cargo publish` cannot package, by kind and then by key."""
+    base = os.path.dirname(os.path.realpath(manifest))
+    out = []
+    for dep in package['dependencies']:
+        kind = dep['kind']
+        label = kind or 'normal'
+        key = dep.get('rename') or dep['name']
+        name = dep['name']
+        named = f'`{key}`' if key == name else f'`{key}` (package `{name}`)'
+        where = f" for `{dep['target']}`" if dep.get('target') else ''
+        req = dep['req']
+        versioned = req != '*'
+        source = dep.get('source') or ''
+        text = None
+        if source.startswith('git+'):
+            url, _ = git_url(source)
+            if versioned:
+                text = (f'{manifest}: the {label} dependency {named}{where} comes from git ({url}); '
+                        f'cargo publish keeps only its version, {req}, and resolves it on crates.io. '
+                        f'Remove the git source if crates.io has {name} at {req}, or publish {name} first.')
+            elif kind != 'dev':
+                text = (f'{manifest}: the {label} dependency {named}{where} comes from git ({url}) '
+                        f'with no version, and cargo publish refuses it. '
+                        f'Publish {name} first and name it by version.')
+        elif dep.get('path') and not source and not versioned and kind != 'dev':
+            path = os.path.relpath(dep['path'], base)
+            text = (f'{manifest}: the {label} dependency {named}{where} is a path ({path}) '
+                    f'with no version, and cargo publish refuses it. '
+                    f'Publish {name} first and give it a version beside the path.')
+        if text:
+            out.append((KIND_ORDER[kind], key, text))
+    return [t for _, _, t in sorted(out, key=lambda e: (e[0], e[1]))]
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in ('refuse', 'report'):
+        print(USAGE, file=sys.stderr)
+        return 2
+    mode, manifest = argv
+    try:
+        found = findings(metadata(manifest), manifest)
+    except RuntimeError as e:
+        print(f'publishable_dependencies: {e}', file=sys.stderr)
+        return 2
+    if not found:
+        print(f'==> {manifest}: cargo publish can package every dependency')
+        return 0
+    command = 'error' if mode == 'refuse' else 'warning'
+    for f in found:
+        print(f)
+        print(f'::{command}::{f}')
+    n = len(found)
+    count = '1 dependency' if n == 1 else f'{n} dependencies'
+    if mode == 'refuse':
+        print(f'==> {manifest}: {count} cargo publish cannot package; the release stops before its tag')
+        return 1
+    print(f'==> {manifest}: {count} cargo publish cannot package; a real publish refuses them before its tag')
+    return 0
+
+
+URL = 'https://github.com/partsfoundry/no_such_repository'
+REV = '0123456789abcdef0123456789abcdef01234567'
+GIT = f'git = "{URL}", rev = "{REV}"'
+
+
+def selftest():
+    os.environ['CARGO_NET_OFFLINE'] = 'true'
+
+    def write(root, rel, text):
+        path = os.path.join(root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(text)
+
+    def crate(root, name, deps=''):
+        write(root, f'{name}/src/lib.rs', '')
+        write(root, f'{name}/Cargo.toml',
+              f'[package]\nname = "{name}"\nversion = "0.1.0"\nedition = "2021"\n{deps}\n')
+        return os.path.join(root, name, 'Cargo.toml')
+
+    def run(mode, manifest):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main([mode, manifest])
+        return code, out.getvalue(), err.getvalue()
+
+    def check(case, cond, got):
+        if not cond:
+            raise AssertionError(f'{case}: got {got!r}')
+
+    def lines(out, prefix):
+        return [l for l in out.splitlines() if l.startswith(prefix)]
+
+    with tempfile.TemporaryDirectory() as d:
+        crate(d, 'sibling')
+
+        m = crate(d, 'clean', '[dependencies]\nserde = "1"\n'
+                  'sibling = { path = "../sibling", version = "0.1.0" }\n'
+                  f'[dev-dependencies]\ndev_git = {{ package = "x", {GIT} }}\n'
+                  'dev_path = { package = "sibling", path = "../sibling" }\n')
+        code, out, err = run('refuse', m)
+        check('clean', code == 0 and 'cargo publish can package every dependency' in out
+              and '::' not in out, (code, out, err))
+
+        m = crate(d, 'normal_git', f'[dependencies]\nremote = {{ version = "0.1.0", {GIT} }}\n')
+        code, out, err = run('refuse', m)
+        errors = lines(out, '::error::')
+        check('normal_git', code == 1 and len(errors) == 1 and '`remote`' in errors[0]
+              and 'normal dependency' in errors[0] and m in errors[0]
+              and 'publish remote first' in errors[0], (code, out, err))
+        code, out2, err = run('report', m)
+        warnings = lines(out2, '::warning::')
+        check('normal_git report', code == 0 and len(warnings) == 1
+              and warnings[0][len('::warning::'):] == errors[0][len('::error::'):], (code, out2, err))
+
+        m = crate(d, 'build_git_unversioned', f'[build-dependencies]\nremote = {{ {GIT} }}\n')
+        code, out, err = run('refuse', m)
+        check('build_git_unversioned', code == 1 and 'build dependency' in out
+              and 'with no version' in out, (code, out, err))
+
+        m = crate(d, 'normal_path_unversioned', '[dependencies]\nsibling = { path = "../sibling" }\n')
+        code, out, err = run('refuse', m)
+        check('normal_path_unversioned', code == 1 and 'is a path (../sibling)' in out, (code, out, err))
+
+        m = crate(d, 'dev_git_versioned', f'[dev-dependencies]\nremote = {{ version = "0.1.0", {GIT} }}\n')
+        code, out, err = run('refuse', m)
+        check('dev_git_versioned', code == 1 and 'dev dependency' in out, (code, out, err))
+
+        m = crate(d, 'renamed_target', '[target.\'cfg(unix)\'.dependencies]\n'
+                  f'alias = {{ package = "remote", version = "0.1.0", {GIT} }}\n')
+        code, out, err = run('refuse', m)
+        check('renamed_target', code == 1 and '`alias` (package `remote`) for `cfg(unix)`' in out,
+              (code, out, err))
+
+        root = os.path.join(d, 'inherited')
+        write(root, 'Cargo.toml', '[workspace]\nmembers = ["member"]\nresolver = "2"\n'
+              f'[workspace.dependencies]\nremote = {{ version = "0.1.0", {GIT} }}\n')
+        write(root, 'member/src/lib.rs', '')
+        member = os.path.join(root, 'member', 'Cargo.toml')
+        write(root, 'member/Cargo.toml', '[package]\nname = "member"\nversion = "0.1.0"\n'
+              'edition = "2021"\n[dependencies]\nremote.workspace = true\n')
+        code, out, err = run('refuse', member)
+        errors = lines(out, '::error::')
+        check('inherited', code == 1 and len(errors) == 1 and 'member/Cargo.toml' in errors[0]
+              and member in errors[0], (code, out, err))
+
+        m = crate(d, 'several', f'[dependencies]\nremote = {{ version = "0.1.0", {GIT} }}\n'
+                  'sibling = { path = "../sibling" }\n')
+        code, out, err = run('refuse', m)
+        check('several', code == 1 and len(lines(out, '::error::')) == 2
+              and '2 dependencies cargo publish cannot package' in out, (code, out, err))
+
+        code, out, err = run('refuse', os.path.join(root, 'Cargo.toml'))
+        check('virtual root', code == 2 and 'is not a package' in err, (code, out, err))
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(['x', 'refuse'])
+    check('usage', code == 2, (code, out.getvalue(), err.getvalue()))
+    print('publishable_dependencies selftest: ok')
+    return 0
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--selftest']:
+        sys.exit(selftest())
+    sys.exit(main(sys.argv[1:]))

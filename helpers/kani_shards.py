@@ -11,6 +11,10 @@ shard computes the same assignment from that list and runs its own part with `--
 <name>` once per harness. The run is green only when Kani exits 0 and its closing line says it
 verified exactly as many harnesses as the shard asked for, with no failure.
 
+Kani 0.68.0 reads the manifest's `[package.metadata.kani] unstable` table for a run but not for
+`list`, so `run` passes `-Z <feature>` to `list` for each feature the table sets to true, in the
+table's order. Without it a crate that uses `#[kani::stub]` fails to compile while listing.
+
 `cargo kani list` takes none of the arguments that choose harnesses, so with more than one shard
 `--kani-args` may hold only `--jobs`, `-j` and `--output-format`. Anything else (`--tests`,
 `--workspace`, a feature) could make the run and the list disagree, and is refused. A crate that
@@ -32,6 +36,7 @@ import json
 import shlex
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -67,6 +72,13 @@ def refused_args(args):
         elif not a.startswith(('--jobs=', '--output-format=')):
             return a
     return None
+
+
+def unstable_flags(manifest_text):
+    """['-Z', feature, ...] for each feature `[package.metadata.kani] unstable` sets to true."""
+    table = tomllib.loads(manifest_text)
+    table = table.get('package', {}).get('metadata', {}).get('kani', {}).get('unstable', {})
+    return [a for feature, on in table.items() if on is True for a in ('-Z', feature)]
 
 
 def read_seconds(text, names):
@@ -133,7 +145,9 @@ def run(manifest, shard, n, kani_args, cargo='cargo'):
     root = Path(manifest).resolve().parent
     out = root / 'kani-list.json'
     out.unlink(missing_ok=True)
-    subprocess.run([cargo, 'kani', 'list', '--format', 'json'], cwd=root, check=True)
+    manifest_file = Path(manifest).resolve()
+    flags = unstable_flags(manifest_file.read_text()) if manifest_file.is_file() else []
+    subprocess.run([cargo, 'kani', 'list', *flags, '--format', 'json'], cwd=root, check=True)
     names = listed(out.read_text())
     out.unlink()
     path = root / SECONDS_FILE
@@ -188,6 +202,7 @@ def main(argv):
 FAKE_CARGO = '''#!/usr/bin/env python3
 import os, sys
 if sys.argv[2] == 'list':
+    open('listed.txt', 'w').write(' '.join(sys.argv[1:]))
     open('kani-list.json', 'w').write(open('list.json').read())
     sys.exit(0)
 open('ran.txt', 'a').write(' '.join(sys.argv[1:]) + '\\n')
@@ -270,6 +285,22 @@ def selftest():
         expect('run: the commands', (root / 'ran.txt').read_text().splitlines(),
                ['kani --jobs 2 --exact --harness p::a --harness q::c',
                 'kani --jobs 2 --exact --harness p::b'])
+        expect('run: no manifest, no list flags', (root / 'listed.txt').read_text(),
+               'kani list --format json')
+        manifest = root / 'Cargo.toml'
+        for label, text, want in (
+                ('no table', '[package]\nname = "m"\n', 'kani list --format json'),
+                ('stubbing', '[package.metadata.kani]\nunstable = { stubbing = true }\n',
+                 'kani list -Z stubbing --format json'),
+                ('false', '[package.metadata.kani]\nunstable = { stubbing = false }\n',
+                 'kani list --format json'),
+                ('two features', '[package.metadata.kani.unstable]\nstubbing = true\n'
+                 'function-contracts = true\nghost = false\n',
+                 'kani list -Z stubbing -Z function-contracts --format json')):
+            manifest.write_text(text)
+            go(1)
+            expect(f'run: list flags, {label}', (root / 'listed.txt').read_text(), want)
+        manifest.unlink()
         expect('run: one fewer verified is red', go(1, drift=-1), 1)
         expect('run: a failing Kani is red', go(1, code=1), 1)
         expect('run: a refused argument is red', go(1, args='--tests'), 1)

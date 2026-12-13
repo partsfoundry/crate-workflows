@@ -1,18 +1,19 @@
 # The reusable release workflow: gate on green proofs, tag, publish through an approved environment.
 
 # The caller dispatches it with a version. `gate` refuses unless the check and proof runs for this
-# exact commit are green, so a tag whose proof job is red never gets made. `tag` creates `v<version>`
-# (`<crate>-v<version>` in a repository of several crates, where `manifest-path` names the crate
-# being released and a crate that may not be published releases no further than a tag) and is the
-# only thing in the crate repository that may. A tag that already exists is refused, unless an
-# earlier run made it at this commit and a real publish of a version crates.io lacks finishes that
-# run (helpers/existing_tag.py). `publish` runs last, in the `crates-io`
-# environment (a person approves), holding `id-token: write` and nothing else, and exchanges the
-# OIDC token for a temporary crates.io token through trusted publishing (Fork 6); a crate's first
-# publish, before any trusted publisher can exist, uses the environment's scoped token instead,
-# which the caller passes by name as CRATES_IO_FIRST_PUBLISH_TOKEN.
-# The first publish then adds the crate's other owners,
-# listed once in helpers/crates-io-owners.txt, with the same token.
+# exact commit are green, so a tag whose proof job is red never gets made. On a real publish it also
+# refuses a dependency cargo publish cannot package (a git source, or a path without a version),
+# before a tag exists; a rehearsal lists the same (helpers/publishable_dependencies.py). `tag`
+# creates `v<version>` (`<crate>-v<version>` in a repository of several crates, where
+# `manifest-path` names the crate being released and a crate that may not be published releases no
+# further than a tag) and is the only thing in the crate repository that may. A tag that already
+# exists is refused, unless an earlier run made it at this commit and a real publish of a version
+# crates.io lacks finishes that run (helpers/existing_tag.py). `publish` runs last, in the
+# `crates-io` environment (a person approves), holding `id-token: write` and nothing else, and
+# exchanges the OIDC token for a temporary crates.io token through trusted publishing (Fork 6); a
+# crate's first publish, before any trusted publisher can exist, uses the environment's scoped token
+# instead, which the caller passes by name as CRATES_IO_FIRST_PUBLISH_TOKEN. The first publish then
+# adds the crate's other owners, listed once in helpers/crates-io-owners.txt, with the same token.
 # `dry-run` defaults to true: a rehearsal runs the gate, then `rehearse` (a package build, in no
 # environment and with no secret, so nothing waits for approval) and creates no tag. `publish: false`
 # with `dry-run: false` is tag-only: gate and tag, no publish job.
@@ -122,6 +123,17 @@ jobs:
             echo "$MANIFEST carries publish = false, so it cannot be published; dispatch with publish false to tag it."
             exit 1
           fi
+      # cargo publish keeps only a dependency's version, so a git source or a path without one
+      # fails the publish after the tag exists (helpers/publishable_dependencies.py holds the rule).
+      # A real publish stops here, before `tag`; a rehearsal or a tag-only run lists the same.
+      - name: cargo publish can package every dependency
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          mode=report
+          if [ "$PUBLISH" = true ] && [ "$DRY_RUN" = false ]; then mode=refuse; fi
+          python3 .crate-workflows/helpers/publishable_dependencies.py "$mode" "$MANIFEST"
       # A crate needs a stranger-test run on record before its first release (ruled 2026-11-01
       # UTC). The weekly cadence job is separate and also fails closed on 'Last run: none', so a
       # new repository's weekly run is red until its first stranger run is recorded.
