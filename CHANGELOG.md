@@ -17,6 +17,9 @@ call that lacks a release older than 7 days. Releases up to
   once, in `helpers/crates-io-owners.txt` (provisional name), and `helpers/crates_io_owners.py`
   (provisional name) adds each one the crate lacks. A rehearsal prints which it would add. Only
   the token door adds owners; trusted publishing never does.
+
+## v19 (2026-12-13)
+
 - `check` takes `mutation-diff-most-shards` (default 8, the figure that was fixed before): the most
   jobs `mutation-diff` splits a diff's mutants over. A large diff over 8 shards of
   `mutation-diff-mutants-per-shard` mutants gets shares above that figure and can pass the
