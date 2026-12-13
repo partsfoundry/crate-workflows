@@ -1,0 +1,15 @@
+The clamped sum becomes a product.
+
+diff --git a/src/lib.rs b/src/lib.rs
+index f4403da..46c857c 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -21,7 +21,7 @@ pub fn clamp(a: u8) -> u8 {
+ 
+ /// The sum of two bytes, each limited to 100.
+ pub fn clamped_sum(a: u8, b: u8) -> u16 {
+-    u16::from(clamp(a)) + u16::from(clamp(b))
++    u16::from(clamp(a)) * u16::from(clamp(b))
+ }
+ 
+ #[cfg(kani)]

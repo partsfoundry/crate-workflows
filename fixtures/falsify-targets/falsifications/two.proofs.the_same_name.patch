@@ -1,0 +1,15 @@
+The doubled byte is halved, so the harness fails.
+
+diff --git a/src/two.rs b/src/two.rs
+index d3c7c2d..7c5f4c0 100644
+--- a/src/two.rs
++++ b/src/two.rs
+@@ -2,7 +2,7 @@
+ 
+ /// A byte doubled without overflow.
+ fn widen(a: u8) -> u16 {
+-    u16::from(a) * 2
++    u16::from(a) / 2
+ }
+ 
+ fn main() {

@@ -10,7 +10,10 @@ This is nife's falsification sweep reduced to what a standalone crate carries. K
 only: a crate has no kernel tests or swish checks, and a host-test harness cites its patch the way
 its nife original does when one exists.
 
-A record is the comment run immediately above `#[kani::proof]`. Its first line is
+A record is in the `///` run above `#[kani::proof]`, and may follow doc prose: the reader steps
+up over attribute lines (`#[...]`), then over the run, and the record is the first line of the run
+that starts `Falsification:` and every line after it, joined with one space. A run with no such
+line has no record. The record's first line is
 
     /// Falsification: replayable `falsifications/<module.path>.<harness>.patch`
 
@@ -38,6 +41,30 @@ run whose summary cannot be parsed is an error, which is neither red nor a survi
 fails. A patch that no longer applies is a failure, never a skip: a stale patch is a record that
 lies.
 
+Each harness replays in its own Cargo target. `cargo metadata` gives the package's library and
+binary targets (`crate_targets`); a harness's module path is computed from its target's root, so a
+binary's `src/console.rs` contributes no segment and `src/a.rs` under a library contributes `a`. A
+package of more than one library or binary target replays each harness with `--lib` or `--bin
+<name>` before `--harness`, so two binaries that hold a harness of one name are not ambiguous; a
+package of one target runs `cargo kani --harness <qualified> --exact` as before. The proving step
+(`kani_shards.py`) does not yet choose a target, so it does not take such a package.
+
+A replay runs under `run_bounded`, which starts it in its own session and, past `--limit`, sends
+SIGTERM to the whole process group, then SIGKILL 10 s later, so `cbmc` does not outlive the
+replay. A timeout still fails the record.
+
+A harness only some hosts compile is declared in its patch's prose head, the text before the first
+`diff --git ` line, by one line `Architecture: aarch64` or `Architecture: aarch64, x86_64` naming
+architectures from `ARCHITECTURES` (aarch64, riscv64, x86_64). `--check` fails on a line that is
+malformed, repeated or names another architecture. When a replay gets no verdict line, Kani says
+`Failed to match the following harness`, the patch declares architectures and this host is not one
+of them, the verdict is `hostless` and is not a failure; every other case keeps its verdict.
+
+Kani flags such as `-Z stubbing` or `--ignore-global-asm` are not passed here. A crate that needs
+one sets it in its own manifest, `[package.metadata.kani]` `flags` and `unstable`, and both this
+replay (which runs `cargo kani` in the crate's directory) and `cargo kani` itself read it there. A
+harness's own `#[kani::stub]` attributes are the per-proof part; the table enables them.
+
 `--loom` reads loom models instead, for the loom job. A loom model is a `#[test]` whose body names
 `loom::model`. Its record is opt-in: a model with no `Falsification:` line above it (attributes
 such as `#[should_panic]` may sit between) is not counted, and a crate whose models carry none has
@@ -61,10 +88,14 @@ provisional too.
 """
 
 import argparse
+import json
 import os
+import platform
 import re
+import signal
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 STATES = ('replayable', 'unfalsifiable')
@@ -72,6 +103,45 @@ REASON_MIN = 200
 VERDICT = re.compile(r'(\d+) successfully verified harnesses, (\d+) failures, (\d+) total')
 ATTR = '#[kani::proof]'
 CONVENTIONAL = re.compile(r'^falsifications/[\w.]+\.patch$')
+ARCHITECTURES = ('aarch64', 'riscv64', 'x86_64')
+ARCH_DECL = re.compile(r'^Architecture:[ \t]*(\w+(?:[ \t]*,[ \t]*\w+)*)[ \t]*$')
+NOT_COMPILED = 'Failed to match the following harness'
+
+
+def patch_architectures(text):
+    """The architectures a patch declares in its prose head (the text before its first
+    `diff --git ` line), as a tuple; None when the head has no line starting `Architecture:`.
+
+    The line is `Architecture: aarch64` or `Architecture: aarch64, x86_64`, one line only, every
+    name in ARCHITECTURES. Anything else raises ValueError naming the line.
+    """
+    head = []
+    for line in text.splitlines():
+        if line.startswith('diff --git '):
+            break
+        head.append(line)
+    declared = [l for l in head if l.startswith('Architecture:')]
+    if not declared:
+        return None
+    if len(declared) > 1:
+        raise ValueError(f'the patch head has {len(declared)} Architecture: lines ({declared[1]!r} '
+                         f'is the second); want exactly one')
+    hit = ARCH_DECL.match(declared[0])
+    if hit is None:
+        raise ValueError(f'the Architecture: line {declared[0]!r} is not a comma-separated list of '
+                         f'names from {", ".join(ARCHITECTURES)}')
+    names = tuple(n.strip() for n in hit.group(1).split(','))
+    unknown = [n for n in names if n not in ARCHITECTURES]
+    if unknown:
+        raise ValueError(f'the Architecture: line {declared[0]!r} names {", ".join(unknown)}, '
+                         f'which is not one of {", ".join(ARCHITECTURES)}')
+    return names
+
+
+def host_architecture():
+    """This host's architecture in the names ARCHITECTURES uses."""
+    machine = platform.machine().lower()
+    return {'arm64': 'aarch64', 'amd64': 'x86_64'}.get(machine, machine)
 
 
 def git_apply(root, patch_rel, mode):
@@ -225,12 +295,17 @@ def records(root):
             if name is None:
                 out.append((f, n + 1, None, '', '', 'no fn follows the harness attribute'))
                 continue
-            comment, start = [], n
+            start = n
+            while start > 0 and lines[start - 1].lstrip().startswith('#['):
+                start -= 1
+            comment = []
             while start > 0 and lines[start - 1].lstrip().startswith('///'):
                 comment.insert(0, lines[start - 1].lstrip()[3:].strip())
                 start -= 1
-            text = ' '.join(comment)
-            m = re.match(r'Falsification:\s*(\w+)[,: ]*(.*)', text)
+            record = next((i for i, c in enumerate(comment) if c.startswith('Falsification:')), None)
+            m = None
+            if record is not None:
+                m = re.match(r'Falsification:\s*(\w+)[,: ]*(.*)', ' '.join(comment[record:]))
             if not m:
                 out.append((f, n + 1, name, '', '',
                             'the comment above the harness carries no "Falsification:" record'))
@@ -330,49 +405,131 @@ def loom_verdict(out):
     return 'error', 'no test result line could be read'
 
 
-def replay_loom(root, recs, limit):
+def run_bounded(argv, limit, cwd, env=None):
+    """Run `argv` in `cwd` for at most `limit` seconds, stdout and stderr merged. Returns
+    (returncode, output, elapsed, timed_out); the return code is None when it timed out.
+
+    The whole process group is killed, not the child. `subprocess.run(timeout=...)` kills only the
+    process it started, which is `cargo`; `cbmc` is a grandchild and would go on holding a core and
+    several gigabytes after the replay had moved on. The child therefore starts its own session,
+    and on expiry the group gets SIGTERM, then SIGKILL after 10 s for whatever ignored it.
+    """
+    start = time.monotonic()
+    p = subprocess.Popen(argv, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, errors='replace', start_new_session=True,
+                         env=dict(os.environ, **env) if env else None)
+    try:
+        out, _ = p.communicate(timeout=limit)
+        return p.returncode, out, time.monotonic() - start, False
+    except subprocess.TimeoutExpired:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(p.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                p.wait(timeout=10)
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        try:
+            os.killpg(p.pid, signal.SIGKILL)  # a descendant that outlived the child
+        except ProcessLookupError:
+            pass
+        out, _ = p.communicate()
+        return None, out or '', time.monotonic() - start, True
+
+
+def replay_loom(root, recs, limit, targets):
     bad = False
     env = dict(os.environ, RUSTFLAGS='--cfg loom -D warnings')
     for f, line, name, state, path, _rest in recs:
         if state != 'replayable' or not path:
             continue
-        qualified = module_prefix(f, root) + name
+        qualified = module_prefix(f, root, targets) + name
         apply_in = git_apply(root, Path(path), '')
         if apply_in.returncode != 0:
             print(f'falsify: {f.relative_to(root)}:{line}: patch {path} would not apply: '
                   f'{apply_in.stderr.strip()}', file=sys.stderr)
             bad = True
             continue
+        code, out, _elapsed, timed_out = run_bounded(
+            ['cargo', 'test', '--release', '--lib', qualified, '--', '--exact'], limit, root, env)
         try:
-            r = subprocess.run(['cargo', 'test', '--release', '--lib', qualified, '--', '--exact'],
-                               cwd=root, capture_output=True, text=True, timeout=limit, env=env)
-            verdict, detail = loom_verdict(r.stdout + r.stderr)
-            if verdict == 'red':
-                print(f'==> falsify: {qualified}: red under loom (patch {path})')
-            elif verdict == 'survivor':
-                print(f'falsify: {qualified}: SURVIVOR: {detail} ({path})', file=sys.stderr)
+            if timed_out:
+                print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
+                      file=sys.stderr)
                 bad = True
             else:
-                print(f'falsify: {qualified}: {detail} (exit {r.returncode})', file=sys.stderr)
-                bad = True
-        except subprocess.TimeoutExpired:
-            print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
-                  file=sys.stderr)
-            bad = True
+                verdict, detail = loom_verdict(out)
+                if verdict == 'red':
+                    print(f'==> falsify: {qualified}: red under loom (patch {path})')
+                elif verdict == 'survivor':
+                    print(f'falsify: {qualified}: SURVIVOR: {detail} ({path})', file=sys.stderr)
+                    bad = True
+                else:
+                    print(f'falsify: {qualified}: {detail} (exit {code})', file=sys.stderr)
+                    bad = True
         finally:
             git_apply(root, Path(path), '-R')
     return bad
 
 
-def module_path(f, root):
-    """The crate-relative module path of a file, for the conventional patch name."""
-    rel = f.relative_to(root / 'src').with_suffix('')
-    parts = list(rel.parts)
-    if parts and parts[-1] == 'mod':
-        parts = parts[:-1]
-    if parts[:1] == ['lib'] or parts[:1] == ['main']:
-        parts = parts[1:]
-    return parts
+LIB_KINDS = ('lib', 'rlib', 'dylib', 'cdylib', 'staticlib', 'proc-macro')
+
+
+def crate_targets(root):
+    """[(name, kind, rel_src_path)] for the package at root/Cargo.toml, from one `cargo metadata`.
+
+    `kind` is `lib` for any library flavor, `bin` for a binary, and the Cargo kind itself for a
+    test, bench, example or build script; `target_of` never chooses those last. The path is
+    relative to root. A manifest with no package of its own gives no targets.
+    """
+    manifest = (Path(root) / 'Cargo.toml').resolve()
+    r = subprocess.run(['cargo', 'metadata', '--no-deps', '--format-version', '1',
+                        '--manifest-path', str(manifest)], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError(f'cargo metadata failed for {manifest}: {r.stderr.strip()}')
+    for package in json.loads(r.stdout)['packages']:
+        if Path(package['manifest_path']).resolve() != manifest:
+            continue
+        out = []
+        for t in package['targets']:
+            kinds = t['kind']
+            kind = 'lib' if any(k in LIB_KINDS for k in kinds) else 'bin' if 'bin' in kinds else kinds[0]
+            out.append((t['name'], kind, os.path.relpath(t['src_path'], Path(root).resolve()).replace(os.sep, '/')))
+        return out
+    return []
+
+
+def target_of(rel, targets):
+    """(target, is_root) for the file `rel` (relative to the crate): the lib or bin target whose
+    source directory is the longest prefix of it, and whether the file is that target's root."""
+    chosen = [t for t in targets if t[1] in ('lib', 'bin')]
+    if rel.endswith('.rs'):
+        for t in chosen:
+            if t[2] == rel:
+                return t, True
+    best = None
+    for t in chosen:
+        d = os.path.dirname(t[2]) + '/'
+        if rel.startswith(d) and (best is None or len(d) > len(os.path.dirname(best[2]) + '/')):
+            best = t
+    return best, False
+
+
+def file_mods(rel, targets):
+    """The module segments a file contributes, from its target's root down: `src/a/b.rs` under a
+    `src/lib.rs` root is `['a', 'b']`; a target's own root, such as `src/console.rs` for a binary,
+    is `[]`, and a trailing `lib`, `mod` or `main` adds none."""
+    target, is_root = target_of(rel, targets)
+    if target is None or is_root:
+        return []
+    tail = rel[len(os.path.dirname(target[2]) + '/'):].split('/')
+    tail[-1] = tail[-1][:-len('.rs')] if tail[-1].endswith('.rs') else tail[-1]
+    if tail[-1] in ('lib', 'mod', 'main'):
+        tail = tail[:-1]
+    return tail
 
 
 def check(root, recs, exact=False):
@@ -409,6 +566,11 @@ def check(root, recs, exact=False):
             continue
         if not text.startswith(('diff --git', '///', '/*', '#')) and not re.match(r'^\s*///', text):
             pass  # prose above the first hunk is checked by applying, not by guessing formats
+        try:
+            patch_architectures(text)
+        except ValueError as e:
+            print(f'falsify: {where}: patch {path}: {e}', file=sys.stderr)
+            bad = True
         r = git_apply(root, Path(path), '--check')
         if r.returncode != 0:
             print(f'falsify: {where}: patch {path} no longer applies: {r.stderr.strip()}',
@@ -429,12 +591,24 @@ def check(root, recs, exact=False):
     return bad
 
 
-def module_prefix(f, root):
-    parts = module_path(f, root)
+def module_prefix(f, root, targets):
+    parts = file_mods(f.relative_to(root).as_posix(), targets)
     return '::'.join(parts) + '::' if parts else ''
 
 
-def replay(root, recs, limit):
+def kani_argv(f, root, targets, qualified):
+    """The `cargo kani` command for one harness. A package of several lib or bin targets names the
+    one the harness sits in, before `--harness`, so two targets that hold a harness of the same
+    name are not both compiled and the filter is not ambiguous."""
+    argv = ['cargo', 'kani']
+    if len([t for t in targets if t[1] in ('lib', 'bin')]) > 1:
+        target, _ = target_of(f.relative_to(root).as_posix(), targets)
+        if target is not None:
+            argv += ['--lib'] if target[1] == 'lib' else ['--bin', target[0]]
+    return argv + ['--harness', qualified, '--exact']
+
+
+def replay(root, recs, limit, targets):
     bad = False
     for f, line, name, state, path, _rest in recs:
         if state != 'replayable' or not path:
@@ -445,15 +619,28 @@ def replay(root, recs, limit):
                   f'{apply_in.stderr.strip()}', file=sys.stderr)
             bad = True
             continue
+        qualified = module_prefix(f, root, targets) + name
+        _code, out, _elapsed, timed_out = run_bounded(kani_argv(f, root, targets, qualified), limit, root)
         try:
-            qualified = module_prefix(f, root) + name
-            r = subprocess.run(['cargo', 'kani', '--harness', qualified, '--exact'],
-                               cwd=root, capture_output=True, text=True, timeout=limit)
-            out = r.stdout + r.stderr
             m = VERDICT.search(out)
-            if m is None:
-                print(f'falsify: {qualified}: no Kani verdict line; the run errored', file=sys.stderr)
+            if timed_out:
+                print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
+                      file=sys.stderr)
                 bad = True
+            elif m is None:
+                declared = None
+                if NOT_COMPILED in out:
+                    try:
+                        declared = patch_architectures((root / path).read_text())
+                    except ValueError:
+                        pass  # `--check` reports the malformed line; the run stays an error
+                if declared is not None and host_architecture() not in declared:
+                    print(f'==> falsify: {qualified}: hostless: this host ({host_architecture()}) does '
+                          f'not compile the harness; its patch names {", ".join(declared)}')
+                else:
+                    print(f'falsify: {qualified}: no Kani verdict line; the run errored',
+                          file=sys.stderr)
+                    bad = True
             else:
                 verified, failures, total = (int(g) for g in m.groups())
                 if total == 1 and failures == 1:
@@ -466,10 +653,6 @@ def replay(root, recs, limit):
                     print(f'falsify: {qualified}: ran {total} harnesses ({failures} failures); '
                           f'the patch must turn exactly one red', file=sys.stderr)
                     bad = True
-        except subprocess.TimeoutExpired:
-            print(f'falsify: {qualified}: exceeded {limit}s; raise --limit only with a reason',
-                  file=sys.stderr)
-            bad = True
         finally:
             git_apply(root, Path(path), '-R')
     return bad
@@ -537,7 +720,12 @@ def main(argv):
                   file=sys.stderr)
             return 1
         mine = shard_of(recs, k, n)
-        if replay(root, mine, args.limit):
+        try:
+            targets = crate_targets(root)
+        except RuntimeError as e:
+            print(f'falsify: {e}', file=sys.stderr)
+            return 1
+        if replay(root, mine, args.limit, targets):
             print(f'falsify: shard {k} of {n}: a record does not hold; see the findings above',
                   file=sys.stderr)
             return 1
@@ -551,7 +739,12 @@ def main(argv):
         return 0
     bad = check(root, recs, args.exact_patches)
     if not args.check:
-        bad = (replay_loom if args.loom else replay)(root, recs, args.limit) or bad
+        try:
+            targets = crate_targets(root)
+        except RuntimeError as e:
+            print(f'falsify: {e}', file=sys.stderr)
+            return 1
+        bad = (replay_loom if args.loom else replay)(root, recs, args.limit, targets) or bad
     if bad:
         print('falsify: a record does not hold; see the findings above', file=sys.stderr)
         return 1
@@ -586,7 +779,7 @@ fn check_add() {
         expect('one record', len(recs), 1)
         expect('state', recs[0][3], 'replayable')
         expect('path', recs[0][4], 'falsifications/src.lib.check_add.patch')
-        expect('module path', module_path(recs[0][0], root), [])
+        expect('module path', file_mods('src/lib.rs', [('c', 'lib', 'src/lib.rs')]), [])
         expect('conventional matches', bool(CONVENTIONAL.match(recs[0][4])), True)
 
         (root / 'src' / 'lib.rs').write_text(
@@ -610,7 +803,7 @@ fn check_add() {
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
             rec = [r for r in records(root) if r[0] == path]
-            return [module_prefix(r[0], root) + r[2] for r in rec]
+            return [module_prefix(r[0], root, [('c', 'lib', 'src/lib.rs')]) + r[2] for r in rec]
 
         for stale in (root / 'src').rglob('*.rs'):
             stale.unlink()
@@ -638,6 +831,74 @@ fn check_add() {
         expect('sibling after inline module',
                qualified('lib.rs', 'mod v {\n' + proof + '}\n' + proof.replace('h', 'g')),
                ['v::h', 'g'])
+
+        # Targets: a binary root contributes no segment, a lib's files do, the longest directory wins,
+        # and kinds other than lib and bin are never chosen.
+        many = [('c', 'lib', 'src/lib.rs'), ('one', 'bin', 'src/one.rs'),
+                ('two', 'bin', 'src/bin/two/main.rs'), ('t', 'test', 'tests/t.rs')]
+        expect('lib root', file_mods('src/lib.rs', many), [])
+        expect('bin root', file_mods('src/one.rs', many), [])
+        expect('bin root named main in its own directory', file_mods('src/bin/two/main.rs', many), [])
+        expect('file below a bin root directory', file_mods('src/bin/two/util.rs', many), ['util'])
+        expect('file below the lib directory', file_mods('src/a/b.rs', many), ['a', 'b'])
+        expect('mod.rs', file_mods('src/a/mod.rs', many), ['a'])
+        expect('a test target is never chosen', target_of('tests/t.rs', many), (None, False))
+        expect('no target', file_mods('src/x.rs', []), [])
+        expect('the lib is chosen', target_of('src/a.rs', many)[0][0], 'c')
+        expect('the nearer directory wins', target_of('src/bin/two/util.rs', many)[0][0], 'two')
+        k = lambda rel, targets: kani_argv(root / rel, root, targets, 'q')
+        expect('one target: today\'s argv', k('src/lib.rs', many[:1]),
+               ['cargo', 'kani', '--harness', 'q', '--exact'])
+        expect('a lib and a test target are one target', k('src/lib.rs', [many[0], many[3]]),
+               ['cargo', 'kani', '--harness', 'q', '--exact'])
+        expect('several targets, a lib harness', k('src/a.rs', many),
+               ['cargo', 'kani', '--lib', '--harness', 'q', '--exact'])
+        expect('several targets, a bin harness', k('src/one.rs', many),
+               ['cargo', 'kani', '--bin', 'one', '--harness', 'q', '--exact'])
+        (root / 'pkg' / 'src' / 'bin').mkdir(parents=True)
+        (root / 'pkg' / 'Cargo.toml').write_text(
+            '[package]\nname = "pkg"\nversion = "0.1.0"\nedition = "2021"\n'
+            '[[bin]]\nname = "one"\npath = "src/one.rs"\n')
+        (root / 'pkg' / 'src' / 'lib.rs').write_text('')
+        (root / 'pkg' / 'src' / 'one.rs').write_text('fn main() {}\n')
+        expect('crate_targets reads the manifest', sorted(crate_targets(root / 'pkg')),
+               [('one', 'bin', 'src/one.rs'), ('pkg', 'lib', 'src/lib.rs')])
+        for stale in (root / 'pkg').rglob('*.rs'):
+            stale.unlink()
+
+        # The process group: a timed-out child and its grandchild both die.
+        started = time.monotonic()
+        code, out, elapsed, expired = run_bounded(
+            ['sh', '-c', 'echo $$; sleep 300 & exec sleep 300'], 1, root)
+        expect('a timeout is reported', (code, expired), (None, True))
+        expect('the timeout ends the run promptly', time.monotonic() - started < 30, True)
+        leader = out.split()[0]
+        alive = subprocess.run(['ps', '-e', '-o', 'sid='], capture_output=True, text=True).stdout.split()
+        expect('no process with that session id remains', leader in alive, False)
+        code, out, elapsed, expired = run_bounded(['sh', '-c', 'echo out; echo err >&2; exit 3'], 5, root)
+        expect('output is merged, the exit code kept', (code, sorted(out.split()), expired),
+               (3, ['err', 'out'], False))
+
+        # The hostless verdict's declaration.
+        body = 'diff --git a/src/lib.rs b/src/lib.rs\n'
+        expect('no declaration', patch_architectures('Prose.\n' + body), None)
+        expect('one name', patch_architectures('Architecture: aarch64\n' + body), ('aarch64',))
+        expect('several names', patch_architectures('Why.\nArchitecture: aarch64 , x86_64\n\n' + body),
+               ('aarch64', 'x86_64'))
+        expect('a line after the diff is not read', patch_architectures(body + 'Architecture: sparc\n'), None)
+        for label, bad_text in (('an unknown name', 'Architecture: aarch64, sparc\n'),
+                                ('two lines', 'Architecture: aarch64\nArchitecture: x86_64\n'),
+                                ('no names', 'Architecture:\n'),
+                                ('a trailing comma', 'Architecture: aarch64,\n'),
+                                ('another separator', 'Architecture: aarch64; x86_64\n'),
+                                ('another case', 'Architecture: AArch64\n')):
+            try:
+                patch_architectures(bad_text + body)
+                got = 'accepted'
+            except ValueError as e:
+                got = 'refused' if 'Architecture:' in str(e) else str(e)
+            expect(f'refused: {label}', got, 'refused')
+        expect('host name is one of ours or the platform\'s own', bool(host_architecture()), True)
 
         # Sharding: every replayable record lands on exactly one shard, round-robin in file order,
         # and an unfalsifiable record or a record with no patch is on none.
@@ -673,6 +934,23 @@ fn check_add() {
         expect('loom records', [r[2] for r in loom], ['interleavings::m', 'interleavings::p'])
         expect('loom patch path', loom[0][4], 'falsifications/interleavings.m.patch')
         expect('loom ignores Kani', records(root), [])
+        # A Kani record may follow doc prose and attributes, as a loom record may.
+        for stale in (root / 'src').rglob('*.rs'):
+            stale.unlink()
+        (root / 'src' / 'lib.rs').write_text(
+            '/// **A property.**\n///\n/// Falsification: replayable `falsifications/a.patch`\n'
+            '/// and more words\n#[cfg(kani)]\n#[kani::proof]\nfn a() {}\n\n'
+            '/// Prose only.\n#[kani::proof]\nfn b() {}\n\n'
+            '/// Falsification: unfalsifiable, a reason\n/// continued\n#[kani::proof]\nfn c() {}\n\n'
+            '/// Falsification: replayable `falsifications/d.patch`\n'
+            '/// Falsification: replayable `falsifications/e.patch`\n#[kani::proof]\nfn d() {}\n')
+        kani = records(root)
+        expect('prose and attribute: state', [r[3] for r in kani], ['replayable', '', 'unfalsifiable', 'replayable'])
+        expect('prose and attribute: path', kani[0][4], 'falsifications/a.patch')
+        expect('prose and attribute: later line joined', 'and more words' in kani[0][5], True)
+        expect('prose only has no record', 'no "Falsification:" record' in kani[1][5], True)
+        expect('record line and after, joined with a space', kani[2][5], 'a reason continued')
+        expect('the first record line wins', kani[3][4], 'falsifications/d.patch')
         expect('loom red', loom_verdict('running 1 test\ntest result: FAILED. 0 passed; 1 failed;')[0], 'red')
         expect('loom survivor', loom_verdict('running 1 test\ntest result: ok. 1 passed;')[0], 'survivor')
         expect('loom none selected', loom_verdict('running 0 tests\ntest result: ok. 0 passed;')[0], 'error')

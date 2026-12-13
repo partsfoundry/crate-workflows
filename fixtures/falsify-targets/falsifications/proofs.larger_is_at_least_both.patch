@@ -1,0 +1,15 @@
+The larger of two bytes becomes the smaller.
+
+diff --git a/src/lib.rs b/src/lib.rs
+index f4403da..3f13ec4 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -6,7 +6,7 @@ core::arch::global_asm!(".text");
+ 
+ /// The larger of two bytes.
+ pub fn larger(a: u8, b: u8) -> u8 {
+-    if a > b { a } else { b }
++    if a > b { b } else { a }
+ }
+ 
+ /// A byte halved, rounding down.
