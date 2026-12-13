@@ -5,6 +5,7 @@ its harness red at its own assertion.
     python3 falsify.py [--manifest-path Cargo.toml] [--check] [--loom] [--limit 900]
     python3 falsify.py --plan PER_SHARD     # the Kani shard count for proofs.yml's matrix
     python3 falsify.py --shard K/N          # replay Kani shard K of N only
+    python3 falsify.py --architecture riscv64 --cargo-kani /path/to/cargo-kani   # a foreign run
 
 This is nife's falsification sweep reduced to what a standalone crate carries. Kani harnesses
 only: a crate has no kernel tests or swish checks, and a host-test harness cites its patch the way
@@ -60,6 +61,21 @@ malformed, repeated or names another architecture. When a replay gets no verdict
 `Failed to match the following harness`, the patch declares architectures and this host is not one
 of them, the verdict is `hostless` and is not a failure; every other case keeps its verdict.
 
+A foreign run replays for an architecture other than the host's, `--architecture ARCH` (one of
+`ARCHITECTURES`, default the host's). Stock Kani compiles for the host it runs on, and cargo finds
+a stock `cargo-kani` in `$CARGO_HOME/bin` before `PATH`, so a caller with its own Kani build (one
+that takes `--target`) passes two options: `--architecture`, which adds `--target <triple> -Z
+unstable-options` after `--lib`/`--bin` and before `--harness` (the triple is in `TARGET_TRIPLES`),
+and `--cargo-kani PATH`, the launcher run in place of `cargo kani` and called as `PATH <args>` with
+no `kani` word. `PATH --version` must exit 0 before any replay, or the run exits 1 rather than fall
+back to stock Kani. A foreign run replays only the replayable records whose patch declares that
+architecture and counts the rest in one line, for a host run to replay; `--plan` and `--shard`
+count and split the selected records only, and the form check reads every record. A foreign
+replay that reports a verdict must also have written Kani output for the triple: after the run
+`<target_directory>/kani/<triple>/` must hold a `*.symtab.out` newer than the replay's start, or the
+record fails, since a Kani that ignored `--target` would have compiled for the host. A host run's
+argv and verdicts are unchanged. crate-workflows' own workflows never pass `--architecture`.
+
 Kani flags such as `-Z stubbing` or `--ignore-global-asm` are not passed here. A crate that needs
 one sets it in its own manifest, `[package.metadata.kani]` `flags` and `unstable`, and both this
 replay (which runs `cargo kani` in the crate's directory) and `cargo kani` itself read it there. A
@@ -104,6 +120,9 @@ VERDICT = re.compile(r'(\d+) successfully verified harnesses, (\d+) failures, (\
 ATTR = '#[kani::proof]'
 CONVENTIONAL = re.compile(r'^falsifications/[\w.]+\.patch$')
 ARCHITECTURES = ('aarch64', 'riscv64', 'x86_64')
+TARGET_TRIPLES = {'aarch64': 'aarch64-unknown-linux-gnu', 'riscv64': 'riscv64gc-unknown-linux-gnu',
+                  'x86_64': 'x86_64-unknown-linux-gnu'}
+HOST_LAUNCHER = ('cargo', 'kani')
 ARCH_DECL = re.compile(r'^Architecture:[ \t]*(\w+(?:[ \t]*,[ \t]*\w+)*)[ \t]*$')
 NOT_COMPILED = 'Failed to match the following harness'
 
@@ -481,6 +500,14 @@ LIB_KINDS = ('lib', 'rlib', 'dylib', 'cdylib', 'staticlib', 'proc-macro')
 def crate_targets(root):
     """[(name, kind, rel_src_path)] for the package at root/Cargo.toml, from one `cargo metadata`.
 
+    `crate_layout` returns the same list with the workspace's target directory.
+    """
+    return crate_layout(root)[0]
+
+
+def crate_layout(root):
+    """(targets, target_directory) for the package at root/Cargo.toml, from one `cargo metadata`.
+
     `kind` is `lib` for any library flavor, `bin` for a binary, and the Cargo kind itself for a
     test, bench, example or build script; `target_of` never chooses those last. The path is
     relative to root. A manifest with no package of its own gives no targets.
@@ -490,7 +517,11 @@ def crate_targets(root):
                         '--manifest-path', str(manifest)], capture_output=True, text=True)
     if r.returncode != 0:
         raise RuntimeError(f'cargo metadata failed for {manifest}: {r.stderr.strip()}')
-    for package in json.loads(r.stdout)['packages']:
+    meta = json.loads(r.stdout)
+    if 'target_directory' not in meta:
+        raise RuntimeError(f'cargo metadata for {manifest} has no target_directory')
+    target_directory = meta['target_directory']
+    for package in meta['packages']:
         if Path(package['manifest_path']).resolve() != manifest:
             continue
         out = []
@@ -498,8 +529,8 @@ def crate_targets(root):
             kinds = t['kind']
             kind = 'lib' if any(k in LIB_KINDS for k in kinds) else 'bin' if 'bin' in kinds else kinds[0]
             out.append((t['name'], kind, os.path.relpath(t['src_path'], Path(root).resolve()).replace(os.sep, '/')))
-        return out
-    return []
+        return out, target_directory
+    return [], target_directory
 
 
 def target_of(rel, targets):
@@ -596,19 +627,64 @@ def module_prefix(f, root, targets):
     return '::'.join(parts) + '::' if parts else ''
 
 
-def kani_argv(f, root, targets, qualified):
-    """The `cargo kani` command for one harness. A package of several lib or bin targets names the
+def kani_argv(f, root, targets, qualified, launcher=HOST_LAUNCHER, triple=None):
+    """The Kani command for one harness. A package of several lib or bin targets names the
     one the harness sits in, before `--harness`, so two targets that hold a harness of the same
-    name are not both compiled and the filter is not ambiguous."""
-    argv = ['cargo', 'kani']
+    name are not both compiled and the filter is not ambiguous. A foreign run (a triple) adds
+    `--target <triple> -Z unstable-options` after that; `launcher` replaces `cargo kani`."""
+    argv = list(launcher)
     if len([t for t in targets if t[1] in ('lib', 'bin')]) > 1:
         target, _ = target_of(f.relative_to(root).as_posix(), targets)
         if target is not None:
             argv += ['--lib'] if target[1] == 'lib' else ['--bin', target[0]]
+    if triple is not None:
+        argv += ['--target', triple, '-Z', 'unstable-options']
     return argv + ['--harness', qualified, '--exact']
 
 
-def replay(root, recs, limit, targets):
+def declares(root, path, arch):
+    """True when the patch at root/path declares `arch`; a missing, undeclaring or malformed
+    head does not (`--check` reports the malformed line)."""
+    try:
+        declared = patch_architectures((Path(root) / path).read_text())
+    except (ValueError, OSError):
+        return False
+    return declared is not None and arch in declared
+
+
+def select_records(root, recs, arch, host):
+    """(selected records, how many replayable records were left out). A host run selects every
+    record; a foreign run, only the replayable records whose patch declares `arch`."""
+    if arch == host:
+        return recs, 0
+    chosen = [r for r in recs if r[3] == 'replayable' and r[4] and declares(root, r[4], arch)]
+    return chosen, len(replayable(recs)) - len(chosen)
+
+
+def left_out_line(n, arch, host):
+    return f'==> falsify: {n} record(s) declare no {arch}; a {host} run replays them'
+
+
+def is_hostless(out, declared, arch):
+    """True when Kani did not compile the harness and the patch declares architectures without
+    this run's."""
+    return NOT_COMPILED in out and declared is not None and arch not in declared
+
+
+def wrote_target_output(target_directory, triple, started):
+    """True when `<target_directory>/kani/<triple>/` holds a `*.symtab.out` modified after
+    `started` (seconds since the epoch)."""
+    d = Path(target_directory) / 'kani' / triple
+    if not d.is_dir():
+        return False
+    return any(p.stat().st_mtime > started for p in d.rglob('*.symtab.out'))
+
+
+def replay(root, recs, limit, targets, arch=None, launcher=HOST_LAUNCHER, target_directory=None):
+    host = host_architecture()
+    arch = arch or host
+    foreign = arch != host
+    triple = TARGET_TRIPLES[arch] if foreign else None
     bad = False
     for f, line, name, state, path, _rest in recs:
         if state != 'replayable' or not path:
@@ -620,7 +696,9 @@ def replay(root, recs, limit, targets):
             bad = True
             continue
         qualified = module_prefix(f, root, targets) + name
-        _code, out, _elapsed, timed_out = run_bounded(kani_argv(f, root, targets, qualified), limit, root)
+        started = time.time()
+        _code, out, _elapsed, timed_out = run_bounded(
+            kani_argv(f, root, targets, qualified, launcher, triple), limit, root)
         try:
             m = VERDICT.search(out)
             if timed_out:
@@ -634,13 +712,17 @@ def replay(root, recs, limit, targets):
                         declared = patch_architectures((root / path).read_text())
                     except ValueError:
                         pass  # `--check` reports the malformed line; the run stays an error
-                if declared is not None and host_architecture() not in declared:
-                    print(f'==> falsify: {qualified}: hostless: this host ({host_architecture()}) does '
+                if is_hostless(out, declared, arch):
+                    print(f'==> falsify: {qualified}: hostless: this {"run" if foreign else "host"} ({arch}) does '
                           f'not compile the harness; its patch names {", ".join(declared)}')
                 else:
                     print(f'falsify: {qualified}: no Kani verdict line; the run errored',
                           file=sys.stderr)
                     bad = True
+            elif foreign and not wrote_target_output(target_directory, triple, started):
+                print(f'falsify: {qualified}: no {triple} goto output from this replay; the verdict '
+                      f'above was not {arch}\'s', file=sys.stderr)
+                bad = True
             else:
                 verified, failures, total = (int(g) for g in m.groups())
                 if total == 1 and failures == 1:
@@ -680,6 +762,14 @@ def shard_of(recs, k, n):
     return replayable(recs)[k::n]
 
 
+def launcher_runs(launcher):
+    """True when `<launcher> --version` exits 0."""
+    try:
+        return subprocess.run([*launcher, '--version'], capture_output=True).returncode == 0
+    except OSError:
+        return False
+
+
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--manifest-path', default='Cargo.toml')
@@ -692,6 +782,10 @@ def main(argv):
     ap.add_argument('--plan', type=int, metavar='PER_SHARD',
                     help='print the Kani shard count for PER_SHARD replays a shard')
     ap.add_argument('--shard', metavar='K/N', help='replay Kani shard K of N only, no form check')
+    ap.add_argument('--architecture', choices=ARCHITECTURES, default=host_architecture(),
+                    help='replay for this architecture (default: the host\'s)')
+    ap.add_argument('--cargo-kani', metavar='PATH', default=None,
+                    help='the launcher run in place of `cargo kani`, called as PATH <args> (provisional name)')
     ap.add_argument('--selftest', action='store_true')
     args = ap.parse_args(argv[1:])
     if args.selftest:
@@ -701,12 +795,26 @@ def main(argv):
         print('falsify: --plan and --shard shard the Kani replays; the loom models run in one job',
               file=sys.stderr)
         return 1
+    launcher = HOST_LAUNCHER
+    if args.cargo_kani is not None:
+        launcher = (args.cargo_kani,)
+        if not args.check and args.plan is None and not launcher_runs(launcher):
+            print(f'falsify: --cargo-kani {args.cargo_kani} does not run; refusing to fall back to stock Kani',
+                  file=sys.stderr)
+            return 1
+    host = host_architecture()
+    arch = args.architecture
     recs = loom_records(root) if args.loom else records(root)
+    selected, left_out = recs, 0
+    if not args.loom:
+        selected, left_out = select_records(root, recs, arch, host)
     if args.plan is not None:
         if args.plan < 1:
             print(f'falsify: --plan wants a whole number above zero, got {args.plan}', file=sys.stderr)
             return 1
-        print(shard_count(recs, args.plan))
+        print(shard_count(selected, args.plan))
+        if left_out:
+            print(left_out_line(left_out, arch, host), file=sys.stderr)
         return 0
     if args.shard is not None:
         parsed = parse_shard(args.shard)
@@ -714,18 +822,20 @@ def main(argv):
             print(f'falsify: --shard wants K/N with 0 <= K < N, got {args.shard!r}', file=sys.stderr)
             return 1
         k, n = parsed
-        if n > len(replayable(recs)):
-            print(f'falsify: {n} shards for {len(replayable(recs))} replayable record(s); '
+        if n > len(replayable(selected)):
+            print(f'falsify: {n} shards for {len(replayable(selected))} replayable record(s); '
                   f'a shard would hold none, so the shard count and the records disagree',
                   file=sys.stderr)
             return 1
-        mine = shard_of(recs, k, n)
+        mine = shard_of(selected, k, n)
         try:
-            targets = crate_targets(root)
+            targets, target_directory = crate_layout(root)
         except RuntimeError as e:
             print(f'falsify: {e}', file=sys.stderr)
             return 1
-        if replay(root, mine, args.limit, targets):
+        if left_out:
+            print(left_out_line(left_out, arch, host))
+        if replay(root, mine, args.limit, targets, arch, launcher, target_directory):
             print(f'falsify: shard {k} of {n}: a record does not hold; see the findings above',
                   file=sys.stderr)
             return 1
@@ -740,11 +850,16 @@ def main(argv):
     bad = check(root, recs, args.exact_patches)
     if not args.check:
         try:
-            targets = crate_targets(root)
+            targets, target_directory = crate_layout(root)
         except RuntimeError as e:
             print(f'falsify: {e}', file=sys.stderr)
             return 1
-        bad = (replay_loom if args.loom else replay)(root, recs, args.limit, targets) or bad
+        if args.loom:
+            bad = replay_loom(root, recs, args.limit, targets) or bad
+        else:
+            if left_out:
+                print(left_out_line(left_out, arch, host))
+            bad = replay(root, selected, args.limit, targets, arch, launcher, target_directory) or bad
     if bad:
         print('falsify: a record does not hold; see the findings above', file=sys.stderr)
         return 1
@@ -855,6 +970,15 @@ fn check_add() {
                ['cargo', 'kani', '--lib', '--harness', 'q', '--exact'])
         expect('several targets, a bin harness', k('src/one.rs', many),
                ['cargo', 'kani', '--bin', 'one', '--harness', 'q', '--exact'])
+        l = ('/k/cargo-kani',)
+        rv = 'riscv64gc-unknown-linux-gnu'
+        expect('foreign run, one target', kani_argv(root / 'src/lib.rs', root, many[:1], 'q', l, rv),
+               ['/k/cargo-kani', '--target', rv, '-Z', 'unstable-options', '--harness', 'q', '--exact'])
+        expect('foreign run, several targets', kani_argv(root / 'src/a.rs', root, many, 'q', l, rv),
+               ['/k/cargo-kani', '--lib', '--target', rv, '-Z', 'unstable-options', '--harness', 'q',
+                '--exact'])
+        expect('host run with a launcher has no target', kani_argv(root / 'src/lib.rs', root, many[:1], 'q', l),
+               ['/k/cargo-kani', '--harness', 'q', '--exact'])
         (root / 'pkg' / 'src' / 'bin').mkdir(parents=True)
         (root / 'pkg' / 'Cargo.toml').write_text(
             '[package]\nname = "pkg"\nversion = "0.1.0"\nedition = "2021"\n'
@@ -863,6 +987,9 @@ fn check_add() {
         (root / 'pkg' / 'src' / 'one.rs').write_text('fn main() {}\n')
         expect('crate_targets reads the manifest', sorted(crate_targets(root / 'pkg')),
                [('one', 'bin', 'src/one.rs'), ('pkg', 'lib', 'src/lib.rs')])
+        layout = crate_layout(root / 'pkg')
+        expect('crate_layout keeps the targets', sorted(layout[0]), sorted(crate_targets(root / 'pkg')))
+        expect('crate_layout gives the target directory', Path(layout[1]).is_absolute(), True)
         for stale in (root / 'pkg').rglob('*.rs'):
             stale.unlink()
 
@@ -899,6 +1026,49 @@ fn check_add() {
                 got = 'refused' if 'Architecture:' in str(e) else str(e)
             expect(f'refused: {label}', got, 'refused')
         expect('host name is one of ours or the platform\'s own', bool(host_architecture()), True)
+        expect('every architecture has a triple', sorted(TARGET_TRIPLES), sorted(ARCHITECTURES))
+
+        # A foreign run selects the records whose patch declares its architecture.
+        (root / 'falsifications').mkdir(exist_ok=True)
+        for name, head in (('r', 'Architecture: riscv64\n'), ('x', 'Architecture: x86_64\n'), ('n', '')):
+            (root / 'falsifications' / f'{name}.patch').write_text(head + body)
+        sel = [(root / 'src' / 'lib.rs', i, n, 'replayable', f'falsifications/{n}.patch', '')
+               for i, n in enumerate('rxn')]
+        expect('a foreign run selects the declaring record',
+               [r[2] for r in select_records(root, sel, 'riscv64', 'x86_64')[0]], ['r'])
+        expect('a foreign run counts the rest', select_records(root, sel, 'riscv64', 'x86_64')[1], 2)
+        expect('a host run selects every record',
+               [r[2] for r in select_records(root, sel, 'x86_64', 'x86_64')[0]], ['r', 'x', 'n'])
+        expect('the left-out line', left_out_line(2, 'riscv64', 'x86_64'),
+               '==> falsify: 2 record(s) declare no riscv64; a x86_64 run replays them')
+
+        # The hostless verdict compares the run's architecture.
+        expect('hostless for the run, whatever the host',
+               is_hostless(NOT_COMPILED, ('aarch64',), 'riscv64'), True)
+        expect('not hostless when declared', is_hostless(NOT_COMPILED, ('riscv64',), 'riscv64'), False)
+        expect('not hostless when Kani compiled it', is_hostless('', ('aarch64',), 'riscv64'), False)
+        expect('not hostless with no declaration', is_hostless(NOT_COMPILED, None, 'riscv64'), False)
+
+        # The target check reads one directory.
+        tdir = root / 'tgt'
+        expect('no kani/<triple>/ fails', wrote_target_output(tdir, rv, 0), False)
+        (tdir / 'kani' / rv).mkdir(parents=True)
+        out_file = tdir / 'kani' / rv / 'x.symtab.out'
+        out_file.write_text('')
+        os.utime(out_file, (1000, 1000))
+        expect('an older symtab fails', wrote_target_output(tdir, rv, 2000), False)
+        expect('a newer symtab passes', wrote_target_output(tdir, rv, 500), True)
+
+        # A launcher that does not run stops the run.
+        dud = root / 'dud'
+        dud.write_text('#!/bin/sh\nexit 1\n')
+        dud.chmod(0o755)
+        import contextlib, io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(['falsify.py', '--manifest-path', str(root / 'Cargo.toml'), '--cargo-kani', str(dud)])
+        expect('a launcher that fails --version', (code, err.getvalue().strip()),
+               (1, f'falsify: --cargo-kani {dud} does not run; refusing to fall back to stock Kani'))
 
         # Sharding: every replayable record lands on exactly one shard, round-robin in file order,
         # and an unfalsifiable record or a record with no patch is on none.
