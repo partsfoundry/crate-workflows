@@ -13,45 +13,39 @@ call that lacks a release older than 7 days. Releases up to `v13` are in
   `commit-msg` is now executable. No workflow changes, so no caller changes; an existing crate
   repository copies the files to take them up.
 
+## v22 (2026-12-13)
+
 - `helpers/ratchet.py` (provisional name) is an opt-in engine for a caller's large debt. It reads
   `<measure>`, `<key>` and `<count>` lines and holds them to a baseline that only falls: `check`,
   `bank`, `init`, and `--base REF` so no row is added or raised. Three counters print its input:
   `passive_voice.py --counts`, `helpers/typos_counts.py` and `helpers/in_body_comments.py`
   (provisional names). No workflow or template file calls any of it, so no caller changes.
-
 - `helpers/typos_gate.sh DIR [FILE...]` checks only the given files after the same two refusals. With
   no file it is unchanged, so every existing call behaves as before.
-
 - `helpers/prose_caps.py` leaves table rows out of the bold count: a bold cell label is how a table is
   laid out, not emphasis. The word count and the cap are unchanged, and the change only counts less, so
   no caller that passes today fails afterwards.
-
 - `helpers/imperial_units.py` (provisional name) is nife's imperial-quantity check as a fixed check at 0:
   `python3 helpers/imperial_units.py FILE...` exits 1 and names each quantity it finds, with nife's
   patterns, idiom and product-designation exclusions. It is opt-in and `check.yml` does not call it,
   so no caller that passes today fails afterwards.
-
 - `helpers/falsify.py` replays for a named architecture: `--architecture ARCH` (default the host's) and
   `--cargo-kani PATH` (provisional name), the launcher run in place of `cargo kani`. A foreign run
   replays only the records whose patch declares that architecture, passes `--target <triple> -Z
   unstable-options`, and fails a record whose replay wrote no Kani output for the triple. A host run
   is unchanged, and this repository's workflows never pass either option.
-
 - `helpers/orphan_modules.py` takes the `path` of `[lib]` and of every `[[bin]]`, `[[test]]`,
   `[[example]]` and `[[bench]]` in `Cargo.toml` as roots, so their children are no longer reported,
   and `--exemptions FILE` (`<path> <reason>`, wired as `.github/orphan-modules-exemptions`) lists
   orphans in code another project owns. Roots only grow, and a missing file exempts nothing, so no
   caller that passes fails afterwards.
-
 - `helpers/prose_caps.py` ends a sentence at a blank line and at a stop followed by closing markup
   (`**`, `)`, `]`, a quote mark), and counts bold as spans outside fenced blocks and code spans. Each
   change splits a sentence or counts less, so no caller that passes fails afterwards.
-
 - `helpers/mutation_ledger.py` (provisional name) is the triage-ledger survivor model from nife: a
   ledger keyed by crate, function and mutation, with the inflow check, the per-pull-request gate
   and the census check that read it. It is opt-in and called with a settings file; the exempts
   model (`helpers/mutants_gate.py`) is unchanged and no workflow here calls the new one.
-
 - `helpers/falsify.py` widens for nife's Kani records, and every record that held keeps its verdict.
   - A Kani record may follow its harness's doc prose and attributes, as a loom record already could.
   - Each harness replays in its own Cargo target. A package of several uses `--lib` or `--bin <name>`,
@@ -64,7 +58,6 @@ call that lacks a release older than 7 days. Releases up to `v13` are in
   - `fixtures/falsify-targets` and the selftest job `falsify-targets` exercise all four. The names
     `crate_targets`, `target_of`, `file_mods`, `run_bounded`, `patch_architectures`,
     `host_architecture` and `ARCHITECTURES` are provisional.
-
 - `helpers/naming_words.toml` maps the British double-l spelling of `labeled` to `labeled`; it had
   mapped `labeled` to itself, which refused the American form and let the British one pass.
 
