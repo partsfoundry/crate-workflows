@@ -4,9 +4,10 @@
     python3 file_length.py [--limit 2000] [--exemptions FILE] [PATH...]
     python3 file_length.py --selftest
 
-Every path is judged, comments and blank lines counted, because a reader loads every line. A new
-crate repository starts under the cap, so unlike nife there is no baseline of already-over files;
-a file that needs 2,001 lines is a split.
+Every path is judged, comments and blank lines counted and counted as `wc -l` counts them, by
+newline characters, so a last line with no newline is not counted, because a reader loads every
+line. A new crate repository starts under the cap, so unlike nife there is no baseline of
+already-over files; a file that needs 2,001 lines is a split.
 
 The one exception is code another project owns, which a fork keeps as that project wrote it so its
 fixes can go upstream. The caller's `.github/file-length-exemptions` lists such a file as
@@ -25,7 +26,7 @@ DEFAULT_LIMIT = 2000
 
 
 def over(path, limit):
-    n = len(Path(path).read_text().splitlines())
+    n = Path(path).read_text(encoding='utf-8', errors='replace').count('\n')
     return (n, n > limit)
 
 
@@ -51,6 +52,15 @@ def selftest():
         if got != want:
             ok = False
             print(f'FAIL {label}: got {got!r} want {want!r}', file=sys.stderr)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        unterminated, binary = Path(tmp) / 'unterminated.rs', Path(tmp) / 'binary.rs'
+        unterminated.write_bytes(b'fn a() {}\n' * 10 + b'fn a() {}')
+        binary.write_bytes(b'\xff\n' * 12)
+        expect('a last line with no newline is not counted', findings([str(unterminated)], 10, {}), ([], []))
+        bkey = exemptions_file.normal_path(str(binary))
+        expect('bytes that are not UTF-8 are read, not refused', findings([str(binary)], 10, {}),
+               ([f'{bkey} is 12 lines, over the 10-line cap'], []))
 
     with tempfile.TemporaryDirectory() as tmp:
         short, long_one = Path(tmp) / 'short.rs', Path(tmp) / 'long.rs'
