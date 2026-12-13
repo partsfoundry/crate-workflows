@@ -7,6 +7,15 @@ call that lacks a release older than 7 days. Releases up to `v13` are in
 
 ## Unreleased
 
+- `helpers/ratchet.py` (provisional name) is an opt-in engine for a caller's large debt. It reads
+  `<measure>`, `<key>` and `<count>` lines and holds them to a baseline that only falls: `check`,
+  `bank`, `init`, and `--base REF` so no row is added or raised. Three counters print its input:
+  `passive_voice.py --counts`, `helpers/typos_counts.py` and `helpers/in_body_comments.py`
+  (provisional names). No workflow or template file calls any of it, so no caller changes.
+
+- `helpers/typos_gate.sh DIR [FILE...]` checks only the given files after the same two refusals. With
+  no file it is unchanged, so every existing call behaves as before.
+
 - `helpers/prose_caps.py` leaves table rows out of the bold count: a bold cell label is how a table is
   laid out, not emphasis. The word count and the cap are unchanged, and the change only counts less, so
   no caller that passes today fails afterwards.

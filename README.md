@@ -285,6 +285,14 @@ reads only the crate's own items. Everything else
 nife's labeler watched (the application binary interface (ABI) surface, the spawn protocol, the syscall errors, the decisions
 tree) lives in nife and stays there.
 
+## An opt-in ratchet for a large debt
+
+A crate under the fixed limits never needs this, and `check.yml` does not call it. A caller whose debt is too large to pay at once may hold it with `helpers/ratchet.py`.
+
+It reads `<measure>`, `<key>` and `<count>` lines, tab separated, on standard input. A count above its row, or above 0 with no row, fails. A row above its count fails until `bank` lowers it. With `--base REF`, no row may be added or raised.
+
+Three counters print that format: `passive_voice.py --counts`, `typos_counts.py` and `in_body_comments.py`. Each file's header is its manual.
+
 ## Required checks
 
 The ruleset on `main` requires eleven checks, with branches up to date: the seven `check /` jobs
