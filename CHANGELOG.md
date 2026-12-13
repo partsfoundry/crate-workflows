@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to
 
 ## Unreleased
 
+Nothing yet.
+
+## v21 (2026-12-13)
+
 - Sharded Kani lists harnesses with the crate's unstable features. Kani 0.68.0 ignores
   `[package.metadata.kani] unstable` for `cargo kani list`, so a crate that uses `#[kani::stub]`
   failed to compile while listing. `helpers/kani_shards.py` now passes `-Z <feature>` for each
