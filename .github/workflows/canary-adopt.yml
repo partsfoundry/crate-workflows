@@ -103,7 +103,7 @@ jobs:
           : > "$notes"
           for f in template/scaffold/caller-workflows/*.yml; do
             dest="canary/.github/workflows/$(basename "$f")"
-            sed -e "s/@PINS@/@$sha/" -e "s/@MUTATION_CRON@/$cron/" "$f" > "$RUNNER_TEMP/template.yml"
+            sed -e "s/@PINS@/@$sha # $TAG/" -e "s/@MUTATION_CRON@/$cron/" "$f" > "$RUNNER_TEMP/template.yml"
             python3 tools/helpers/adopt_callers.py "$RUNNER_TEMP/template.yml" "$dest" \
               template/.github/workflows > "$RUNNER_TEMP/merged.yml" 2>> "$notes" ||
               { cat "$notes"; exit 1; }
