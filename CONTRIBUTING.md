@@ -15,7 +15,8 @@ green selftest is not done.
 - A second way to publish. The `release` workflow is the only thing that tags and the only thing
   that publishes, and it refuses to publish unless the check and proof jobs passed on the same
   commit.
-- An unpinned action. Every `uses:` from outside this repository carries a full commit SHA.
+- An unpinned action. Every `uses:` from outside this repository carries a full commit SHA and its
+  version in a trailing comment.
 
 ## Who contributes
 
