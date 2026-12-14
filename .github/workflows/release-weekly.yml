@@ -144,11 +144,16 @@ jobs:
       - name: open the changelog pull request
         if: steps.choose.outputs.tag != ''
         run: |
-          out="$(sh helpers/changelog-pull-request.sh open "$TAG")"
-          printf '%s\n' "$out"
-          case "$out" in
-            skip:*) echo "::error::the release just created is not the newest by the API; no changelog pull request. Dispatch refold: $TAG once it is."; exit 1 ;;
-          esac
+          for try in 1 2 3 4 5 6; do
+            out="$(sh helpers/changelog-pull-request.sh open "$TAG")"
+            printf '%s\n' "$out"
+            case "$out" in
+              skip:*) [ "$try" = 6 ] || sleep 10 ;;
+              *) exit 0 ;;
+            esac
+          done
+          echo "::error::releases/latest still names an older release a minute after $TAG was created; no changelog pull request was opened, and a refold dispatch cannot open one (#244)."
+          exit 1
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           TAG: ${{ steps.choose.outputs.tag }}
