@@ -228,6 +228,7 @@ open_answers() {
 	answer repos/o/r/releases/latest "$latest_v24"
 	answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
 	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$released"
+	answer "$pulls_v24" '[]'
 }
 
 # open_clone: a fresh clone of origin, at whatever main is now.
@@ -256,9 +257,8 @@ open_run() {
 	fi
 }
 
-# There is no `pr-list-head-changelog-v24` answer, so the stand-in applies the filter to `[]`, and
-# `.[0].number` prints `null`. The helper must read `null`, like an empty answer, as no open pull
-# request and create one.
+# The pulls path answers `[]`, so `.[0].number // empty` prints nothing: the helper must read that
+# as no open pull request and create one.
 open_answers
 open_run 'open: the first open' 0
 if [ "$(grep -c '^pr create ' "$answer_dir/calls" 2>/dev/null || true)" != 1 ] ||
@@ -311,7 +311,7 @@ git -C "$seed" push -q origin main
 moved="$(git -C "$origin" rev-parse main)"
 
 open_answers
-answer pr-list-head-changelog-v24 '[{"number":238}]'
+answer "$pulls_v24" '[{"number":238}]'
 open_run 'open: cut again after main moved' 0 "$clone"
 if [ "$(printf '%s\n' "$out" | tail -n 1)" != 'updated pull request 238: cut again from main' ]; then
 	fails 'open: cut again after main moved'
@@ -341,13 +341,49 @@ if [ "$(git -C "$origin" show changelog-v24:CHANGELOG.md)" != "$want" ]; then
 fi
 
 open_answers
-answer pr-list-base '[{"number":230,"headRefName":"changelog-v23"},{"number":238,"headRefName":"changelog-v24"}]'
-open_run 'open: an older stale fold is closed' 0
+answer pr-list-base '[{"number":230,"headRefName":"changelog-v23","isCrossRepository":false},{"number":238,"headRefName":"changelog-v24","isCrossRepository":false},{"number":240,"headRefName":"changelog-v25","isCrossRepository":false},{"number":231,"headRefName":"changelog-v22","isCrossRepository":true}]'
+open_run 'open: older folds are closed, newer ones and forks kept' 0
 if ! grep -q '^pr close 230 ' "$answer_dir/calls" 2>/dev/null; then
-	fails 'open: an older stale fold is closed'
+	fails 'open: older folds are closed, newer ones and forks kept'
 fi
-if grep -q '^pr close 238 ' "$answer_dir/calls" 2>/dev/null; then
-	fails 'open: an older stale fold is closed'
+for kept in 231 238 240; do
+	if grep -q "^pr close $kept " "$answer_dir/calls" 2>/dev/null; then
+		fails 'open: older folds are closed, newer ones and forks kept'
+	fi
+done
+
+# The pulls query is scoped to `o:changelog-v24`; `gh pr list --head` would also answer with the
+# fork's 999 and stop the fold from being opened.
+open_answers
+answer pr-list-head-changelog-v24 '[{"number":999}]'
+open_run "open: a fork's pull request from a branch of the same name" 0
+if [ "$(grep -c '^pr create ' "$answer_dir/calls" 2>/dev/null || true)" != 1 ] ||
+	! grep -q '^pr create .*--head changelog-v24' "$answer_dir/calls" 2>/dev/null; then
+	fails "open: a fork's pull request from a branch of the same name"
+fi
+
+before="$(git -C "$origin" rev-parse changelog-v24)"
+cat >"$work/nothing.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+Nothing yet.
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
+open_answers
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$work/nothing.md"
+open_run 'open: nothing under Unreleased shipped' 0
+case "$out" in
+"nothing under Unreleased shipped in v24"*) ;;
+*) fails 'open: nothing under Unreleased shipped' ;;
+esac
+if [ "$(git -C "$origin" rev-parse changelog-v24)" != "$before" ] ||
+	[ -f "$answer_dir/calls" ]; then
+	fails 'open: nothing under Unreleased shipped'
 fi
 
 before="$(git -C "$origin" rev-parse changelog-v24)"

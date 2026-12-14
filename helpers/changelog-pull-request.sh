@@ -29,8 +29,9 @@
 #
 # Why: the release job and a refold dispatch must cut the changelog branch the same way, and a
 # refold's guard (only our app's pull request, of the newest release) is testable only outside the
-# workflow. The window between the newest-release check and the push is seconds, during which the
-# release job could tag a newer release; the release job and the refold job never run at once.
+# workflow. The two jobs run in separate concurrency groups, so they can overlap; the
+# newest-release check and the close of only older folds keep an overlap from closing the newer
+# fold.
 
 set -eu
 
@@ -137,22 +138,28 @@ open)
 	git commit -q -m "Fold the entries shipped in $tag under its heading"
 	git remote set-url origin "${CHANGELOG_PULL_REQUEST_PUSH_URL:-https://x-access-token:${GH_TOKEN}@github.com/${repository}.git}"
 	git push --force origin "changelog-$tag"
-	olds="$("$gh" pr list --state open --base main --json number,headRefName \
-		--jq '.[] | select((.headRefName | startswith("changelog-v")) and .headRefName != "changelog-'"$tag"'") | .number')"
+	# Close only this repository's folds of an older release: a newer fold is the release that just
+	# replaced this one, and a fork's branch of the same name is not ours to close.
+	tag_number="${tag#v}"
+	olds="$("$gh" pr list --state open --base main --json number,headRefName,isCrossRepository \
+		--jq '.[] | select(.isCrossRepository | not) | select(.headRefName | test("^changelog-v[1-9][0-9]*$")) | select((.headRefName | ltrimstr("changelog-v") | tonumber) < '"$tag_number"') | .number')"
 	for old in $olds; do
 		"$gh" pr close "$old" --delete-branch \
 			--comment "Closing: the fold for $tag replaces this one."
 	done
-	number="$("$gh" pr list --head "changelog-$tag" --state open --json number --jq '.[0].number')"
-	case "$number" in
-	'' | null)
+	# The pulls query is scoped to this repository's branch: `gh pr list --head` also matches a
+	# fork's branch of the same name, which would keep the fold from being opened.
+	number="$("$gh" api "repos/$repository/pulls?state=open&head=${repository%%/*}:changelog-$tag" \
+		--jq '.[0].number // empty')" || {
+		echo "changelog-pull-request: could not list the pull requests from changelog-$tag" >&2
+		exit 1
+	}
+	if [ -n "$number" ]; then
+		echo "updated pull request $number: cut again from main"
+	else
 		"$gh" pr create --base main --head "changelog-$tag" \
 			--title "Fold the entries shipped in $tag under its heading" \
 			--body "Automated by \`.github/workflows/release-weekly.yml\`. The entries of \`## Unreleased\` that were in $tag move under \`## $tag\`; later entries stay."
-		;;
-	*)
-		echo "updated pull request $number: cut again from main"
-		;;
-	esac
+	fi
 	;;
 esac
