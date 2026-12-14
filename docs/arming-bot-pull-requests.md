@@ -49,8 +49,9 @@ without it a review fails naming the label.
 - Whether a pull request that our app armed merges on its own is not yet shown: the rules require
   the branch to be up to date and an extra approval for unattributed changes. #238, this
   repository's v24 changelog pull request, was armed and fell behind before its checks finished,
-  and merged only after a person armed it again. Nothing cuts a behind pull request again by itself
-  yet: a person or the shepherd dispatches the refold (#241). The canary's adoption pull request
-  (#242) and Dependabot's (#243) have no such step.
+  and merged only after a person armed it again. A push to `main` now re-cuts an armed app pull
+  request that is behind (`recut.yml`, `helpers/recut_pull_requests.py`), so a person no longer
+  dispatches the refold. The canary's adoption pull request (#242) and Dependabot's (#243) still
+  have no such step.
 - The selftest's dry runs judge and decide but change nothing, so the jobs that arm, label and
   comment run only on a real pull request.
