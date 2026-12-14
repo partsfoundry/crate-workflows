@@ -7,6 +7,12 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `helpers/semver_major.py` drops the location a finding carries before it compares the pull
+  request's findings with its merge base's, and now drops `, previously at /path:line` too, the
+  form `inherent_associated_pub_const_missing` prints (#229). A major break the base already
+  carries no longer reads as new and no longer holds the pull request, and a break the base does
+  not carry still holds it. No caller changes anything to take it up.
+
 - `scaffold/caller-workflows/stale-pull-requests.yml` (provisional name) calls
   `stale-pull-requests.yml` every hour and on dispatch (#231). A repository takes it by copying
   the file into `.github/workflows/` with the pin filled in; Dependabot moves the pins of the
