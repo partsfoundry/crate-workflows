@@ -1,14 +1,22 @@
 #!/usr/bin/env python3
-"""Every Rust file under src/ sits in the module tree (nife's orphan-file rule).
+"""Every Rust file of a crate sits in a module tree (nife's orphan-file rule).
 
     python3 orphan_modules.py [--exemptions FILE] [--src DIR]...
 
-Roots are `lib.rs`, `main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`, the integration tests, the
-`path` of `[lib]` and of every `[[bin]]`, `[[test]]`, `[[example]]` and `[[bench]]` in
-`Cargo.toml`, and every `#[path = "..."]` a module declaration names. `mod foo;` resolves the way rustc resolves it: to
-`foo.rs` or `foo/mod.rs` beside a crate root or a `mod.rs`, and inside a directory named for the
-declaring file otherwise (`a.rs` declares `a/b.rs`). Comments and string literals name no module. A `.rs` file that nothing declares is reported: dead on arrival, or a
-second binary pretending to be a module, and both readings deserve a pull request comment.
+Roots are `lib.rs`, `main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`, `build.rs`, `*.rs` and
+`*/main.rs` under `tests/`, `benches/` and `examples/`, the `path` of `[lib]` and of every `[[bin]]`,
+`[[test]]`, `[[example]]` and `[[bench]]` in `Cargo.toml`, and every `#[path = "..."]` a module
+declaration names. `mod foo;` resolves the way rustc resolves it: to `foo.rs` or `foo/mod.rs` beside
+a crate root or a `mod.rs`, and inside a directory named for the declaring file
+otherwise (`a.rs` declares `a/b.rs`). An `include!`, `include_str!` or
+`include_bytes!` whose argument is a `.rs` file reaches that file, resolved from the directory of
+the file that writes it. Comments and string literals name no module, apart from that include
+argument. A `.rs` file that nothing reaches is reported: dead on arrival, a second binary pretending
+to be a module, a test helper no test declares, or a file nothing includes, and each reading
+deserves a pull request comment.
+
+Every `.rs` file at the crate root, under `src/`, and under `tests/`, `benches/` and `examples/` is
+judged, so the root-level files a `mod` in `build.rs` declares sit in the same tree.
 
 A repository that carries code another project owns, such as a vendored allocator, keeps that code
 as written so its fixes go upstream, and lists each orphan in `--exemptions FILE`, one
@@ -76,6 +84,24 @@ def module_declarations(text):
     return found
 
 
+def include_targets(text):
+    """The path string of every `include!`, `include_str!` and `include_bytes!` in `text` that names
+    a `.rs` file, read from the tokens so a comment or an unrelated string names none. The rule
+    matches nife's helpers/orphan_rust.py, which this check ports (#216)."""
+    toks = [t for t in rust_names.tokens(text) if t.kind != 'doc']
+    found, i, n = [], 0, len(toks)
+    while i + 3 < n:
+        if toks[i].kind == 'ident' and toks[i].text in ('include', 'include_str', 'include_bytes') \
+                and toks[i + 1].text == '!' and toks[i + 2].text == '(' \
+                and toks[i + 3].kind == 'str':
+            if toks[i + 3].text.endswith('.rs'):
+                found.append(toks[i + 3].text)
+            i += 4
+            continue
+        i += 1
+    return found
+
+
 def children_dir(f, is_root):
     """Where `mod x;` inside `f` looks for `x`: beside a crate root or a `mod.rs`, and inside a
     directory named for the file otherwise (`a.rs` declares `a/b.rs`)."""
@@ -85,21 +111,25 @@ def children_dir(f, is_root):
 
 
 def roots(root):
-    """The crate roots: lib.rs, main.rs, src/bin/*.rs, src/bin/*/main.rs, the integration tests and
-    the `path` of every Cargo target that names one."""
+    """The crate roots: lib.rs, main.rs, build.rs, src/bin/*.rs, src/bin/*/main.rs, `*.rs` and
+    `*/main.rs` under tests/, benches/ and examples/, and the `path` of every Cargo target that
+    names one."""
     found = []
     for name in ('lib.rs', 'main.rs'):
         p = root / 'src' / name
         if p.is_file():
             found.append(p)
+    if (root / 'build.rs').is_file():
+        found.append(root / 'build.rs')
     bindir = root / 'src' / 'bin'
     if bindir.is_dir():
         found.extend(sorted(bindir.glob('*.rs')))
         found.extend(sorted(bindir.glob('*/main.rs')))
-    tests = root / 'tests'
-    if tests.is_dir():
-        found.extend(sorted(tests.glob('*.rs')))
-        found.extend(sorted(tests.glob('*/main.rs')))
+    for sub in ('tests', 'benches', 'examples'):
+        d = root / sub
+        if d.is_dir():
+            found.extend(sorted(d.glob('*.rs')))
+            found.extend(sorted(d.glob('*/main.rs')))
     manifest = root / 'Cargo.toml'
     if manifest.is_file():
         data = tomllib.loads(manifest.read_text(encoding='utf-8'))
@@ -110,18 +140,35 @@ def roots(root):
     return [p.resolve() for p in found if p.is_file()]
 
 
+def judged(root):
+    """Every .rs file the check reports on: the crate root's own .rs files (build.rs and the helpers
+    its `mod` declarations name live there), and everything under src/, tests/, benches/ and
+    examples/."""
+    found = sorted(root.glob('*.rs'))
+    for sub in ('src', 'tests', 'benches', 'examples'):
+        d = root / sub
+        if d.is_dir():
+            found.extend(sorted(d.rglob('*.rs')))
+    return [p for p in found if p.is_file()]
+
+
 def declared(root):
     """The set of .rs files reachable from the roots, as absolute Path objects."""
     seen = set()
     top = set(roots(root))
+    crate_roots = set(top)
     queue = list(top)
     while queue:
         f = queue.pop()
         if f in seen or not f.is_file():
             continue
         seen.add(f)
-        base = children_dir(f, f in top)
+        base = children_dir(f, f in crate_roots)
         text = f.read_text(encoding='utf-8', errors='replace')
+        for target in include_targets(text):
+            included = (f.parent / target).resolve()
+            crate_roots.add(included)
+            queue.append(included)
         for name, path, inline in module_declarations(text):
             if path:
                 queue.append((f.parent.joinpath(*inline, path)).resolve())
@@ -130,6 +177,12 @@ def declared(root):
             plain = here / (name + '.rs')
             queue.append((plain if plain.is_file() else here / name / 'mod.rs').resolve())
     return seen
+
+
+def orphans(root):
+    """The .rs files under `judged(root)` that no root reaches, in path order."""
+    reach = declared(root)
+    return [p for p in judged(root) if p.resolve() not in reach]
 
 
 def main(argv):
@@ -155,16 +208,15 @@ def main(argv):
         return 2
     name = Path(exemptions).name if exemptions else 'orphan-modules-exemptions'
     bad = False
-    orphans = []
+    findings = []
     for root in srcs:
         if not (root / 'Cargo.toml').is_file():
             print(f'orphan_modules: no Cargo.toml in {root}', file=sys.stderr)
             bad = True
             continue
-        reach = declared(root)
-        orphans.extend(p for p in sorted((root / 'src').rglob('*.rs')) if p.resolve() not in reach)
+        findings.extend(orphans(root))
     used = set()
-    for p in orphans:
+    for p in findings:
         key = (exemptions_file.normal_path(str(p)),)
         if key in entries:
             used.add(key)
@@ -203,8 +255,8 @@ def selftest():
         (root / 'src' / 'orphan.rs').write_text('//! nobody declares me\n')
         reach = declared(root)
         expect('three declared', len(reach), 4)
-        orphans = sorted(p.name for p in (root / 'src').rglob('*.rs') if p.resolve() not in reach)
-        expect('one orphan', orphans, ['orphan.rs'])
+        found = sorted(p.name for p in (root / 'src').rglob('*.rs') if p.resolve() not in reach)
+        expect('one orphan', found, ['orphan.rs'])
         (root / 'tests').mkdir()
         (root / 'tests' / 'it.rs').write_text('//! an integration test is its own root\n')
         expect('integration test is a root', 'it.rs' in [p.name for p in declared(root)], True)
@@ -238,8 +290,8 @@ def selftest():
         for name, body in files.items():
             (src / name).write_text(body)
         reach = declared(root)
-        orphans = sorted(str(p.relative_to(src)) for p in src.rglob('*.rs') if p.resolve() not in reach)
-        expect('only the commented-out module is an orphan', orphans, ['ghost.rs'])
+        found = sorted(str(p.relative_to(src)) for p in src.rglob('*.rs') if p.resolve() not in reach)
+        expect('only the commented-out module is an orphan', found, ['ghost.rs'])
 
     # Cargo target paths are roots, and their children resolve beside them.
     with tempfile.TemporaryDirectory() as tmp:
@@ -257,8 +309,38 @@ def selftest():
         (src / 'other.rs').write_text('#[path = "elsewhere.rs"]\nmod e;\n')
         (src / 'elsewhere.rs').write_text('//! a #[path] module of a [[bin]] path root\n')
         reach = declared(root)
-        orphans = sorted(str(p.relative_to(src)) for p in src.rglob('*.rs') if p.resolve() not in reach)
-        expect('Cargo target paths are roots', orphans, [])
+        found = sorted(str(p.relative_to(src)) for p in src.rglob('*.rs') if p.resolve() not in reach)
+        expect('Cargo target paths are roots', found, [])
+
+    # Every root kind is judged: tests/, benches/, examples/, build.rs and an include of a .rs file.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        for d in ('src/gen', 'tests/support', 'benches/support', 'examples/shared'):
+            (root / d).mkdir(parents=True)
+        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n')
+        (root / 'build.rs').write_text('mod build_helper;\n')
+        (root / 'build_helper.rs').write_text('//! a helper beside build.rs\n')
+        (root / 'stray.rs').write_text('//! at the crate root, declared by nothing\n')
+        (root / 'src' / 'lib.rs').write_text(
+            'include!("gen/spliced.rs");\n'
+            'const EMBEDDED: &str = include_str!("gen/embedded.rs");\n'
+            '// include!("gen/commented.rs");\n')
+        (root / 'src' / 'gen' / 'spliced.rs').write_text('mod spliced_child;\n')
+        (root / 'src' / 'gen' / 'spliced_child.rs').write_text('//! beside its including file\n')
+        (root / 'src' / 'gen' / 'embedded.rs').write_text('')
+        (root / 'src' / 'gen' / 'commented.rs').write_text('//! only a comment includes me\n')
+        (root / 'tests' / 'it.rs').write_text('mod support;\n')
+        (root / 'tests' / 'support' / 'mod.rs').write_text('')
+        (root / 'tests' / 'support' / 'unused.rs').write_text('//! a helper no test declares\n')
+        (root / 'benches' / 'speed.rs').write_text('#[path = "support/timed.rs"]\nmod timed;\n')
+        (root / 'benches' / 'support' / 'timed.rs').write_text('')
+        (root / 'benches' / 'support' / 'unused.rs').write_text('//! no bench declares me\n')
+        (root / 'examples' / 'demo.rs').write_text('')
+        (root / 'examples' / 'shared' / 'util.rs').write_text('//! no example declares me\n')
+        expect('every root kind is judged, in tests, benches, examples and an include',
+               sorted(str(p.relative_to(root)) for p in orphans(root)),
+               ['benches/support/unused.rs', 'examples/shared/util.rs', 'src/gen/commented.rs',
+                'stray.rs', 'tests/support/unused.rs'])
 
     # An exemptions file passes an orphan, and refuses a stale entry or a broken one.
     with tempfile.TemporaryDirectory() as tmp:
