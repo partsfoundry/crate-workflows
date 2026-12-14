@@ -17,8 +17,11 @@ deserves a pull request comment.
 
 Every `.rs` file at the crate root, under `src/`, and under `tests/`, `benches/` and `examples/` is
 judged, so the root-level files a `mod` in `build.rs` declares sit in the same tree. A directory
-under `tests/`, `benches/` or `examples/` that carries its own `Cargo.toml` is a crate of its own:
-nothing under it is judged, and its files root nothing here.
+under `tests/`, `benches/` or `examples/` that carries its own `Cargo.toml` is a crate of its own,
+at any depth, and this run judges it as one: its files are judged against its own roots, its own
+`tests/`, `benches/` and `examples/` root the way the outer crate's do, and the `path` of a Cargo
+target in any manifest is a root wherever it names a file. A file is reached when any of those
+roots reaches it and is reported once.
 
 A repository that carries code another project owns, such as a vendored allocator, keeps that code
 as written so its fixes go upstream, and lists each orphan in `--exemptions FILE`, one
@@ -112,35 +115,29 @@ def children_dir(f, is_root):
     return f.parent / f.stem
 
 
-def nested_packages(root):
-    """The directories under tests/, benches/ and examples/ that carry their own Cargo.toml. Cargo
-    builds each as its own package, since a manifest inside such a directory makes it a crate of
-    its own, so its sources are not in this crate's module tree. A directory with no Cargo.toml
-    stays part of this crate, `*/main.rs` included."""
-    found = []
+def packages(root):
+    """`root` and every directory under its tests/, benches/ or examples/ that carries its own
+    Cargo.toml, at any depth. Cargo builds each of those as a package of its own, so each is a
+    crate this run judges in its own right, its sources included and its subdirectories walked for
+    a deeper one. A directory with no Cargo.toml stays part of the crate above it, `*/main.rs`
+    included."""
+    found = [root.resolve()]
     for sub in ('tests', 'benches', 'examples'):
         d = root / sub
         if not d.is_dir():
             continue
-        for dirpath, dirnames, _ in os.walk(d):
-            here = Path(dirpath)
-            if (here / 'Cargo.toml').is_file():
-                found.append(here.resolve())
-                dirnames[:] = []  # nothing under a package belongs to this crate
+        for dirpath, _, filenames in os.walk(d):
+            if 'Cargo.toml' in filenames:
+                found.append(Path(dirpath).resolve())
     return found
 
 
-def in_package(path, packages):
-    """Whether `path` sits in one of the nested `packages`."""
-    resolved = path.resolve()
-    return any(p == resolved or p in resolved.parents for p in packages)
-
-
 def roots(root):
-    """The crate roots: lib.rs, main.rs, build.rs, src/bin/*.rs, src/bin/*/main.rs, `*.rs` and
-    `*/main.rs` under tests/, benches/ and examples/, and the `path` of every Cargo target that
-    names one. A nested package under those directories is a crate of its own and roots nothing
-    here."""
+    """The roots of one crate: lib.rs, main.rs, build.rs, src/bin/*.rs, src/bin/*/main.rs, `*.rs`
+    and `*/main.rs` under tests/, benches/ and examples/, and the `path` of every Cargo target that
+    names a file. `root` may be a nested package, so its own tests, benches and examples root the
+    same way. A target path is kept even when it names a file inside a nested package: it is a root
+    of the crate whose manifest names it, and the file is judged once in this run either way."""
     found = []
     for name in ('lib.rs', 'main.rs'):
         p = root / 'src' / name
@@ -164,27 +161,29 @@ def roots(root):
         for kind in ('bin', 'test', 'example', 'bench'):
             targets.extend(data.get(kind) or [])
         found.extend(root / t['path'] for t in targets if isinstance(t, dict) and t.get('path'))
-    packages = nested_packages(root)
-    return [p.resolve() for p in found if p.is_file() and not in_package(p, packages)]
+    return [p.resolve() for p in found if p.is_file()]
 
 
 def judged(root):
     """Every .rs file the check reports on: the crate root's own .rs files (build.rs and the helpers
     its `mod` declarations name live there), and everything under src/, tests/, benches/ and
-    examples/, less any nested package, whose files belong to its own crate."""
-    packages = nested_packages(root)
+    examples/, a nested package's files included, since this run judges that package as a crate in
+    its own right. Each file appears once, however many crates reach it."""
     found = sorted(root.glob('*.rs'))
     for sub in ('src', 'tests', 'benches', 'examples'):
         d = root / sub
         if d.is_dir():
             found.extend(sorted(d.rglob('*.rs')))
-    return [p for p in found if p.is_file() and not in_package(p, packages)]
+    return [p for p in found if p.is_file()]
 
 
 def declared(root):
-    """The set of .rs files reachable from the roots, as absolute Path objects."""
+    """The set of .rs files reachable from the roots of every crate in the run: `root` itself and
+    each nested package under its tests/, benches/ or examples/, at any depth."""
     seen = set()
-    top = set(roots(root))
+    top = set()
+    for package in packages(root):
+        top |= set(roots(package))
     crate_roots = set(top)
     queue = list(top)
     while queue:
@@ -371,8 +370,35 @@ def selftest():
                ['benches/support/unused.rs', 'examples/shared/util.rs', 'src/gen/commented.rs',
                 'stray.rs', 'tests/support/unused.rs'])
 
-    # A directory under tests/ with its own Cargo.toml is its own crate: none of it is judged here,
-    # and its `main.rs` roots nothing. A directory without one stays part of this crate.
+    # A nested package under tests/ is a crate of its own, judged in this same run: its undeclared
+    # file fails and is named once, a deeper package under it is judged too, and a file the outer
+    # manifest names as a [[test]] path is a root even though it sits inside the nested package.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / 'src').mkdir()
+        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n'
+                                         '[[test]]\nname = "deep"\npath = "tests/nested/harness.rs"\n')
+        (root / 'src' / 'lib.rs').write_text('')
+        pkg = root / 'tests' / 'nested'
+        (pkg / 'src').mkdir(parents=True)
+        (pkg / 'Cargo.toml').write_text('[package]\nname = "nested"\n')
+        (pkg / 'src' / 'main.rs').write_text('mod declared;\n')
+        (pkg / 'src' / 'declared.rs').write_text('')
+        (pkg / 'harness.rs').write_text('//! named only by the outer [[test]] path\n')
+        (pkg / 'src' / 'undeclared.rs').write_text('//! nobody declares me\n')
+        deeper = pkg / 'tests' / 'deeper'
+        (deeper / 'src').mkdir(parents=True)
+        (deeper / 'Cargo.toml').write_text('[package]\nname = "deeper"\n')
+        (deeper / 'src' / 'lib.rs').write_text('')
+        (deeper / 'src' / 'lost.rs').write_text('//! nobody declares me either\n')
+        expect('a nested package is judged, at any depth, each orphan named once',
+               sorted(str(p.relative_to(root.resolve())) for p in orphans(root)),
+               ['tests/nested/src/undeclared.rs', 'tests/nested/tests/deeper/src/lost.rs'])
+        expect('a file inside a nested package named by an outer [[test]] path is a root',
+               (pkg / 'harness.rs').resolve() in declared(root), True)
+
+    # An entry in the exemptions file that names a file inside a nested package passes: this run
+    # judges that file, so the entry answers a finding.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / 'src').mkdir()
@@ -381,13 +407,17 @@ def selftest():
         pkg = root / 'tests' / 'nested'
         (pkg / 'src').mkdir(parents=True)
         (pkg / 'Cargo.toml').write_text('[package]\nname = "nested"\n')
-        (pkg / 'main.rs').write_text('mod undeclared;\n')
-        (pkg / 'build.rs').write_text('')
         (pkg / 'src' / 'main.rs').write_text('')
-        (pkg / 'src' / 'undeclared.rs').write_text('//! nobody declares me\n')
-        expect('a nested package is its own crate, not judged', orphans(root), [])
-        expect('a nested package roots nothing here',
-               sorted(str(p.relative_to(root.resolve())) for p in declared(root)), ['src/lib.rs'])
+        (pkg / 'src' / 'vendored.rs').write_text('')
+        ex = root / 'orphan-modules-exemptions'
+        ex.write_text('tests/nested/src/vendored.rs owned by another project\n')
+        before = os.getcwd()
+        os.chdir(root)
+        try:
+            expect('an entry for a file in a nested package exempts it',
+                   main(['orphan_modules.py', '--exemptions', str(ex), '--src', '.']), 0)
+        finally:
+            os.chdir(before)
 
     # An exemptions file passes an orphan, and refuses a stale entry or a broken one.
     with tempfile.TemporaryDirectory() as tmp:
