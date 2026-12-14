@@ -131,6 +131,16 @@ def publishable(package):
     return listed is None or bool(listed)
 
 
+def one_line(text):
+    """`text` as one line for a `::notice::`, with the workflow-command escapes applied.
+
+    GitHub reads a workflow command to the end of its line, so a multi-line cargo stderr inside one
+    `::notice::` would end the annotation at its first line break and print the rest as plain log
+    text. Whitespace runs collapse to one space, a carriage return is dropped, and `%` becomes `%25`.
+    """
+    return ' '.join(text.replace('\r', '').split()).replace('%', '%25')
+
+
 def main(argv):
     if len(argv) != 2 or argv[0] not in ('refuse', 'report', 'held'):
         print(USAGE, file=sys.stderr)
@@ -143,8 +153,9 @@ def main(argv):
         if mode != 'held':
             print(f'publishable_dependencies: {e}', file=sys.stderr)
             return 2
-        print(f'::notice::publishable_dependencies could not read {manifest} ({e}); '
-              f'no held dependency is listed, and this notice never fails the job')
+        print(f'::notice::publishable_dependencies could not read {manifest} '
+              f'({one_line(str(e))}); no held dependency is listed, and this notice never fails '
+              f'the job')
         return 0
     if mode == 'held' and publishable(package):
         # The release gate lists the same findings for a crate that may be published, before its
@@ -305,6 +316,20 @@ def selftest():
         check('held: a manifest it cannot read is a notice, never a failure', code == 0
               and 'no held dependency is listed' in out and 'is not a package' in out,
               (code, out, err))
+
+        # A manifest cargo cannot parse: its stderr spans several lines, and GitHub reads a workflow
+        # command to the end of its line, so the notice must arrive as one line or the annotation
+        # stops in the middle of cargo's message and the rest leaks as plain log text.
+        write(d, 'unreadable/src/lib.rs', '')
+        write(d, 'unreadable/Cargo.toml', 'this is not toml [[[\n')
+        bad = os.path.join(d, 'unreadable', 'Cargo.toml')
+        code, out, err = run('held', bad)
+        check('held: a multi-line cargo error is one notice line', code == 0
+              and len(out.splitlines()) == 1 and out.startswith('::notice::')
+              and 'could not read' in out and err == '', (code, out, err))
+        check('held: the notice escapes a percent and drops a carriage return',
+              one_line('50% of\r\nit\n is one line') == '50%25 of it is one line',
+              one_line('50% of\r\nit\n is one line'))
 
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
