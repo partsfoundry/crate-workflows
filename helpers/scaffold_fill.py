@@ -17,6 +17,8 @@ comment closes the line, so a line where `@PINS@` is not the last thing is refus
 written. Exit 0 filled, 1 a placeholder left, 2 bad usage.
 """
 
+import contextlib
+import io
 import os
 import re
 import subprocess
@@ -150,13 +152,16 @@ def selftest():
         expect('and it names the file and line', 'z.yml:1' in left[0], True)
         expect('and the file is unchanged', (root / 'z.yml').read_text(),
                'uses: z@PINS@ trailing\n')
-    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as scaffold:
+    with (tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as scaffold,
+          tempfile.TemporaryDirectory() as scaffold2):
         repo = Path(tmp) / 'repo'
         repo.mkdir()
         for command in (['git', 'init', '-q'],
                         ['git', '-c', 'user.name=selftest', '-c', 'user.email=selftest@invalid',
+                         '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false',
                          'commit', '-q', '--allow-empty', '-m', 'x'],
-                        ['git', 'tag', 'v5']):
+                        ['git', '-c', 'commit.gpgsign=false', '-c', 'tag.gpgsign=false',
+                         'tag', 'v5']):
             subprocess.run(command, cwd=repo, check=True, capture_output=True)
         head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, check=True,
                               capture_output=True, text=True).stdout.strip()
@@ -165,10 +170,23 @@ def selftest():
         expect('a folder that is not a repository gives None', tag_commit('v5', tmp), None)
         copy = Path(scaffold) / 'ci.yml'
         copy.write_text('uses: x@PINS@\n')
-        expect('a pin that is not the tag commit is refused',
-               main(['--name', 'byte_glob', '--pins', 'c' * 40, '--tag', 'v5', scaffold],
-                    repository=repo), 2)
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors):
+            refused = main(['--name', 'byte_glob', '--pins', 'c' * 40, '--tag', 'v5', scaffold],
+                           repository=repo)
+        expect('a pin that is not the tag commit is refused', refused, 2)
+        expect('and the refusal says so', '--pins is not the commit of v5' in errors.getvalue(), True)
         expect('and the scaffold copy is unchanged', copy.read_text(), 'uses: x@PINS@\n')
+        second = Path(scaffold2) / 'ci.yml'
+        second.write_text('uses: x@PINS@\n')
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(io.StringIO()):
+            accepted = main(['--name', 'byte_glob', '--pins', head, '--tag', 'v5', scaffold2],
+                            repository=repo)
+        expect('the pin that is the tag commit is accepted', accepted, 0)
+        expect('and it writes the pin and its tag', second.read_text(),
+               'uses: x@%s # v5\n' % head)
+        expect('and says nothing on standard error', errors.getvalue(), '')
     for line in failures:
         print('FAIL ' + line, file=sys.stderr)
     if failures:
