@@ -34,7 +34,7 @@ on:
         default: false
     outputs:
       exempt-labels:
-        description: The labels that exempted a pull request in this run, joined by commas.
+        description: The labels that exempt a pull request in this run (needs-architect, then the caller's), joined by commas.
         value: ${{ jobs.stale.outputs.exempt-labels }}
 
 jobs:
