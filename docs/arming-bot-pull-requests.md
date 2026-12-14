@@ -23,8 +23,10 @@ or our app.
 The `main` ruleset requires a branch up to date with `main`, and auto-merge does not update one, so
 a pull request that `main` passes while its checks run waits armed and behind. Only our app may
 bring its own pull request up to date, by cutting it again from `main`: in this repository, dispatch
-`release-weekly.yml` with `refold: v<N>`. Never update its branch from the GitHub page: that adds a
-person's commit, and the pull request is disarmed.
+`release-weekly.yml` with `refold: v<N>`. A dispatch also opens the fold when the newest release has
+none; a release whose fold did not appear dispatches that refold itself once the marker catches up,
+and a dispatch that says the marker has not caught up is dispatched again later. Never update its
+branch from the GitHub page: that adds a person's commit, and the pull request is disarmed.
 
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named

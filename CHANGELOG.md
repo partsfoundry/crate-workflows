@@ -7,6 +7,11 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `refold: v<N>` (provisional name) on a dispatch opens the newest release's changelog fold when it
+  has none and `main` does not yet carry it, as the app. A release whose fold did not appear
+  dispatches that refold itself on its own token once `releases/latest` names it. The helper that
+  decides is `helpers/changelog-pull-request.sh refold-check`, and it skips, naming the marker,
+  while the marker still names an older release (#244).
 - `stale-pull-requests.yml` (provisional name), a new reusable workflow, labels an open pull request
   `stalled` after `idle-days` without activity (default 7) and posts `message`, whose default any
   contributor can read (#230). It skips `needs-architect` and the caller's `exempt-labels`, never
