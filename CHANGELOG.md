@@ -34,6 +34,10 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 - `helpers/falsify.py --check --exact-patches` run on macOS now reports a shifted hunk, because
   Apple's patch prints the offset line only under `--verbose`, which the helper now passes. Hosted
   callers (ubuntu-latest) see no change (#217).
+- `release-weekly.yml` takes `refold: v<N>` (provisional name) on a dispatch: it tags nothing and
+  cuts that release's changelog pull request again from `main` as the app, so
+  `arm-this-repository.yml` arms it again. This repository's own workflow; no caller changes
+  (#239).
 
 ## v24 (2026-12-14)
 
