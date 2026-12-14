@@ -25,7 +25,7 @@ from nife's own CI.
 
 `script/lint` runs in `.github/workflows/selftest.yml` beside a live call of every reusable
 workflow against `sample/`, a fixture crate. The selftest is the proof that a change here still
-runs; a change that only edits YAML and never sees a green selftest is not done.
+runs; a change that only edits YAML and never sees a green selftest is not done. The `selftest (falsify.py on macOS)` job runs `helpers/falsify.py --selftest` against Apple `patch`, whose output differs from the Linux tool's, so a change to `falsify.py` must pass there as well as in `script/lint`.
 
 ## Comments and names
 

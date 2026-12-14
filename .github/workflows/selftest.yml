@@ -275,6 +275,28 @@ jobs:
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
+  # falsify.py's process listing and its session kill are POSIX code whose macOS behaviour rests on
+  # manual pages, not a run, and `script/lint` runs the helper's selftest on ubuntu-latest alone. This
+  # job runs the same selftest on a hosted macOS runner, so the `ps` output and the kill are proved
+  # where they differ, and so is the wording of `patch`'s offset line, which Apple's patch prints
+  # differently from GNU patch. It is not one of the ruleset's required checks.
+  falsify-macos:
+    name: selftest (falsify.py on macOS)
+    needs: lint
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Printed before the selftest, so a failure names the tools it ran with.
+      - name: tool versions
+        run: |
+          python3 --version
+          patch --version || true
+          git --version
+      - run: python3 helpers/falsify.py --selftest
+
   # The clean fixture goes through the live reusable workflow and must pass.
   fuzz-clean:
     name: selftest (fuzz passes on a clean target)
@@ -586,3 +608,32 @@ jobs:
           [ "$PERSON" = "leave none" ] || { echo "a person's pull request should be left: leave none"; exit 1; }
           [ "$DEPENDABOT" = "review review" ] || { echo "a Dependabot bump of another's code should go to review: review review"; exit 1; }
           echo "==> the arm workflow judged and decided all three"
+
+  # The stale pull requests workflow, dry: it reads this repository's open pull requests, changes
+  # none, and reports the exempt labels it used. The caller's list splits on a comma and a newline.
+  stale-dry-run:
+    name: selftest (stale pull requests, dry run)
+    needs: lint
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/stale-pull-requests.yml
+    with:
+      dry-run: true
+      exempt-labels: |
+        needs-bench, bump-blocked
+        held
+  stale-exempt-labels:
+    name: selftest (stale pull requests, the exempt labels)
+    needs: stale-dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          LABELS: ${{ needs.stale-dry-run.outputs.exempt-labels }}
+        run: |
+          echo "exempt labels: $LABELS"
+          [ "$LABELS" = "needs-architect,needs-bench,bump-blocked,held" ] || { echo "expected needs-architect,needs-bench,bump-blocked,held"; exit 1; }
+          echo "==> the stale workflow listed its own exempt label, then the caller's"

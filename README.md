@@ -28,6 +28,7 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 | `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
 | `.github/workflows/arm.yml` (provisional name) | every pull request event, through `pull_request_target` | `judge`, `act`, `disarm-after-failure` |
 | `.github/workflows/arm-this-repository.yml` (provisional name) | this repository only: its own pull request events | `arm` |
+| `.github/workflows/stale-pull-requests.yml` (provisional name; read [docs/stale-pull-requests.md](docs/stale-pull-requests.md)) | a schedule the caller sets | `stale` |
 
 Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
 `targets` (space-separated bare-metal targets, default none), `toolchain`
@@ -195,7 +196,7 @@ runs the package build and the door by hand, with no credential, and publishes n
 | house style, typos | `typos` 1.51.1 with the en-us locale over the tree, through `helpers/typos_gate.sh`; the crate carries its own `_typos.toml` (copied from `scaffold/`), and the gate refuses a missing file or another locale | `check / standalone` |
 | markdown links resolve | every relative link resolves | `check / standalone` |
 | `EXAMPLES` and `BUGS` | the README must carry both headings | `check / standalone` |
-| actions pinned to a SHA | the same grep nife runs, over the caller's workflows | `check / supply-chain` |
+| actions pinned to a SHA | each `uses:` in the caller's workflows names a full commit SHA and, in a trailing comment, its release (`@<SHA> # v<N>`) | `check / supply-chain` |
 | a swallowed failure says where it goes | the template's own `script/lint`; callers inherit the workflows' behavior | template selftest |
 | shellcheck, `sh -n` | over the caller's `script/` and the template's helpers | `check / standalone` |
 | tracked-but-ignored files | same check | `check / standalone` |
