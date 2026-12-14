@@ -10,6 +10,9 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 - `helpers/falsify.py --check --exact-patches` run on macOS now reports a shifted hunk, because
   Apple's patch prints the offset line only under `--verbose`, which the helper now passes. Hosted
   callers (ubuntu-latest) see no change (#217).
+
+## v24 (2026-12-14)
+
 - `helpers/ratchet.py` (provisional name) holds each row as a ceiling: a count below its row
   passes, and `bank` lowers the row in the same change or a later one. An exact match failed a
   merge group in which two changes each lowered one row. A row whose count is 0 still fails until
