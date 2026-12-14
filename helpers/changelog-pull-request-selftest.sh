@@ -341,12 +341,12 @@ if [ "$(git -C "$origin" show changelog-v24:CHANGELOG.md)" != "$want" ]; then
 fi
 
 open_answers
-answer pr-list-base '[{"number":230,"headRefName":"changelog-v23","isCrossRepository":false},{"number":238,"headRefName":"changelog-v24","isCrossRepository":false},{"number":240,"headRefName":"changelog-v25","isCrossRepository":false},{"number":231,"headRefName":"changelog-v22","isCrossRepository":true}]'
+answer pr-list-base '[{"number":230,"headRefName":"changelog-v23","isCrossRepository":false},{"number":238,"headRefName":"changelog-v24","isCrossRepository":false},{"number":240,"headRefName":"changelog-v25","isCrossRepository":false},{"number":231,"headRefName":"changelog-v22","isCrossRepository":true},{"number":241,"headRefName":"changelog-vnext","isCrossRepository":false}]'
 open_run 'open: older folds are closed, newer ones and forks kept' 0
 if ! grep -q '^pr close 230 ' "$answer_dir/calls" 2>/dev/null; then
 	fails 'open: older folds are closed, newer ones and forks kept'
 fi
-for kept in 231 238 240; do
+for kept in 231 238 240 241; do
 	if grep -q "^pr close $kept " "$answer_dir/calls" 2>/dev/null; then
 		fails 'open: older folds are closed, newer ones and forks kept'
 	fi
@@ -384,6 +384,14 @@ esac
 if [ "$(git -C "$origin" rev-parse changelog-v24)" != "$before" ] ||
 	[ -f "$answer_dir/calls" ]; then
 	fails 'open: nothing under Unreleased shipped'
+fi
+
+# No pulls answer: the pulls read fails, so the helper must exit 1 and create nothing.
+open_answers
+rm "$answer_dir/$(encode "$pulls_v24")"
+open_run 'open: the open pull requests unreadable' 1
+if grep -q '^pr create ' "$answer_dir/calls" 2>/dev/null; then
+	fails 'open: the open pull requests unreadable'
 fi
 
 before="$(git -C "$origin" rev-parse changelog-v24)"
