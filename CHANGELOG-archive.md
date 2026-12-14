@@ -1,6 +1,75 @@
-# Changelog: v15 and earlier
+# Changelog: v17 and earlier
 
 Dates are UTC. Later releases are in [CHANGELOG.md](CHANGELOG.md).
+
+## v19 (2026-12-13)
+
+- `check` takes `mutation-diff-most-shards` (default 8, the figure that was fixed before): the most
+  jobs `mutation-diff` splits a diff's mutants over. A large diff over 8 shards of
+  `mutation-diff-mutants-per-shard` mutants gets shares above that figure and can pass the
+  20-minute cap; a caller with slow mutants raises the ceiling (at most 256) and the shard count
+  follows the mutant count. Callers that set nothing change nothing.
+- `scaffold/.gitignore` ignores `/scratchpad/`, a lane's notes and drafts beside its worktree, and
+  `helpers/tracked_litter.sh` refuses a tracked file under a directory named `scratchpad`, whether or
+  not the repository ignores it. A crate repository holds its own copy of `.gitignore`, so each one
+  adds the `/scratchpad/` rule itself.
+- `unit` joins `[address_qualifiers]`, so a unit address (`child_unit_address`, the Devicetree
+  Specification's term for an address in the parent bus's address space) passes the address rule.
+- The scaffold no longer requires a pull request to say that an agent wrote it. `CONTRIBUTING.md` says
+  contributors may use any tools and that saying which is up to the author, and the pull request
+  template drops the disclosure line. A crate repository holds its own copy of both files, so each
+  one carries the same edit.
+
+## v18 (2026-12-12)
+
+- The weekly fuzz job accepts an opt-in from a crate whose every `unsafe` is an `unsafe fn` or
+  lies inside the body of one, while no Rust file under `fuzz/` holds `unsafe`. Safe code enters
+  such a body only through an `unsafe` block, so the targets run safe code alone and a crash input
+  is a panic or a hang. A raw-pointer constructor beside a slice parser no longer keeps the parser
+  from its weekly run. `helpers/unsafe_scan.py` gains `--unsafe-fn-only` (provisional name), which
+  `fuzz-weekly.sh` passes; without it the scan is as strict as before.
+- `prose_caps.py` skips a line of badges, so the badge row under a README's title no longer joins the
+  first sentence below it. Adding the crates.io and docs.rs badges after a first publish could push
+  a first sentence at the 40-word cap over it.
+- The weekly release closes any older changelog fold pull request that is still open when it opens
+  the new fold, and deletes its branch, so a fold the next one supersedes is not left conflicting.
+- The falsification form check also refuses, or warns of, a patch that applies only at a shifted
+  line number or with fuzz. Such a patch drifted from the source it was cut against. `git apply`
+  accepts both, so it passed; one applied 147 lines away. The check runs
+  `patch --dry-run --fuzz=0`. It names the patch and the hunk and tells the author to regenerate
+  it with `git diff`. `proofs.yml` gains the input `exact-falsification-patches`, false by default:
+  a drifted patch prints a warning annotation and the job still passes. Set it true after
+  regenerating the patches, and the finding fails the form check and the loom replay. A later
+  release flips the default. Most crate repositories carry drifted patches today; regenerate
+  first.
+- The comparison check accepts the README's link to `docs/compared-crates.toml` in its absolute
+  form: `https://github.com/<org>/<repo>/blob/<ref>/docs/compared-crates.toml`, and the scaffold
+  README says to use it with `main`. A relative link is dead on docs.rs and crates.io. The relative
+  form still passes, and an absolute link to anywhere else is a finding.
+
+## v17 (2026-12-08)
+
+- The architect label no longer holds a dependency on one of our own crates. A git dependency on a
+  `partsfoundry` repository or on `nifeos/moho_abi` passes, and so does a plain crates.io
+  requirement for a package named in `helpers/own-crates.txt`, the one list of our crates' names.
+  A third-party crate, and a name that only resembles ours (`moho_abi2`, `partsfoundry-fork`),
+  still holds. A change of source on a package already in the graph was never new and still is not.
+- A mutation entry of `.github/mutants-exempts` may end its mutation with `(N mutants)`, N of 2 or
+  more: `src/lib.rs: replace | with ^ in Flags::bits (2 mutants) # <reason>`. It covers exactly N
+  survivors with that mutation in that function, wherever they move. More survivors than N fail as
+  ambiguous; fewer fail the full run as stale (the changed-lines run cannot count them all). A
+  count, not an occurrence index, because an index is an order: a reason given for the first
+  occurrence would pass to another without a word when an edit to the function reorders them. Under
+  `mutants-exempts-listed.sh` an entry now passes when cargo-mutants lists at least as many mutants
+  as it counts, since the caught ones are listed too; until now one with two listed was refused.
+- Each `<file>:<line>` entry prints a warning in the job log of every run that reads the file, and
+  is still judged as before. `helpers/mutants_exempts_convert.py` rewrites them by mutation:
+  `python3 <template checkout>/helpers/mutants_exempts_convert.py --mutate Cargo.toml
+  .github/mutants-exempts`, from the repository root, runs cargo-mutants over the exempted lines and
+  rewrites the file in place; given a full run's downloaded `mutants.out` shards instead of
+  `--mutate`, it reads those. An entry it cannot rewrite is kept and named, with exit 1.
+- An entry pasted with cargo-mutants' `:line:column` after the file, or naming one mutation twice,
+  is refused with the fix, where until now the first read as an entry for a file that does not exist.
 
 ## v15 (2026-12-07)
 
