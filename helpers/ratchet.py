@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""An opt-in ratchet for a caller's large debt: counts that only fall, held to a baseline file.
+"""An opt-in ratchet for a caller's large debt: rows that only fall, held in a baseline file.
 
     <counter> | python3 ratchet.py check --baseline FILE [--base REF]
     <counter> | python3 ratchet.py bank --baseline FILE
@@ -8,9 +8,10 @@
 
 Most debts here are paid to zero and held by a fixed limit with no baseline (`passive_voice.py`,
 `typos_gate.sh`, `file_length.py` and the rest). A caller whose debt is too large to pay in one
-change may hold it with this engine instead: every measure's count may only fall, and `bank`
-lowers a row to a fall so that it cannot then be undone. A crate under the fixed limits never
-needs it, and no workflow in this repository calls it; a caller wires it into its own checks.
+change may hold it with this engine instead: no count may rise above its row, and a row only
+falls. Bank a fall with `bank` in the change that makes it: a fall left unbanked can be undone by
+a later change. A crate under the fixed limits never needs it, and no workflow in this repository
+calls it; a caller wires it into its own checks.
 
 **Input.** The counts arrive on standard input, one per line: `<measure>\\t<key>\\t<count>`. The
 measure names what is counted (`passive`, `typos`, `in-body`), the key is any text without a tab
@@ -33,7 +34,8 @@ counts as 0. The rules:
    row, so dead rows cannot accumulate. A count below its row passes: each row is a ceiling, and
    `bank` lowers it, in the same change or a later one. Two changes that each lower one row then
    both pass when a merge queue tests them together; an exact match would fail that group, since
-   each change writes its own number and the merged tree is lower than either.
+   each change writes its own number and the merged tree is lower than either. The exception is a
+   group that pays a row to 0 together: it fails until `bank` drops the row.
 4. With `--base REF`, the baseline is read at `REF` (`git show REF:FILE`, run in the baseline's
    directory). A row that is not at `REF` fails (a row may not be added), and so does a row above
    its count at `REF` (a row may not rise). If the file does not exist at `REF`, this rule is
@@ -60,7 +62,7 @@ import subprocess
 import sys
 import tempfile
 
-HEADER_LINE = ('# Counts that only fall: held by crate-workflows helpers/ratchet.py. '
+HEADER_LINE = ('# Rows that only fall: held by crate-workflows helpers/ratchet.py. '
                'Run `ratchet.py bank` to lower a row; nothing raises one.')
 COUNT = re.compile(r'[0-9]+')
 
@@ -356,6 +358,13 @@ def selftest():
         code, err = run(['check', '--baseline', tracked, '--base', 'v1'],
                         tsv(('passive', 'a.md', 3), ('passive', 'b.md', 2)))
         expect('a row lowered in the change passes with a count below it', (code, err), (0, ''))
+        # The exception: two changes each bank 1 against a row of 2; merged, the count is 0.
+        with open(tracked, 'w', encoding='utf-8') as fh:
+            fh.write(tsv(('passive', 'a.md', 5), ('passive', 'b.md', 1)))
+        code, err = run(['check', '--baseline', tracked, '--base', 'v1'],
+                        tsv(('passive', 'a.md', 5)))
+        expect('a group that pays a row to 0 fails until bank drops it',
+               (code, 'a row of 1 against 0 counted: paid' in err), (1, True))
         code, err = run4(tsv(('passive', 'a.md', 5)), 'before')
         expect('rule 4 is skipped when the file is not at REF', (code, err), (0, ''))
         code, err = run4(tsv(('passive', 'a.md', 5)), 'no-such-ref')

@@ -41,8 +41,9 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 - `helpers/ratchet.py` (provisional name) holds each row as a ceiling: a count below its row
   passes, and `bank` lowers the row in the same change or a later one. An exact match failed a
   merge group in which two changes each lowered one row. A row whose count is 0 still fails until
-  `bank` drops it. The change only removes failures, so no caller that passes today fails
-  afterwards.
+  `bank` drops it, so two changes that together pay a row to 0 fail their group. Bank a fall in
+  the change that makes it: one left unbanked can be undone. The change only removes failures, so
+  no caller that passes today fails afterwards.
 
 ## v22 (2026-12-13)
 
