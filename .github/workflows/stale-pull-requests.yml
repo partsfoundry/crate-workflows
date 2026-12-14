@@ -1,0 +1,123 @@
+# The reusable stale pull requests workflow: labels an open pull request `stalled` when nothing has
+# happened on it for the idle period, posts the caller's message each time it does, and removes the
+# label at the next run after any activity. It acts on pull requests only, drafts included, and
+# never closes anything. It runs actions/stale with the caller's GITHUB_TOKEN and holds no secret.
+# The rules it adds to actions/stale, the exempt list and the label removal, are
+# helpers/stale_pull_requests.py's, whose selftest script/lint runs.
+#
+# Provisional name, for calef's naming pass, like the rest of this repository.
+
+name: stale pull requests
+
+on:
+  workflow_call:
+    inputs:
+      idle-days:
+        description: Days without activity before a pull request is labeled stalled (fractions allowed).
+        type: number
+        default: 7
+      message:
+        description: The comment posted on a pull request each time it is labeled stalled.
+        type: string
+        default: >-
+          This pull request has had no activity for a while, so it is labeled `stalled`.
+          Please post an update or push a change; any activity removes the label.
+      exempt-labels:
+        description: Labels, separated by commas or newlines, that exempt a pull request in addition to needs-architect.
+        type: string
+        default: ''
+      operations-per-run:
+        description: The most GitHub API operations one run may spend (actions/stale's own input).
+        type: number
+        default: 300
+      dry-run:
+        description: Read and report, and change nothing.
+        type: boolean
+        default: false
+    outputs:
+      exempt-labels:
+        description: The labels that exempt a pull request in this run (needs-architect, then the caller's), joined by commas.
+        value: ${{ jobs.stale.outputs.exempt-labels }}
+
+jobs:
+  stale:
+    name: stale pull requests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    # One live run at a time in a repository. A dry run gets a group of its own, so a selftest
+    # never waits on, or is cancelled by, another run.
+    concurrency:
+      group: ${{ inputs.dry-run && format('stale-pull-requests-dry-run-{0}-{1}', github.run_id, github.run_attempt) || 'stale-pull-requests' }}
+      cancel-in-progress: false
+    outputs:
+      exempt-labels: ${{ steps.exempt.outputs.labels }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: helpers
+          persist-credentials: false
+      # needs-architect waits on a ruling, so a pull request carrying it is quiet on purpose.
+      - name: List the exempt labels
+        id: exempt
+        shell: bash
+        env:
+          EXTRA: ${{ inputs.exempt-labels }}
+        run: |
+          python3 .crate-workflows/helpers/stale_pull_requests.py exempt-labels --extra="$EXTRA" \
+            --github-output "$GITHUB_OUTPUT"
+      - name: Create the stalled label when it is missing
+        if: ${{ !inputs.dry-run }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if ! gh api "repos/$REPOSITORY/labels/stalled" --silent 2>/dev/null; then
+            gh label create stalled --repo "$REPOSITORY" --color fbca04 \
+              --description "No activity for the idle period; any activity removes it"
+          fi
+      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11
+        with:
+          days-before-issue-stale: -1
+          days-before-issue-close: -1
+          days-before-pr-stale: ${{ inputs.idle-days }}
+          days-before-pr-close: -1
+          stale-pr-label: stalled
+          stale-pr-message: ${{ inputs.message }}
+          remove-pr-stale-when-updated: true
+          exempt-pr-labels: ${{ steps.exempt.outputs.labels }}
+          exempt-draft-pr: false
+          operations-per-run: ${{ inputs.operations-per-run }}
+          debug-only: ${{ inputs.dry-run }}
+      # A workaround for an upstream bug that is still open, actions/stale#1378: the action leaves
+      # `stalled` on a pull request whose only update made no issue event, such as a push. The
+      # helper names each pull request updated more than a minute after the label went on, and each
+      # one that carries an exempt label; this step removes the label from those. Remove the step
+      # once #1378 is fixed in the pinned release.
+      - name: Remove stalled where the action leaves it
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EXEMPT: ${{ steps.exempt.outputs.labels }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          python3 .crate-workflows/helpers/stale_pull_requests.py removals --repository="$REPOSITORY" \
+            --exempt="$EXEMPT" >"$RUNNER_TEMP/removals.tsv"
+          echo "pull requests to unlabel: $(wc -l <"$RUNNER_TEMP/removals.tsv")"
+          while IFS=$'\t' read -r number reason; do
+            if [ "$DRY_RUN" = true ]; then
+              echo "dry run: would remove stalled from #$number: $reason"
+            else
+              echo "removing stalled from #$number: $reason"
+              gh api -X DELETE "repos/$REPOSITORY/issues/$number/labels/stalled" --silent
+            fi
+          done <"$RUNNER_TEMP/removals.tsv"
