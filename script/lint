@@ -477,6 +477,18 @@ for path in ("scaffold/caller-workflows/release.yml", "scaffold-workspace/releas
 PY
 echo "ok"
 
+echo "==> the held-dependency notice in check / standalone is a notice, never a failure"
+# A crate that carries publish = false may hold a git source, or a path with no version, on purpose
+# while it waits for a sibling's first release. check / standalone prints one ::notice:: for each
+# (helpers/publishable_dependencies.py held). The step must call the held mode: refuse there would
+# turn a deliberate hold into a red pull request, and report would warn on top of the gate's list.
+grep -qF 'publishable_dependencies.py held "$MANIFEST"' .github/workflows/check.yml ||
+	fail "check / standalone does not print the held-dependency notice"
+if grep -nE 'publishable_dependencies[.]py (refuse|report) ' .github/workflows/check.yml; then
+	fail "check.yml names a failing mode of publishable_dependencies.py; held mode is the notice"
+fi
+echo "ok"
+
 echo "==> tracked-but-ignored files"
 sh helpers/tracked-litter-selftest.sh || fail "the tracked-but-ignored selftest"
 sh helpers/tracked_litter.sh || fail "this repository tracks output"

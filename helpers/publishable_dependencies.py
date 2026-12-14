@@ -3,6 +3,7 @@
 
     python3 helpers/publishable_dependencies.py refuse MANIFEST
     python3 helpers/publishable_dependencies.py report MANIFEST
+    python3 helpers/publishable_dependencies.py held MANIFEST
     python3 helpers/publishable_dependencies.py --selftest
 
 `cargo publish` keeps only a dependency's version requirement, so a dependency that has no version
@@ -32,8 +33,18 @@ command, and the exit code is 1. `report` is for a rehearsal or a tag-only run: 
 plain and as a `::warning::` workflow command, and the exit code is 0, because a rehearsal of a crate
 with `publish = false` stands in for an unpublished sibling on purpose (helpers/unpublished_siblings.py).
 
-EXIT CODES. 0: no finding, or `report` mode. 1: `refuse` mode with a finding. 2: a usage error, or
-a MANIFEST that is not a package (a virtual workspace root names none) or that cargo cannot read.
+`held` is for `check / standalone`, on the pull request: it speaks only for a crate that carries
+`publish = false`, which may hold such a dependency on purpose while it waits for a sibling's first
+release (`helpers/unpublished_siblings.py`). Each finding prints plain and as a `::notice::` workflow
+command, naming the dependency and saying it is held until the crate is publishable, and the exit
+code is 0. A crate that may be published prints nothing at all: the release gate already lists its
+findings before a tag, and a second report would say the same thing twice. The step that calls
+`held` never fails the job, so the mode also answers 0 for a MANIFEST it cannot read, with a notice,
+rather than turning a visibility aid into a red check.
+
+EXIT CODES. 0: no finding, or `report` or `held` mode. 1: `refuse` mode with a finding. 2: a usage
+error, or, in `refuse` and `report`, a MANIFEST that is not a package (a virtual workspace root
+names none) or that cargo cannot read.
 """
 
 import contextlib
@@ -48,6 +59,7 @@ from unpublished_siblings import git_url
 
 USAGE = ('usage: publishable_dependencies.py refuse MANIFEST\n'
          '       publishable_dependencies.py report MANIFEST\n'
+         '       publishable_dependencies.py held MANIFEST\n'
          '       publishable_dependencies.py --selftest')
 KIND_ORDER = {None: 0, 'build': 1, 'dev': 2}
 
@@ -66,7 +78,11 @@ def metadata(manifest):
 
 
 def findings(package, manifest):
-    """One string per dependency `cargo publish` cannot package, by kind and then by key."""
+    """One record per dependency `cargo publish` cannot package, by kind and then by key.
+
+    `text` is the finding as `refuse` and `report` print it. `held` is the same finding as `held`
+    prints it, for a crate that keeps the dependency on purpose until it is publishable.
+    """
     base = os.path.dirname(os.path.realpath(manifest))
     out = []
     for dep in package['dependencies']:
@@ -79,44 +95,77 @@ def findings(package, manifest):
         req = dep['req']
         versioned = req != '*'
         source = dep.get('source') or ''
-        text = None
+        text = held = None
         if source.startswith('git+'):
             url, _ = git_url(source)
             if versioned:
                 text = (f'{manifest}: the {label} dependency {named}{where} comes from git ({url}); '
                         f'cargo publish keeps only its version, {req}, and resolves it on crates.io. '
                         f'Remove the git source if crates.io has {name} at {req}, or publish {name} first.')
+                held = (f'{manifest}: the {label} dependency {named}{where} comes from git ({url}) and '
+                        f'is held until this crate is publishable; cargo publish would keep only its '
+                        f'version, {req}, and resolve it on crates.io.')
             elif kind != 'dev':
                 text = (f'{manifest}: the {label} dependency {named}{where} comes from git ({url}) '
                         f'with no version, and cargo publish refuses it. '
                         f'Publish {name} first and name it by version.')
+                held = (f'{manifest}: the {label} dependency {named}{where} comes from git ({url}) '
+                        f'with no version and is held until this crate is publishable; '
+                        f'cargo publish refuses it.')
         elif dep.get('path') and not source and not versioned and kind != 'dev':
             path = os.path.relpath(dep['path'], base)
             text = (f'{manifest}: the {label} dependency {named}{where} is a path ({path}) '
                     f'with no version, and cargo publish refuses it. '
                     f'Publish {name} first and give it a version beside the path.')
+            held = (f'{manifest}: the {label} dependency {named}{where} is a path ({path}) '
+                    f'with no version and is held until this crate is publishable; '
+                    f'cargo publish refuses it.')
         if text:
-            out.append((KIND_ORDER[kind], key, text))
-    return [t for _, _, t in sorted(out, key=lambda e: (e[0], e[1]))]
+            out.append({'order': KIND_ORDER[kind], 'key': key, 'text': text, 'held': held})
+    return sorted(out, key=lambda e: (e['order'], e['key']))
+
+
+def publishable(package):
+    """Whether this package may be published, as helpers/crate_info.py reads it: an empty list is not."""
+    listed = package.get('publish')
+    return listed is None or bool(listed)
 
 
 def main(argv):
-    if len(argv) != 2 or argv[0] not in ('refuse', 'report'):
+    if len(argv) != 2 or argv[0] not in ('refuse', 'report', 'held'):
         print(USAGE, file=sys.stderr)
         return 2
     mode, manifest = argv
     try:
-        found = findings(metadata(manifest), manifest)
+        package = metadata(manifest)
+        found = findings(package, manifest)
     except RuntimeError as e:
-        print(f'publishable_dependencies: {e}', file=sys.stderr)
-        return 2
+        if mode != 'held':
+            print(f'publishable_dependencies: {e}', file=sys.stderr)
+            return 2
+        print(f'::notice::publishable_dependencies could not read {manifest} ({e}); '
+              f'no held dependency is listed, and this notice never fails the job')
+        return 0
+    if mode == 'held' and publishable(package):
+        # The release gate lists the same findings for a crate that may be published, before its
+        # tag; a second report on every pull request would say it twice.
+        return 0
     if not found:
         print(f'==> {manifest}: cargo publish can package every dependency')
         return 0
+    if mode == 'held':
+        for f in found:
+            print(f['held'])
+            print(f"::notice::{f['held']}")
+        n = len(found)
+        count = '1 dependency' if n == 1 else f'{n} dependencies'
+        print(f'==> {manifest}: {count} cargo publish cannot package, '
+              f'held until this crate is publishable')
+        return 0
     command = 'error' if mode == 'refuse' else 'warning'
     for f in found:
-        print(f)
-        print(f'::{command}::{f}')
+        print(f['text'])
+        print(f'::{command}::{f["text"]}')
     n = len(found)
     count = '1 dependency' if n == 1 else f'{n} dependencies'
     if mode == 'refuse':
@@ -218,8 +267,44 @@ def selftest():
         check('several', code == 1 and len(lines(out, '::error::')) == 2
               and '2 dependencies cargo publish cannot package' in out, (code, out, err))
 
+        # 181: `check / standalone` prints one notice per finding while the crate is held by
+        # `publish = false`, and says nothing for a crate that may be published, whose findings
+        # the release gate lists before its tag.
+        m = crate(d, 'held_git', f'publish = false\n[dependencies]\nremote = {{ {GIT} }}\n')
+        code, out, err = run('held', m)
+        notices = lines(out, '::notice::')
+        check('held: a held crate notices its git dependency', code == 0 and len(notices) == 1
+              and '`remote`' in notices[0]
+              and 'held until this crate is publishable' in notices[0]
+              and '::error::' not in out and '::warning::' not in out, (code, out, err))
+        check('held: the plain line and the notice carry the same text',
+              lines(out, m)[0] == notices[0][len('::notice::'):], (code, out, err))
+
+        m = crate(d, 'held_empty', f'publish = []\n[dependencies]\nremote = {{ {GIT} }}\n')
+        code, out, err = run('held', m)
+        check('held: an empty registry list is held too', code == 0
+              and len(lines(out, '::notice::')) == 1, (code, out, err))
+
+        m = crate(d, 'held_published', f'[dependencies]\nremote = {{ {GIT} }}\n')
+        code, out, err = run('held', m)
+        check('held: a crate that may be published prints nothing', code == 0 and out == '',
+              (code, out, err))
+        code, out, err = run('report', m)
+        check('held: and report still warns for it', code == 0
+              and len(lines(out, '::warning::')) == 1, (code, out, err))
+
+        m = crate(d, 'held_clean', 'publish = false\n[dependencies]\nserde = "1"\n')
+        code, out, err = run('held', m)
+        check('held: a held crate with no finding prints no notice', code == 0
+              and 'cargo publish can package every dependency' in out and '::' not in out,
+              (code, out, err))
+
         code, out, err = run('refuse', os.path.join(root, 'Cargo.toml'))
         check('virtual root', code == 2 and 'is not a package' in err, (code, out, err))
+        code, out, err = run('held', os.path.join(root, 'Cargo.toml'))
+        check('held: a manifest it cannot read is a notice, never a failure', code == 0
+              and 'no held dependency is listed' in out and 'is not a package' in out,
+              (code, out, err))
 
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):

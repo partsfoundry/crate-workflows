@@ -490,6 +490,16 @@ jobs:
           python3 .crate-workflows/helpers/readme_badges.py --crate-dir "$(dirname "$MANIFEST")" \
             --repository "$GITHUB_REPOSITORY" --published "$mode" --on-lookup-failure skip \
             --fork-file "$GITHUB_WORKSPACE/.github/fork-upstream.toml" --summary "$GITHUB_STEP_SUMMARY"
+      # A crate carrying publish = false may hold a git source, or a path with no version, on
+      # purpose while it waits for a sibling's first release. cargo publish cannot package such a
+      # dependency, and nothing says so on its pull requests until someone rehearses a release, so
+      # this step prints one notice for each while the crate is held, naming the dependency and
+      # saying it is held until the crate is publishable (helpers/publishable_dependencies.py).
+      # A crate that may be published gets the same list from the release gate, before its tag, and
+      # this step says nothing for it. NOTICE ONLY: the helper answers 0 whatever it finds, and a
+      # manifest it cannot read is a notice too, so the step never fails the job.
+      - name: dependencies held until this crate is publishable (notice only)
+        run: python3 .crate-workflows/helpers/publishable_dependencies.py held "$MANIFEST"
       # Three README checks, over the README and the crate root's doc comment: an acronym used before
       # the text defines it (helpers/readme_acronyms.py), rhetorical or inflated wording from
       # helpers/inflated_wording.toml (helpers/inflated_wording.py), and the README's sections in
