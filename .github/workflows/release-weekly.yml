@@ -143,7 +143,12 @@ jobs:
       # each is closed with a comment naming this tag, and its branch is deleted.
       - name: open the changelog pull request
         if: steps.choose.outputs.tag != ''
-        run: sh helpers/changelog-pull-request.sh open "$TAG"
+        run: |
+          out="$(sh helpers/changelog-pull-request.sh open "$TAG")"
+          printf '%s\n' "$out"
+          case "$out" in
+            skip:*) echo "::error::the release just created is not the newest by the API; no changelog pull request. Dispatch refold: $TAG once it is."; exit 1 ;;
+          esac
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           TAG: ${{ steps.choose.outputs.tag }}
