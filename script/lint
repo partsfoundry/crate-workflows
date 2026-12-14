@@ -440,6 +440,8 @@ echo "ok"
 
 echo "==> workflow shape and budgets"
 "$py" helpers/workflow_shape.py
+grep -qF 'helpers/stale_pull_requests.py decide' .github/workflows/stale-pull-requests.yml ||
+	fail "stale-pull-requests.yml does not ask helpers/stale_pull_requests.py which pull requests lose stalled"
 "$py" helpers/job_budget.py lint
 echo "ok"
 
