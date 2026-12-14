@@ -1,0 +1,16 @@
+# Labels a pull request `stalled` after a week without activity and comments on it; any activity
+# removes the label at the next run. It never closes anything. The called workflow's documentation,
+# docs/stale-pull-requests.md in the template, lists its inputs.
+name: stale pull requests
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  stale:
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@PINS@
