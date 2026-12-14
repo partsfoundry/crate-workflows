@@ -298,6 +298,7 @@ jobs:
       # removed once the pattern is fixed.
       - name: patch output on a shifted hunk (diagnostic)
         run: |
+          set +e
           dir="$(mktemp -d)"
           mkdir -p "$dir/src"
           { echo '// added above'; for n in $(seq 0 29); do echo "// line $n"; done; } > "$dir/src/lib.rs"
@@ -311,6 +312,8 @@ jobs:
             '+// weakened' \
             ' // line 15' > "$dir/change.patch"
           patch -p1 --dry-run --fuzz=0 --no-backup-if-mismatch -d "$dir" -i "$dir/change.patch" 2>&1 | cat -vet; echo "exit: ${PIPESTATUS[0]}"
+          patch -p1 --dry-run --fuzz=0 --verbose --no-backup-if-mismatch -d "$dir" -i "$dir/change.patch" 2>&1 | cat -vet; echo "exit verbose: ${PIPESTATUS[0]}"
+          patch --help 2>&1 | head -30
           true
       - run: python3 helpers/falsify.py --selftest
 
