@@ -204,6 +204,11 @@ echo "==> the Held on line's form, and only a merge releases a target"
 sh helpers/held-on-selftest.sh
 echo "ok"
 
+echo "==> a refold cuts only our app's pull request of the newest release, from main"
+# Runs helpers/changelog-pull-request.sh against a stand-in gh and a local bare repository: no network.
+sh helpers/changelog-pull-request-selftest.sh
+echo "ok"
+
 echo "==> mutation-diff exempts only the caller's own app on its own branch"
 sh helpers/mutation-diff-exempt-selftest.sh
 echo "ok"
@@ -430,6 +435,8 @@ echo "ok"
 
 echo "==> workflow shape and budgets"
 "$py" helpers/workflow_shape.py
+grep -qF 'helpers/stale_pull_requests.py decide' .github/workflows/stale-pull-requests.yml ||
+	fail "stale-pull-requests.yml does not ask helpers/stale_pull_requests.py which pull requests lose stalled"
 "$py" helpers/job_budget.py lint
 echo "ok"
 
