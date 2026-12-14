@@ -6,6 +6,11 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
+      exclude:
+        - "partsfoundry/*"
+        - "nifeos/*"
     commit-message:
       prefix: ci
     groups:
