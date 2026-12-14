@@ -16,6 +16,11 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   `bank` drops it, so two changes that together pay a row to 0 fail their group. Bank a fall in
   the change that makes it: one left unbanked can be undone. The change only removes failures, so
   no caller that passes today fails afterwards.
+- `helpers/ratchet.py check --base-counts FILE` (provisional name) adds rule 5: with the file, a
+  measured count above its count at the base fails, and an absent count at the base is 0, so an
+  unbanked fall cannot be undone. The file holds the counts the caller measures on the base tree,
+  since the counter stays the caller's. Without the option nothing changes. No workflow changes, so
+  no caller changes; a caller takes it up by measuring its base tree and passing the file (#225).
 
 ## v23 (2026-12-14)
 
