@@ -96,11 +96,11 @@ jobs:
           exempt-draft-pr: false
           operations-per-run: ${{ inputs.operations-per-run }}
           debug-only: ${{ inputs.dry-run }}
-      # The last two steps work around an upstream bug that is still open, actions/stale#1378: the
+      # The last step works around an upstream bug that is still open, actions/stale#1378: the
       # action leaves `stalled` on a pull request whose only update made no issue event, such as a
       # push. helpers/stale_pull_requests.py decides which pull requests lose the label (its
       # docstring holds the rules, and script/lint tests them); this step fetches what it reads and
-      # removes the label where it says to. Remove both steps once #1378 is fixed in the pinned
+      # removes the label where it says to. Remove it once #1378 is fixed in the pinned
       # release.
       - name: Remove stalled where the action leaves it
         shell: bash
