@@ -407,26 +407,29 @@ cp -R scaffold/. "$f/one"
 cp -R scaffold-workspace/. "$f/several"
 cp -R scaffold/. "$f/unknown"
 pins="$(printf 'b%.0s' $(seq 1 40))"
-"$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" "$f/one" >/dev/null ||
+"$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" --tag v0 "$f/one" >/dev/null ||
 	fail "scaffold_fill could not fill scaffold/"
-"$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" "$f/several" >/dev/null ||
+"$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" --tag v0 "$f/several" >/dev/null ||
 	fail "scaffold_fill could not fill scaffold-workspace/"
 if grep -rnE --include='*.yml' '@[A-Z][A-Z0-9_]*@' "$f/one" "$f/several"; then
 	fail "a filled scaffold still holds a placeholder"
 fi
 grep -qF "cron: '$("$py" helpers/mutation_plan.py schedule byte_glob)'" "$f/one/caller-workflows/mutation.yml" ||
 	fail "the filled mutation.yml lacks the planner's schedule"
+if grep -rnE --include='*.yml' 'uses:.*/crate-workflows/' "$f/one" "$f/several" | grep -vE "@$pins # v0\$"; then
+	fail "a filled call does not end in the release SHA and its tag"
+fi
 printf "x: '@NOT_KNOWN@'\n" >"$f/unknown/caller-workflows/extra.yml"
-if "$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" "$f/unknown" >/dev/null 2>&1; then
+if "$py" helpers/scaffold_fill.py --name byte_glob --pins "$pins" --tag v0 "$f/unknown" >/dev/null 2>&1; then
 	fail "scaffold_fill passed a copy with a placeholder it does not know"
 fi
 echo "ok"
 
-echo "==> actions are pinned to a commit SHA"
+echo "==> actions are pinned to a commit SHA with their version"
 unpinned="$(git grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]' -- .github |
 	grep -vE 'uses:[[:space:]]+\./' |
-	grep -vE 'uses:[[:space:]]+[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$)' || true)"
-[ -z "$unpinned" ] || fail "an action is not pinned to a full SHA:
+	grep -vE 'uses:[[:space:]]+[^@[:space:]]+@[0-9a-f]{40}[[:space:]]+#[[:space:]]+v?[0-9]' || true)"
+[ -z "$unpinned" ] || fail "an action is not pinned to a full SHA with its version in a trailing comment:
 $unpinned"
 echo "ok"
 
