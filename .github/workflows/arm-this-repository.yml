@@ -1,0 +1,23 @@
+# This repository's own caller of arm.yml: arms the weekly changelog pull request (release-weekly.yml).
+# pull_request_target, not pull_request: a Dependabot pull_request run gets a read-only token and no
+# secret. The called workflow never checks out the pull request; it reads it through the API.
+name: arm
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+permissions:
+  contents: read
+  pull-requests: read
+jobs:
+  arm:
+    # One run at a time for each pull request, in push order; a newer push replaces a waiting run.
+    concurrency:
+      group: arm-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    uses: ./.github/workflows/arm.yml
+    with:
+      # release-weekly.yml changes only the changelog; a Kani bump (.kani-version) is not ours to arm.
+      bot-paths: CHANGELOG.md
+    secrets:
+      NIFE_SMELTER_APP_ID: ${{ secrets.NIFE_SMELTER_APP_ID }}
+      NIFE_SMELTER_PRIVATE_KEY: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}

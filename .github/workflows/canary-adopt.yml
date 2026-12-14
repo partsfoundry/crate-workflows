@@ -1,8 +1,9 @@
 # The canary's release ritual, opened by machine: after each template release, one pull request on
 # partsfoundry/crate-workflows-test moves every caller to the release's commit, copied from that
 # release's scaffold/caller-workflows with the pin filled in, so the canary runs exactly what a
-# crate would adopt. The inputs the canary sets itself carry over (helpers/adopt_callers.py). A
-# person still reads the eleven required checks and merges; nothing here merges.
+# crate would adopt. The inputs the canary sets itself carry over (helpers/adopt_callers.py). Nothing
+# here merges: once the canary calls arm.yml, that arms the pull request, and the eleven required
+# checks gate the merge.
 #
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
