@@ -183,6 +183,29 @@ cat >"$no_unreleased_changelog" <<'EOF'
 
 - Old entry.
 EOF
+# Headings that only start with the tag: neither is `## v24` followed by a space or the line's end,
+# so neither may answer the already-folded skip.
+near_miss_changelog="$work/near-miss-changelog.md"
+cat >"$near_miss_changelog" <<'EOF'
+# Changelog
+
+## v240 (2026-12-01)
+
+- An older release's entry.
+
+## v24x (2026-12-02)
+
+- Another older entry.
+
+## Unreleased
+
+- A.
+- B.
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
 
 new_answers
 answer repos/o/r/releases/latest "$latest_v24"
@@ -232,6 +255,14 @@ new_answers
 answer repos/o/r/releases/latest "$latest_v24"
 answer "$pulls_v24" '[]'
 answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$near_miss_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+refold_run 'a heading that only starts with the tag is not its heading' 0 'open-fold' v24
+
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
 answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$nothing_changelog"
 answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
 refold_run 'no entry to fold' 0 \
@@ -246,9 +277,19 @@ answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
 refold_run 'the marker lags' 0 \
 	'skip: releases/latest still names v23; v24 is newer, so the newest release has not caught up. Dispatch again once it does.' v24
 
-new_answers
-answer repos/o/r/releases/latest '{"tag_name":"nightly"}'
-refold_run 'the newest release is not v<number>' 1 '' v24
+# Each `latest` that is read but is not `v<N>` must be refused by one of the two checks. Both are
+# proven here because each value passes the other check: `24` passes the second, `v0` the first.
+# Every answer a caught-up helper reads is present, so a helper that runs past the checks answers
+# `open-fold` and the case fails.
+for latest in nightly 24 v0; do
+	new_answers
+	answer repos/o/r/releases/latest "{\"tag_name\":\"$latest\"}"
+	answer "$pulls_v24" '[]'
+	answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$seed_changelog"
+	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+	refold_run "the newest release is not v<number> ($latest)" 1 '' v24
+done
 
 new_answers
 answer repos/o/r/releases/latest "$latest_v24"
