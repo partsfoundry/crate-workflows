@@ -183,7 +183,7 @@ runs the package build and the door by hand, with no credential, and publishes n
 | file-length ratchet, 2,000 lines | same limit, no baseline file (a new repository starts under the cap) | `check / standalone` |
 | comment-block ratchet, 40 lines | same rule | `check / standalone` |
 | workspace lints | `unsafe_op_in_unsafe_fn`, `missing_docs`, and `unexpected_cfgs` naming `cfg(kani)` required in the crate's own `[lints]` | `check / standalone` |
-| orphan Rust files | every `.rs` file sits in the module tree; `build.rs`, `tests/`, `benches/`, `examples/`, each included file and the `path` of every Cargo target is a root, and code another project owns may be listed in `.github/orphan-modules-exemptions` | `check / standalone` |
+| orphan Rust files | `src/`, `tests/`, `benches/`, `examples/` and the crate root's own `.rs` files are judged; a directory under the three with its own `Cargo.toml` is a crate of its own; a file no declaration reaches fails | `check / standalone` |
 | prose ratchet | README and CHANGELOG at nife's caps (3,000 words, median 20, longest 40) | `check / standalone` |
 | passive-voice ratchet | README, the CHANGELOG's `## Unreleased` section (released entries are history and skipped; the limit and the 200-word floor use the whole file's words; a heading that names Unreleased but is not one is refused) and `docs/*.md` at nife's limit of 2 passives per 1,000 prose words; no baseline | `check / standalone` |
 | history ratchet | README and `docs/*.md` carry no phrase that only a history uses (`supersede`, `renamed from`, `moved from` a document, a Timeline heading); the CHANGELOG is exempt; no baseline | `check / standalone` |
