@@ -7,6 +7,12 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `helpers/semver_major.py` drops the location a finding carries before it compares the pull
+  request's findings with its merge base's, and now drops `, previously at /path:line` too, the
+  form `inherent_associated_pub_const_missing` prints (#229). A major break the base already
+  carries no longer reads as new and no longer holds the pull request, and a break the base does
+  not carry still holds it. No caller changes anything to take it up.
+
 - `stale-pull-requests.yml` (provisional name), a new reusable workflow, labels an open pull request
   `stalled` after `idle-days` without activity (default 7) and posts `message`, whose default any
   contributor can read (#230). It skips `needs-architect` and the caller's `exempt-labels`, never
