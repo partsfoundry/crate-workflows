@@ -237,11 +237,13 @@ def main(argv):
     name = Path(exemptions).name if exemptions else 'orphan-modules-exemptions'
     bad = False
     findings = []
+    judged_paths = set()
     for root in srcs:
         if not (root / 'Cargo.toml').is_file():
             print(f'orphan_modules: no Cargo.toml in {root}', file=sys.stderr)
             bad = True
             continue
+        judged_paths.update(exemptions_file.normal_path(str(p)) for p in judged(root))
         findings.extend(orphans(root))
     used = set()
     for p in findings:
@@ -254,8 +256,18 @@ def main(argv):
             bad = True
     for key, entry in entries.items():
         if key not in used:
-            print(f'orphan_modules: {name}:{entry["line"]}: {key[0]} is in a module tree or does '
-                  'not exist in this run; drop the entry', file=sys.stderr)
+            # Say why the entry found nothing: a file this run judges and a root reaches is in a
+            # module tree; a file it does not judge is outside the directories the rule reads, and a
+            # nested package's own files are judged, so they land in the first two cases.
+            if key[0] in judged_paths:
+                why = 'is in a module tree'
+            elif Path(key[0]).is_file():
+                why = ('is outside the crate root, src/, tests/, benches/ and examples/, so this '
+                       'run does not judge it')
+            else:
+                why = 'does not exist in this run'
+            print(f'orphan_modules: {name}:{entry["line"]}: {key[0]} {why}; drop the entry',
+                  file=sys.stderr)
             bad = True
     if not bad:
         print('==> orphan modules: every Rust file is declared')
