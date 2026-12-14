@@ -18,7 +18,11 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   unbanked fall cannot be undone. The file holds the counts the caller measures on the base tree,
   since the counter stays the caller's. Without the option nothing changes. No workflow changes, so
   no caller changes; a caller takes it up by measuring its base tree and passing the file (#225).
-- `helpers/comment_blocks.py` measures block comments (`/* */`, `/** */`, `/*! */`, nested ones included) as it measures `//` runs. A block comment joins an adjacent run of its kind, and `////` is a plain comment, as in the Rust reference. The helper carries a selftest. No caller holds a block over 40 lines under the new measure at its main branch. Callers take the change with their next pin bump (#219).
+- `helpers/comment_blocks.py` measures block comments (`/* */`, `/** */`, `/*! */`, nested ones
+  included) as it measures `//` runs. A block comment joins an adjacent run of its kind, and `////`
+  is a plain comment, as in the Rust reference. The helper carries a selftest. No caller holds a
+  block over 40 lines under the new measure at its main branch. Callers take the change with its
+  next pin bump (#219).
 
 ## v23 (2026-12-14)
 

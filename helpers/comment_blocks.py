@@ -7,7 +7,8 @@
 A comment is a span of source text: a line comment (`//` to the end of its line) or a block
 comment (`/*` to its matching `*/`, nested pairs counted, as Rust nests them). Each span is an
 outer doc comment (`///`, not `////`; `/**`, not `/***` and not `/**/`), an inner doc comment
-(`//!`, `/*!`) or plain (`////` and longer, `/***` and longer, `/**/`). A block is a run of spans
+(`//!`, `/*!`) or plain (every other comment: `//`, `/*`, `////` and longer, `/***` and longer,
+and the empty `/**/`). A block is a run of spans
 of one kind in which each span follows the one before it with nothing but spaces, tabs, `\r` and
 at most one newline between them; a blank line, a line of code or a change of kind ends a block.
 A block's length is its last line minus its first line, plus one, and a block of 40 lines passes
