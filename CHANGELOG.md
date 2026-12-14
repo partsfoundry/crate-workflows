@@ -7,6 +7,15 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `canary-adopt.yml` also runs every 30 minutes, because the adoption pull request it opens falls
+  behind when the canary's main moves. A run with no tag derives the tag from the canary's open
+  `adopt-v<N>` pull request whose merge state is `BEHIND` (#242). The rule is
+  `helpers/canary_recut.py`'s (provisional name), and its selftest runs in `script/lint`. A merge
+  state of `UNKNOWN`, which GitHub answers until it has computed mergeability, waits for the next
+  run rather than counting as clean. The promise is a re-cut within the cron interval, not
+  immediately: GitHub may delay a scheduled run, and the existing concurrency group lets a release
+  run go first.
+
 - `stale-pull-requests.yml` (provisional name), a new reusable workflow, labels an open pull request
   `stalled` after `idle-days` without activity (default 7) and posts `message`, whose default any
   contributor can read (#230). It skips `needs-architect` and the caller's `exempt-labels`, never
