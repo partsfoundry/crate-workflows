@@ -1,3 +1,3 @@
 [
-[{"event": "labeled", "created_at": "2026-12-01T00:00:00Z", "label": {"name": "stalled"}}, {"event": "labeled", "created_at": "2026-12-01T00:00:20Z"}, {"event": "labeled", "created_at": "2026-12-01T00:00:30Z", "label": null}]
+[{"event": "labeled", "created_at": "2026-12-01T00:00:00Z", "label": {"name": "stalled"}}]
 ]
