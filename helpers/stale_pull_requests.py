@@ -27,10 +27,14 @@ gh fails or answers something this helper cannot read, 2 for bad usage.
 """
 
 import argparse
+import contextlib
 import datetime
+import io
 import json
+import os
 import subprocess
 import sys
+import tempfile
 
 ALWAYS_EXEMPT = 'needs-architect'  # the hold label; a pull request carrying it waits on a ruling
 LABEL = 'stalled'
@@ -189,11 +193,33 @@ def selftest():
           [call[-1] for call in calls[1:]],
           ['repos/o/r/issues/11/events', 'repos/o/r/issues/12/events'])
 
+    # main: the command lines the workflow runs, with the same stub, down to the lines printed.
+    with tempfile.TemporaryDirectory() as scratch:
+        output = os.path.join(scratch, 'output')
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            status = main(['stale_pull_requests.py', 'exempt-labels', '--extra=held, -dash',
+                           '--github-output', output], run)
+        check('main exempt-labels exits 0', status, 0)
+        check('main exempt-labels prints the list', printed.getvalue(),
+              'exempt labels: needs-architect,held,-dash\n')
+        with open(output) as written:
+            check('main exempt-labels writes the output', written.read(),
+                  'labels=needs-architect,held,-dash\n')
+    printed = io.StringIO()
+    with contextlib.redirect_stdout(printed):
+        status = main(['stale_pull_requests.py', 'removals', '--repository=o/r',
+                       '--exempt=needs-architect,held'], run)
+    check('main removals exits 0', status, 0)
+    check('main removals prints a number and a reason per line, split by a tab',
+          printed.getvalue(),
+          '10\tcarries the exempt label held\n11\tupdated 104400 seconds after stalled went on\n')
+
     print('stale_pull_requests selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
 
-def main(argv):
+def main(argv, run=gh):
     if argv[1:] == ['--selftest']:
         return selftest()
     parser = argparse.ArgumentParser(prog='stale_pull_requests.py', description=__doc__,
@@ -214,7 +240,7 @@ def main(argv):
                 out.write(f'labels={joined}\n')
         return 0
     try:
-        found = removals(arguments.repository, arguments.exempt.split(','))
+        found = removals(arguments.repository, arguments.exempt.split(','), run)
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
         detail = getattr(error, 'stderr', '') or error
         print(f'stale_pull_requests: cannot read the stalled pull requests: {detail}',
