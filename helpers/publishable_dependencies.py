@@ -40,7 +40,8 @@ command, naming the dependency and saying it is held until the crate is publisha
 code is 0. A crate that may be published prints nothing at all: the release gate already lists its
 findings before a tag, and a second report would say the same thing twice. The step that calls
 `held` never fails the job, so the mode also answers 0 for a MANIFEST it cannot read, or a cargo it
-cannot run, with a notice, rather than turning a visibility aid into a red check.
+cannot run or whose output is not JSON, with a notice, rather than turning a visibility aid into a
+red check.
 
 EXIT CODES. 0: no finding, or `report` or `held` mode. 1: `refuse` mode with a finding. 2: a usage
 error, or, in `refuse` and `report`, a MANIFEST that is not a package (a virtual workspace root
@@ -149,9 +150,11 @@ def main(argv):
     try:
         package = metadata(manifest)
         found = findings(package, manifest)
-    except (RuntimeError, OSError) as e:
-        # A cargo missing from PATH raises FileNotFoundError, an OSError, from subprocess.run; the
-        # notice covers it too, so the step cannot die on a traceback.
+    except (RuntimeError, OSError, json.JSONDecodeError) as e:
+        # A cargo missing from PATH raises FileNotFoundError, an OSError, from subprocess.run, and a
+        # cargo that exits 0 with non-JSON on stdout raises JSONDecodeError from json.loads; the
+        # notice covers both, so the step cannot die on a traceback. `refuse` and `report` keep
+        # their exit 2 with the message on stderr.
         if mode != 'held':
             print(f'publishable_dependencies: {e}', file=sys.stderr)
             return 2
@@ -334,16 +337,44 @@ def selftest():
               one_line('50% of\r\nit\n is one line'))
 
         # A PATH that holds no cargo: subprocess.run raises FileNotFoundError, which the held mode
-        # must turn into the same notice and exit 0, never a traceback that fails the step.
+        # must turn into the same notice and exit 0, never a traceback that fails the step. The
+        # modes that may fail keep exit 2 with the message on stderr.
         m = crate(d, 'cargo_missing', 'publish = false\n')
         empty = os.path.join(d, 'bin')
         os.makedirs(empty)
-        ran = subprocess.run([sys.executable, os.path.realpath(__file__), 'held', m],
-                             env=dict(os.environ, PATH=empty), capture_output=True, text=True)
+
+        def run_with_path(mode, path):
+            return subprocess.run([sys.executable, os.path.realpath(__file__), mode, m],
+                                  env=dict(os.environ, PATH=path), capture_output=True, text=True)
+
+        ran = run_with_path('held', empty)
         check('held: a PATH with no cargo is the notice, never a traceback',
               ran.returncode == 0 and 'could not read' in ran.stdout and 'cargo' in ran.stdout
               and 'no held dependency is listed' in ran.stdout and ran.stderr == '',
               (ran.returncode, ran.stdout, ran.stderr))
+        for mode in ('refuse', 'report'):
+            kept = run_with_path(mode, empty)
+            check(f'{mode}: a PATH with no cargo is stderr and exit 2',
+                  kept.returncode == 2 and kept.stdout == '' and 'cargo' in kept.stderr,
+                  (kept.returncode, kept.stdout, kept.stderr))
+
+        # A cargo that exits 0 with non-JSON on stdout: json.loads raises JSONDecodeError, which the
+        # held mode must also turn into the notice and exit 0; refuse and report keep exit 2.
+        fake = os.path.join(d, 'fake-bin')
+        os.makedirs(fake)
+        with open(os.path.join(fake, 'cargo'), 'w') as f:
+            f.write('#!/bin/sh\necho "this is not json"\nexit 0\n')
+        os.chmod(os.path.join(fake, 'cargo'), 0o755)
+        ran = run_with_path('held', fake)
+        check('held: a cargo whose output is not JSON is the notice, never a traceback',
+              ran.returncode == 0 and 'could not read' in ran.stdout and 'Expecting value' in ran.stdout
+              and 'no held dependency is listed' in ran.stdout and ran.stderr == '',
+              (ran.returncode, ran.stdout, ran.stderr))
+        for mode in ('refuse', 'report'):
+            kept = run_with_path(mode, fake)
+            check(f'{mode}: a cargo whose output is not JSON is stderr and exit 2',
+                  kept.returncode == 2 and kept.stdout == '' and 'Expecting value' in kept.stderr,
+                  (kept.returncode, kept.stdout, kept.stderr))
 
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
