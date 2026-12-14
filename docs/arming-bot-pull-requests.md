@@ -20,6 +20,12 @@ request, so a reopen of theirs is not armed either. A pull request with `depende
 it again, or a person does. A run that fails or is cancelled disarms a pull request from Dependabot
 or our app.
 
+The `main` ruleset requires a branch up to date with `main`, and auto-merge does not update one, so
+a pull request that `main` passes while its checks run waits armed and behind. Only our app may
+bring its own pull request up to date, by cutting it again from `main`: in this repository, dispatch
+`release-weekly.yml` with `refold: v<N>`. Never update its branch from the GitHub page: that adds a
+person's commit, and the pull request is disarmed.
+
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
 pull request and change nothing, as the selftest does. The caller sets the concurrency group, so
@@ -41,7 +47,10 @@ without it a review fails naming the label.
   sender of its last push. That holds because every app job force-pushes its branch from main. An
   app job that pushes on top of a branch must sign its commits first.
 - Whether a pull request that our app armed merges on its own is not yet shown: the rules require
-  the branch to be up to date and an extra approval for unattributed changes. This repository's
-  own weekly changelog pull request is the first evidence.
+  the branch to be up to date and an extra approval for unattributed changes. #238, this
+  repository's v24 changelog pull request, was armed and fell behind before its checks finished,
+  and merged only after a person armed it again. Nothing cuts a behind pull request again by itself
+  yet: a person or the shepherd dispatches the refold (#241). The canary's adoption pull request
+  (#242) and Dependabot's (#243) have no such step.
 - The selftest's dry runs judge and decide but change nothing, so the jobs that arm, label and
   comment run only on a real pull request.
