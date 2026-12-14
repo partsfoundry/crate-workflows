@@ -11,9 +11,12 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   `stalled` after `idle-days` without activity (default 7) and posts `message`, whose default any
   contributor can read (#230). It skips `needs-architect` and the caller's `exempt-labels`, never
   closes anything and never acts on issues. Its last step removes the label after an update
-  `actions/stale` misses, a workaround for actions/stale#1378, which is still open. `dry-run` reads
-  and changes nothing. No caller changes: the scaffold has no caller for it yet (#231).
-  `docs/stale-pull-requests.md` says how to call it.
+  `actions/stale` misses, a workaround for actions/stale#1378, which is still open. That rule and
+  the exempt list are `helpers/stale_pull_requests.py`'s (provisional name), whose selftest
+  `script/lint` runs (#233). The workflow checks that helper out, so a caller grants `contents:
+  read` beside `issues: write` and `pull-requests: write`. `dry-run` reads and changes nothing. No
+  caller changes: the scaffold has no caller for it yet (#231). `docs/stale-pull-requests.md` says
+  how to call it.
 - `helpers/falsify.py --check --exact-patches` run on macOS now reports a shifted hunk, because
   Apple's patch prints the offset line only under `--verbose`, which the helper now passes. Hosted
   callers (ubuntu-latest) see no change (#217).
