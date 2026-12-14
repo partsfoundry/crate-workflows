@@ -29,9 +29,9 @@ to be a reason. This is the half nife runs in its lint, and the half that never 
 A patch must also apply exactly: `git apply` accepts a hunk at a shifted line number, so a patch
 that drifted from the source it was cut against still passes it, and the harness it names may no
 longer be the code the patch edits. The check therefore also runs
-`patch -p1 --dry-run --fuzz=0 --verbose` and refuses a hunk that applies at an offset, with fuzz, or not at all, naming the patch and the
-fix (regenerate it with `git diff` against the current source). Without `--exact-patches` such a
-finding is a warning, so a crate with drifted patches keeps passing while it regenerates them;
+`patch -p1 --dry-run --fuzz=0 --verbose` and refuses a hunk that applies at an offset, with fuzz,
+or not at all, naming the patch and the fix (regenerate it with `git diff` against the current
+source). Without `--exact-patches` such a finding is a warning, so a crate with drifted patches keeps passing while it regenerates them;
 with it, the finding fails. proofs.yml's `exact-falsification-patches` input passes the flag.
 
 Without `--check` the patches replay: each is applied, its harness runs alone, and the run must
@@ -196,8 +196,8 @@ def exact_findings(root, patch_rel):
 
     `patch --dry-run --fuzz=0` prints `Hunk #N succeeded at L (offset M lines)` for a hunk found
     away from its recorded line, and fails a hunk whose context differs at all. A missing `patch`
-    is one finding, never a pass. BSD patch (macOS) prints that line only under `--verbose`; GNU
-    patch prints it either way.
+    is one finding, never a pass. Apple's patch on macOS (2.0-12u11) prints that line only under
+    `--verbose`; GNU patch prints it either way. The call needs GNU or Apple patch.
     """
     try:
         r = subprocess.run(['patch', '-p1', '--dry-run', '--fuzz=0', '--verbose',

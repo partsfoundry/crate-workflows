@@ -7,6 +7,9 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `helpers/falsify.py --check --exact-patches` run on macOS now reports a shifted hunk, because
+  Apple's patch prints the offset line only under `--verbose`, which the helper now passes. Hosted
+  callers (ubuntu-latest) see no change (#217).
 - Every `dependabot.yml` the scaffold ships waits 7 days after a release before proposing it, except
   security updates and, in the github-actions ecosystem, our own `partsfoundry/*` and `nifeos/*`
   workflows and actions (#220). `helpers/scaffold_fill.py` takes the release tag (`--tag v<N>`, now

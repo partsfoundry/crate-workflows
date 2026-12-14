@@ -278,7 +278,8 @@ jobs:
   # falsify.py's process listing and its session kill are POSIX code whose macOS behaviour rests on
   # manual pages, not a run, and `script/lint` runs the helper's selftest on ubuntu-latest alone. This
   # job runs the same selftest on a hosted macOS runner, so the `ps` output and the kill are proved
-  # where they differ. It is not one of the ruleset's required checks.
+  # where they differ, and so is the wording of `patch`'s offset line, which Apple's patch prints
+  # differently from GNU patch. It is not one of the ruleset's required checks.
   falsify-macos:
     name: selftest (falsify.py on macOS)
     needs: lint
