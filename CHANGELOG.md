@@ -7,6 +7,13 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `helpers/orphan_modules.py` judges `tests/`, `benches/`, `examples/`, `build.rs` and the target
+  of an `include!`, `include_str!` or `include_bytes!` naming a `.rs` file. Those are the roots
+  nife's `helpers/orphan_rust.py` carries, so a caller that switches to this check keeps its
+  verdict. A test helper no test declares and a file nothing includes now fail with a file under
+  `src/` that no `mod` declares. A caller takes the change up with its next pin bump; a file the
+  wider judgment reports needs a `mod` declaration or an entry in
+  `.github/orphan-modules-exemptions` (#216).
 - `check / supply-chain` requires the release in a trailing comment on every pinned `uses:`
   (`@<SHA> # v<N>`), as this repository's own lint does since v23, and a bare SHA fails with the
   form to write (#222). Each caller takes the comment in its pull request for #223; from then on
