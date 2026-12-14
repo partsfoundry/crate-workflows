@@ -39,12 +39,12 @@ release (`helpers/unpublished_siblings.py`). Each finding prints plain and as a 
 command, naming the dependency and saying it is held until the crate is publishable, and the exit
 code is 0. A crate that may be published prints nothing at all: the release gate already lists its
 findings before a tag, and a second report would say the same thing twice. The step that calls
-`held` never fails the job, so the mode also answers 0 for a MANIFEST it cannot read, with a notice,
-rather than turning a visibility aid into a red check.
+`held` never fails the job, so the mode also answers 0 for a MANIFEST it cannot read, or a cargo it
+cannot run, with a notice, rather than turning a visibility aid into a red check.
 
 EXIT CODES. 0: no finding, or `report` or `held` mode. 1: `refuse` mode with a finding. 2: a usage
 error, or, in `refuse` and `report`, a MANIFEST that is not a package (a virtual workspace root
-names none) or that cargo cannot read.
+names none), one that cargo cannot read, or a cargo that cannot be run.
 """
 
 import contextlib
@@ -149,7 +149,9 @@ def main(argv):
     try:
         package = metadata(manifest)
         found = findings(package, manifest)
-    except RuntimeError as e:
+    except (RuntimeError, OSError) as e:
+        # A cargo missing from PATH raises FileNotFoundError, an OSError, from subprocess.run; the
+        # notice covers it too, so the step cannot die on a traceback.
         if mode != 'held':
             print(f'publishable_dependencies: {e}', file=sys.stderr)
             return 2
@@ -330,6 +332,18 @@ def selftest():
         check('held: the notice escapes a percent and drops a carriage return',
               one_line('50% of\r\nit\n is one line') == '50%25 of it is one line',
               one_line('50% of\r\nit\n is one line'))
+
+        # A PATH that holds no cargo: subprocess.run raises FileNotFoundError, which the held mode
+        # must turn into the same notice and exit 0, never a traceback that fails the step.
+        m = crate(d, 'cargo_missing', 'publish = false\n')
+        empty = os.path.join(d, 'bin')
+        os.makedirs(empty)
+        ran = subprocess.run([sys.executable, os.path.realpath(__file__), 'held', m],
+                             env=dict(os.environ, PATH=empty), capture_output=True, text=True)
+        check('held: a PATH with no cargo is the notice, never a traceback',
+              ran.returncode == 0 and 'could not read' in ran.stdout and 'cargo' in ran.stdout
+              and 'no held dependency is listed' in ran.stdout and ran.stderr == '',
+              (ran.returncode, ran.stdout, ran.stderr))
 
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
