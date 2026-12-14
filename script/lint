@@ -72,12 +72,11 @@ echo "ok"
 
 echo "==> python selftests"
 py="$(command -v python3)"
-if ! "$py" -c 'import tomllib' 2>/dev/null; then
-	fail "python3 lacks tomllib (3.11+); the helpers parse manifests"
-fi
+# A gate that cannot import a module it needs stops here, not in a section that reads as green.
+"$py" helpers/lint_python_deps.py --check
 # The helpers that carry their own tests, named here so a helper without a selftest is a visible
 # gap in this list rather than an invisible gap in a grep.
-for f in rust_names spelled_out unit_symbols abbreviations register_names british_spelling service_model contract_names question_shape standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
+for f in lint_python_deps rust_names spelled_out unit_symbols abbreviations register_names british_spelling service_model contract_names question_shape standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
 	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers mutation_plan job_budget workflow_shape kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_fold naming_exempt_paths feature_args ratchet typos_counts in_body_comments stale_pull_requests; do
 	"$py" "helpers/$f.py" --selftest
 done
@@ -163,11 +162,7 @@ echo "==> a crate at the repository root keeps its names"
 # concurrency group and mutation record job are evaluated here, for a root manifest and a nested one.
 "$py" - <<'PY' || fail "a name expression gives a root crate a suffix, or a nested crate none"
 import re
-import sys
-try:
-    import yaml
-except ImportError:
-    sys.exit(0)
+import yaml
 
 def evaluate(text, manifest):
     def fmt(template, *args):
@@ -442,11 +437,7 @@ echo "==> release rehearsal and tag-only runs hold no environment; only publish 
 # A dry run must never ask a person to approve a deployment: only the publish job may name an
 # environment, and the rehearse job must exist and run only in a dry run.
 "$py" - <<'PY' || fail "release.yml: an environment, the tag-only path or the first-publish token is wired wrong"
-import sys
-try:
-    import yaml
-except ImportError:
-    sys.exit(0)
+import yaml
 jobs = yaml.safe_load(open(".github/workflows/release.yml"))["jobs"]
 with_env = sorted(k for k, v in jobs.items() if "environment" in v)
 assert with_env == ["publish"], with_env
