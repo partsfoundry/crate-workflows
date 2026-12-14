@@ -32,8 +32,8 @@ A pull request with no such event keeps its label. `decide` prints one line per 
 standard output and nothing else, `remove #<number>: <reason>` or `keep #<number>: <reason>`. It
 exits 0 when every pull request was decided, and 1, with one line `stale_pull_requests: <what
 failed>` on standard error, when a file cannot be read or parsed, a pull request lacks a field the
-rules read, or a time does not parse; it prints the decisions made before the failure. Bad usage
-exits 2.
+rules read, a `labeled` event for stalled lacks `created_at`, or a time does not parse; it prints
+the decisions made before the failure. Bad usage exits 2.
 """
 
 import argparse
@@ -64,9 +64,10 @@ def moment(text):
 def removal(pull_request, exempt, labeled_at):
     """The reason to remove `stalled` from one pull request, or None to keep it.
 
-    pull_request is one entry of `gh pr list --json number,labels,updatedAt`; exempt is the list
-    from exempt_labels; labeled_at(number) returns the newest time `stalled` went on, or None. It is
-    called only for a pull request no exempt label covers, since each call costs API requests.
+    pull_request is one entry of `gh pr list --json number,labels,updatedAt`; exempt is the
+    lowercased list `decide` builds from LABELS; labeled_at(number) returns the newest time `stalled`
+    went on, or None. It is called only for a pull request no exempt label covers, so the events
+    file is not read for an exempt one.
     """
     names = {name.lower() for name in exempt}
     for label in pull_request['labels']:
@@ -178,7 +179,7 @@ def selftest():
           ['needs-architect', 'needs-bench', 'bump-blocked', 'held'])
     check('empty entries dropped', exempt_labels(' , ,\n\n'), ['needs-architect'])
 
-    # decide: the fixtures, then the three failures that must not traceback.
+    # decide: the fixtures, then the four failures that must not traceback.
     fixtures = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fixtures',
                             'stale-pull-requests')
     so_far = io.StringIO()
@@ -201,13 +202,16 @@ def selftest():
          [{"number": 1, "labels": [{"name": "stalled"}], "updatedAt": "2026-12-01T00:00:10Z"}],
          None),
         ('(b)',
-         [{"number": 1, "labels": [{"name": "stalled"}]}],
+         [{"number": 1, "labels": [{"name": "needs-architect"}]}],
          [[{"event": "labeled", "created_at": "2026-12-01T00:00:00Z",
             "label": {"name": "stalled"}}]]),
         ('(c)',
          [{"number": 1, "labels": [{"name": "stalled"}], "updatedAt": "2026-12-01T00:00:10Z"}],
          [{"event": "labeled", "created_at": "2026-12-01T00:00:00Z",
            "label": {"name": "stalled"}}]),
+        ('(d)',
+         [{"number": 1, "labels": [{"name": "stalled"}], "updatedAt": "2026-12-01T00:00:10Z"}],
+         [[{"event": "labeled", "label": {"name": "stalled"}}]]),
     ]
     for case, pull_requests, events in failures:
         with tempfile.TemporaryDirectory() as scratch:
@@ -224,6 +228,11 @@ def selftest():
                                 events_dir, io.StringIO())
         if status != 1:
             print(f'stale_pull_requests selftest FAILED at {case}: expected 1, got {status}')
+            return 1
+        lines = noise.getvalue().splitlines()
+        if len(lines) != 1 or 'Traceback' in noise.getvalue():
+            print(f'stale_pull_requests selftest FAILED at {case}: expected one line on stderr and '
+                  f'no traceback, got {noise.getvalue()!r}')
             return 1
 
     # main: the exempt-labels command line the workflow runs, down to the lines printed.
