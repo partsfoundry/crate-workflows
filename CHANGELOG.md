@@ -18,6 +18,24 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   up with its next pin bump; a file the wider judgment reports needs a `mod` declaration or an entry
   in `.github/orphan-modules-exemptions` (#216).
 
+- `helpers/semver_major.py` drops the location a finding carries before it compares the pull
+  request's findings with its merge base's, and now drops `, previously at /path:line` too, the
+  form `inherent_associated_pub_const_missing` prints (#229). A major break the base already
+  carries no longer reads as new and no longer holds the pull request, and a break the base does
+  not carry still holds it. No caller changes anything to take it up.
+
+- `scaffold/caller-workflows/stale-pull-requests.yml` (provisional name) calls
+  `stale-pull-requests.yml` every hour and on dispatch (#231). A repository takes it by copying
+  the file into `.github/workflows/` with the pin filled in; Dependabot moves the pins of the
+  callers a repository has and adds no new file. The canary takes it at the next release. No other
+  caller changes.
+
+- The last step of `stale-pull-requests.yml`, which removes `stalled` where actions/stale#1378
+  leaves it, asks `helpers/stale_pull_requests.py` (provisional name) which pull requests lose
+  the label, and `script/lint` tests that helper against fixtures (#233). The job checks this
+  repository out at the workflow's own commit, as `ruled.yml` does, and the caller grants nothing
+  new. No caller changes.
+
 - `stale-pull-requests.yml` (provisional name), a new reusable workflow, labels an open pull request
   `stalled` after `idle-days` without activity (default 7) and posts `message`, whose default any
   contributor can read (#230). It skips `needs-architect` and the caller's `exempt-labels`, never
@@ -26,8 +44,7 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   the exempt list are `helpers/stale_pull_requests.py`'s (provisional name), whose selftest
   `script/lint` runs (#233). The workflow checks that helper out, so a caller grants `contents:
   read` beside `issues: write` and `pull-requests: write`. `dry-run` reads and changes nothing. No
-  caller changes: the scaffold has no caller for it yet (#231). `docs/stale-pull-requests.md` says
-  how to call it.
+  caller changes. `docs/stale-pull-requests.md` says how to call it.
 
 - `check / supply-chain` requires the release in a trailing comment on every pinned `uses:`
   (`@<SHA> # v<N>`), as this repository's own lint does since v23, and a bare SHA fails with the
@@ -39,6 +56,10 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 - `helpers/falsify.py --check --exact-patches` run on macOS now reports a shifted hunk, because
   Apple's patch prints the offset line only under `--verbose`, which the helper now passes. Hosted
   callers (ubuntu-latest) see no change (#217).
+- `release-weekly.yml` takes `refold: v<N>` (provisional name) on a dispatch: it tags nothing and
+  cuts that release's changelog pull request again from `main` as the app, so
+  `arm-this-repository.yml` arms it again. This repository's own workflow; no caller changes
+  (#239).
 
 ## v24 (2026-12-14)
 

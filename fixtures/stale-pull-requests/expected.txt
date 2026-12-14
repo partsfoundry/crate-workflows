@@ -1,0 +1,10 @@
+remove #101: carries the exempt label Needs-Bench
+keep #102: updated 10 seconds after stalled went on
+remove #103: updated 61 seconds after stalled went on
+keep #104: updated 60 seconds after stalled went on
+keep #105: updated 30 seconds after stalled went on
+remove #106: updated 520 seconds after stalled went on
+keep #107: no labeled event for stalled
+keep #108: updated 30 seconds after stalled went on
+remove #109: carries the exempt label NEEDS-ARCHITECT
+keep #110: updated 30 seconds after stalled went on

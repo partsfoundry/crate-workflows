@@ -96,11 +96,12 @@ jobs:
           exempt-draft-pr: false
           operations-per-run: ${{ inputs.operations-per-run }}
           debug-only: ${{ inputs.dry-run }}
-      # A workaround for an upstream bug that is still open, actions/stale#1378: the action leaves
-      # `stalled` on a pull request whose only update made no issue event, such as a push. The
-      # helper names each pull request updated more than a minute after the label went on, and each
-      # one that carries an exempt label; this step removes the label from those. Remove the step
-      # once #1378 is fixed in the pinned release.
+      # The last step works around an upstream bug that is still open, actions/stale#1378: the
+      # action leaves `stalled` on a pull request whose only update made no issue event, such as a
+      # push. helpers/stale_pull_requests.py decides which pull requests lose the label (its
+      # docstring holds the rules, and script/lint tests them); this step fetches what it reads and
+      # removes the label where it says to. Remove it once #1378 is fixed in the pinned
+      # release.
       - name: Remove stalled where the action leaves it
         shell: bash
         env:
@@ -110,14 +111,21 @@ jobs:
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
-          python3 .crate-workflows/helpers/stale_pull_requests.py removals --repository="$REPOSITORY" \
-            --exempt="$EXEMPT" >"$RUNNER_TEMP/removals.tsv"
-          echo "pull requests to unlabel: $(wc -l <"$RUNNER_TEMP/removals.tsv")"
-          while IFS=$'\t' read -r number reason; do
+          gh pr list --repo "$REPOSITORY" --state open --label stalled --limit 500 \
+            --json number,labels,updatedAt >"$RUNNER_TEMP/stalled.json"
+          mkdir -p "$RUNNER_TEMP/stalled-events"
+          for number in $(jq -r '.[].number' "$RUNNER_TEMP/stalled.json"); do
+            gh api --paginate --slurp "repos/$REPOSITORY/issues/$number/events" \
+              >"$RUNNER_TEMP/stalled-events/$number.json"
+          done
+          python3 .crate-workflows/helpers/stale_pull_requests.py decide --exempt-labels "$EXEMPT" \
+            --pull-requests "$RUNNER_TEMP/stalled.json" --events-dir "$RUNNER_TEMP/stalled-events" |
+            tee "$RUNNER_TEMP/stalled-decisions.txt"
+          sed -n 's/^remove #\([0-9][0-9]*\):.*/\1/p' "$RUNNER_TEMP/stalled-decisions.txt" |
+          while read -r number; do
             if [ "$DRY_RUN" = true ]; then
-              echo "dry run: would remove stalled from #$number: $reason"
+              echo "dry run: would remove stalled from #$number"
             else
-              echo "removing stalled from #$number: $reason"
               gh api -X DELETE "repos/$REPOSITORY/issues/$number/labels/stalled" --silent
             fi
-          done <"$RUNNER_TEMP/removals.tsv"
+          done
