@@ -556,15 +556,21 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
-      # The caller's own workflow files: a `uses:` must carry a full 40-hex SHA. Local `./` actions
-      # are in this tree and exempt. Dependabot bumps the SHA and the comment together.
+      # The caller's own workflow files: a `uses:` carries a full 40-hex SHA and, in a trailing
+      # comment, the release that SHA is (`@<SHA> # v3`). Local `./` actions are in this tree and
+      # exempt. Dependabot bumps the SHA and the comment together.
       - name: actions pinned to a SHA
         run: |
           set -e
           unpinned="$(git grep -nE '^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]' -- .github \
               | grep -vE 'uses:[[:space:]]+\./' \
-              | grep -vE 'uses:[[:space:]]+[^@[:space:]]+@[0-9a-f]{40}([[:space:]]|$)' || true)"
-          [ -z "$unpinned" ] || { echo "$unpinned"; exit 1; }
+              | grep -vE 'uses:[[:space:]]+[^@[:space:]]+@[0-9a-f]{40}[[:space:]]+#[[:space:]]+v?[0-9]' || true)"
+          [ -z "$unpinned" ] || {
+            echo "$unpinned"
+            echo "Pin each line above to a full commit SHA with its release in a trailing comment:"
+            echo "  uses: <owner>/<repository>[/<path>]@<40-hex SHA> # v<N>"
+            exit 1
+          }
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-deny@0.20.2

@@ -7,6 +7,10 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `check / supply-chain` requires the release in a trailing comment on every pinned `uses:`
+  (`@<SHA> # v<N>`), as this repository's own lint does since v23, and a bare SHA fails with the
+  form to write (#222). Every caller already carries the comment (#223), so Dependabot moves each
+  SHA and its comment together.
 - `helpers/ratchet.py` (provisional name) holds each row as a ceiling: a count below its row
   passes, and `bank` lowers the row in the same change or a later one. An exact match failed a
   merge group in which two changes each lowered one row. A row whose count is 0 still fails until
