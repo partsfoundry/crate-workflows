@@ -11,6 +11,12 @@
 # The tags ruleset lets only the release app create a v* tag, and a release made with github.token
 # triggers no workflows, so canary-adopt would never run. Both use the app's installation token,
 # as release.yml does, and a missing secret is a red job that names what to create.
+#
+# A dispatch naming `refold` tags nothing. It cuts the open changelog pull request of that release,
+# which must be the newest, again from the newest main as the app, and force-pushes it;
+# arm-this-repository.yml judges the push and arms it again. Why: the main ruleset requires a
+# branch up to date with main, auto-merge does not update one, and GitHub's update-branch adds a
+# commit that is not the app's, which arm.yml disarms.
 
 name: release weekly
 
@@ -19,13 +25,15 @@ on:
     # Sundays 22:00 UTC.
     - cron: '0 22 * * 0'
   workflow_dispatch:
+    inputs:
+      refold:
+        description: 'Tag nothing; cut the changelog pull request of this release (v<N>, the newest) again from main'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
-
-concurrency:
-  group: release-weekly
-  cancel-in-progress: false
 
 defaults:
   run:
@@ -36,7 +44,12 @@ jobs:
     name: tag the newest green main commit
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ github.ref == 'refs/heads/main' }}
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.refold }}
+    # A run waiting in a group is cancelled when another joins it, so a refold never waits in the
+    # weekly release's group.
+    concurrency:
+      group: release-weekly
+      cancel-in-progress: false
     permissions:
       contents: read
     steps:
@@ -130,32 +143,74 @@ jobs:
       # each is closed with a comment naming this tag, and its branch is deleted.
       - name: open the changelog pull request
         if: steps.choose.outputs.tag != ''
-        run: |
-          set -e
-          git fetch origin main --depth 1
-          git checkout -q -B "changelog-$TAG" origin/main
-          python3 helpers/changelog_fold.py fold CHANGELOG.md released-changelog.md "$TAG" "$(date -u +%Y-%m-%d)" > folded.md
-          if cmp -s folded.md CHANGELOG.md; then
-            echo "nothing under Unreleased shipped in $TAG; no changelog pull request."
-            exit 0
-          fi
-          mv folded.md CHANGELOG.md
-          git config user.name 'nife-smelter[bot]'
-          git config user.email 'nife-smelter[bot]@users.noreply.github.com'
-          git add CHANGELOG.md
-          git commit -q -m "Fold the entries shipped in $TAG under its heading"
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          git push --force origin "changelog-$TAG"
-          for old in $(gh pr list --state open --base main --json number,headRefName \
-                --jq '.[] | select((.headRefName | startswith("changelog-v")) and .headRefName != "changelog-'"$TAG"'") | .number'); do
-            gh pr close "$old" --delete-branch \
-              --comment "Closing: the fold for $TAG replaces this one."
-          done
-          gh pr create --base main --head "changelog-$TAG" --title "Fold the entries shipped in $TAG under its heading" \
-            --body "Automated by \`.github/workflows/release-weekly.yml\`. The entries of \`## Unreleased\` that were in $TAG move under \`## $TAG\`; later entries stay."
+        run: sh helpers/changelog-pull-request.sh open "$TAG"
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           TAG: ${{ steps.choose.outputs.tag }}
+      - name: budget
+        if: always()
+        run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
+  refold:
+    name: cut the changelog pull request again from main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    if: ${{ github.ref == 'refs/heads/main' && inputs.refold != '' }}
+    # A newer refold replacing a waiting one does the same work, so it may cancel the wait.
+    concurrency:
+      group: release-weekly-refold
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: what to refold
+        id: check
+        run: |
+          out="$(sh helpers/changelog-pull-request.sh refold-check "$REFOLD")"
+          echo "$out"
+          case "$out" in
+            refold\ *) echo "number=${out#refold }" >> "$GITHUB_OUTPUT" ;;
+            *) echo "number=" >> "$GITHUB_OUTPUT" ;;
+          esac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REFOLD: ${{ inputs.refold }}
+      - name: the app credentials exist
+        if: steps.check.outputs.number != ''
+        run: |
+          missing=""
+          [ -n "$APP_ID" ] || missing="$missing NIFE_SMELTER_APP_ID"
+          [ -n "$APP_KEY" ] || missing="$missing NIFE_SMELTER_PRIVATE_KEY"
+          if [ -n "$missing" ]; then
+            echo "missing secret(s):$missing"
+            echo "Create them as organization secrets (the release app's ID and private key), visible"
+            echo "to this repository."
+            exit 1
+          fi
+        env:
+          APP_ID: ${{ secrets.NIFE_SMELTER_APP_ID }}
+          APP_KEY: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
+      - name: mint the release app's installation token
+        if: steps.check.outputs.number != ''
+        id: app
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.NIFE_SMELTER_APP_ID }}
+          private-key: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: cut the pull request again from main
+        if: steps.check.outputs.number != ''
+        run: sh helpers/changelog-pull-request.sh open "$REFOLD"
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          REFOLD: ${{ inputs.refold }}
       - name: budget
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
