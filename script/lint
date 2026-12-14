@@ -480,12 +480,64 @@ echo "ok"
 echo "==> the held-dependency notice in check / standalone is a notice, never a failure"
 # A crate that carries publish = false may hold a git source, or a path with no version, on purpose
 # while it waits for a sibling's first release. check / standalone prints one ::notice:: for each
-# (helpers/publishable_dependencies.py held). The step must call the held mode: refuse there would
-# turn a deliberate hold into a red pull request, and report would warn on top of the gate's list.
-grep -qF 'publishable_dependencies.py held "$MANIFEST"' .github/workflows/check.yml ||
-	fail "check / standalone does not print the held-dependency notice"
-if grep -nE 'publishable_dependencies[.]py (refuse|report) ' .github/workflows/check.yml; then
-	fail "check.yml names a failing mode of publishable_dependencies.py; held mode is the notice"
+# (helpers/publishable_dependencies.py held). The step must run the literal held mode: refuse there
+# would turn a deliberate hold into a red pull request, and report would warn on top of the gate's
+# list. This reads the job's steps as structure, so a reformat of the step passes and a comment that
+# names a mode fails nothing; a mode given by a variable or a wrapper script is refused, because the
+# guarantee would stop being checkable here.
+held_step() {
+	"$py" - "$1" <<'PY'
+import re
+import sys
+import yaml
+call = re.compile(r'publishable_dependencies[.]py\s+(\S+)')
+path = sys.argv[1]
+steps = yaml.safe_load(open(path))['jobs']['standalone']['steps']
+def commands(step):
+    run = step.get('run') or ''
+    return '\n'.join(l for l in run.splitlines() if not l.lstrip().startswith('#'))
+calls = [(step, m) for step in steps for m in call.finditer(commands(step))]
+for step, m in calls:
+    if m.group(1) in ('refuse', 'report'):
+        sys.exit(f'{path}: check / standalone runs publishable_dependencies.py {m.group(1)}; held '
+                 f'is the notice, refuse fails the job on a deliberate hold and report would warn '
+                 f'on top of the release gate')
+if len(calls) != 1:
+    sys.exit(f'{path}: check / standalone needs exactly one step that runs '
+             f'publishable_dependencies.py, and has {len(calls)}; the step must name the helper with '
+             f'the literal held mode, so write: python3 '
+             f'.crate-workflows/helpers/publishable_dependencies.py held "$MANIFEST"')
+if calls[0][1].group(1) != 'held':
+    sys.exit(f'{path}: the step runs publishable_dependencies.py {calls[0][1].group(1)}, not the '
+             f'literal held; a variable or a wrapper cannot be checked here, so the guarantee needs '
+             f'a literal held to stay checkable')
+PY
+}
+# PyYAML is not a declared dependency here, and the two workflow reads above skip without it; name
+# the skip rather than leave a check that never ran looking like a pass.
+if ! "$py" -c 'import yaml' 2>/dev/null; then
+	echo "skipped: $py has no PyYAML, so the held step is not checked"
+else
+	held_step .github/workflows/check.yml ||
+		fail "check / standalone does not print the held-dependency notice"
+	# A good and a bad fixture, as a new gate needs: the good one reformats the step (`${MANIFEST}`,
+	# a run block) and names a mode in a shell comment, both of which the check must pass over.
+	scratch="$(mktemp -d)"
+	printf 'jobs:\n  standalone:\n    steps:\n      - run: |\n          # the release gate calls publishable_dependencies.py refuse before a tag\n          python3 .crate-workflows/helpers/publishable_dependencies.py held "${MANIFEST}"\n' >"$scratch/good.yml"
+	held_step "$scratch/good.yml" || fail "the held-step check refused a reformatted held step"
+	printf 'jobs:\n  standalone:\n    steps:\n      - run: python3 .crate-workflows/helpers/publishable_dependencies.py refuse "$MANIFEST"\n' >"$scratch/refuse.yml"
+	if held_step "$scratch/refuse.yml" 2>"$scratch/err"; then
+		fail "the held-step check passed a step that runs the refuse mode"
+	fi
+	grep -q 'refuse fails the job on a deliberate hold' "$scratch/err" ||
+		fail "the held-step check did not say why refuse is refused"
+	printf 'jobs:\n  standalone:\n    steps:\n      - run: python3 .crate-workflows/helpers/publishable_dependencies.py "$mode" "$MANIFEST"\n' >"$scratch/variable.yml"
+	if held_step "$scratch/variable.yml" 2>"$scratch/err"; then
+		fail "the held-step check passed a mode given by a variable"
+	fi
+	grep -q 'needs a literal held to stay checkable' "$scratch/err" ||
+		fail "the held-step check did not say why the mode must be literal"
+	rm -rf "$scratch"
 fi
 echo "ok"
 
