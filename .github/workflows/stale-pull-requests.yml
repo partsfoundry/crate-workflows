@@ -2,6 +2,8 @@
 # happened on it for the idle period, posts the caller's message each time it does, and removes the
 # label at the next run after any activity. It acts on pull requests only, drafts included, and
 # never closes anything. It runs actions/stale with the caller's GITHUB_TOKEN and holds no secret.
+# The rules it adds to actions/stale, the exempt list and the label removal, are
+# helpers/stale_pull_requests.py's, whose selftest script/lint runs.
 #
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
@@ -43,6 +45,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       issues: write
       pull-requests: write
     # One live run at a time in a repository. A dry run gets a group of its own, so a selftest
@@ -53,6 +56,13 @@ jobs:
     outputs:
       exempt-labels: ${{ steps.exempt.outputs.labels }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: helpers
+          persist-credentials: false
       # needs-architect waits on a ruling, so a pull request carrying it is quiet on purpose.
       - name: List the exempt labels
         id: exempt
@@ -60,10 +70,8 @@ jobs:
         env:
           EXTRA: ${{ inputs.exempt-labels }}
         run: |
-          labels=$(jq -rn --arg extra "$EXTRA" \
-            '["needs-architect"] + ($extra | split("[,\n]"; null) | map(gsub("^\\s+|\\s+$"; "")) | map(select(. != ""))) | join(",")')
-          echo "exempt labels: $labels"
-          echo "labels=$labels" >> "$GITHUB_OUTPUT"
+          python3 .crate-workflows/helpers/stale_pull_requests.py exempt-labels --extra="$EXTRA" \
+            --github-output "$GITHUB_OUTPUT"
       - name: Create the stalled label when it is missing
         if: ${{ !inputs.dry-run }}
         shell: bash
@@ -89,10 +97,10 @@ jobs:
           operations-per-run: ${{ inputs.operations-per-run }}
           debug-only: ${{ inputs.dry-run }}
       # A workaround for an upstream bug that is still open, actions/stale#1378: the action leaves
-      # `stalled` on a pull request whose only update made no issue event, such as a push. This step
-      # removes the label from a pull request updated more than a minute after the label went on,
-      # and from one that carries an exempt label. Remove the step once #1378 is fixed in the
-      # pinned release.
+      # `stalled` on a pull request whose only update made no issue event, such as a push. The
+      # helper names each pull request updated more than a minute after the label went on, and each
+      # one that carries an exempt label; this step removes the label from those. Remove the step
+      # once #1378 is fixed in the pinned release.
       - name: Remove stalled where the action leaves it
         shell: bash
         env:
@@ -101,23 +109,15 @@ jobs:
           EXEMPT: ${{ steps.exempt.outputs.labels }}
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
-          gh pr list --repo "$REPOSITORY" --state open --label stalled --limit 500 \
-            --json number,labels,updatedAt |
-          jq -r --arg exempt "$EXEMPT" \
-            '($exempt | ascii_downcase | split(",")) as $names | .[] | [.number, .updatedAt, ([.labels[].name | ascii_downcase | select(IN($names[]))] | length)] | @tsv' |
-          while IFS=$'\t' read -r number updated exempt; do
-            if [ "$exempt" -eq 0 ]; then
-              labeled_at=$(gh api --paginate "repos/$REPOSITORY/issues/$number/events" \
-                --jq '.[] | select(.event == "labeled" and .label.name == "stalled") | .created_at' |
-                tail -n 1)
-              if [ -z "$labeled_at" ] ||
-                [ $(( $(date -d "$updated" +%s) - $(date -d "$labeled_at" +%s) )) -le 60 ]; then
-                continue
-              fi
-            fi
+          set -euo pipefail
+          python3 .crate-workflows/helpers/stale_pull_requests.py removals --repository="$REPOSITORY" \
+            --exempt="$EXEMPT" >"$RUNNER_TEMP/removals.tsv"
+          echo "pull requests to unlabel: $(wc -l <"$RUNNER_TEMP/removals.tsv")"
+          while IFS=$'\t' read -r number reason; do
             if [ "$DRY_RUN" = true ]; then
-              echo "dry run: would remove stalled from #$number"
+              echo "dry run: would remove stalled from #$number: $reason"
             else
+              echo "removing stalled from #$number: $reason"
               gh api -X DELETE "repos/$REPOSITORY/issues/$number/labels/stalled" --silent
             fi
-          done
+          done <"$RUNNER_TEMP/removals.tsv"
