@@ -28,6 +28,14 @@ as written so its fixes go upstream, and lists each orphan in `--exemptions FILE
 `<path> <reason>` per line with the path from the repository root (`exemptions_file.py` reads it).
 An entry that matches no orphan in the run fails, so the list can only shrink; a missing file
 exempts nothing, and a broken entry exits 2. Code the repository owns has no such way out.
+
+The parser reads declarations and literal include arguments only, so it has blind spots. A `mod` a
+macro expansion declares reaches nothing here, and a file that only such a declaration names reads
+as an orphan. A `.rs` file outside the crate root, `src/`, `tests/`, `benches/` and `examples/`
+stays unjudged (partsfoundry/crate-workflows#249), and a file no `Cargo.toml` encloses, such as one
+a bare `rustc` compiles, is out of scope. An `include!`, `include_str!` or `include_bytes!` whose
+argument is built at compile time rather than written as a string literal names no target, so a file
+it reaches reads as an orphan.
 """
 
 import os
@@ -381,6 +389,25 @@ def selftest():
                sorted(str(p.relative_to(root)) for p in orphans(root)),
                ['benches/support/unused.rs', 'examples/shared/util.rs', 'src/gen/commented.rs',
                 'stray.rs', 'tests/support/unused.rs'])
+
+    # A file reached only through `include_bytes!` is reached, and one that only an unreachable file
+    # names by `include_bytes!` stays a finding.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / 'src' / 'gen').mkdir(parents=True)
+        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n')
+        (root / 'src' / 'lib.rs').write_text(
+            '//! include_bytes! names the embedded file, and no mod does\n'
+            'const EMBEDDED: &[u8] = include_bytes!("gen/bytes_only.rs");\n')
+        (root / 'src' / 'gen' / 'bytes_only.rs').write_text('//! embedded, declared by no mod\n')
+        (root / 'src' / 'dead.rs').write_text(
+            'const DEAD: &[u8] = include_bytes!("named_by_dead.rs");\n')
+        (root / 'src' / 'named_by_dead.rs').write_text('//! named only by an unreachable file\n')
+        expect('an include_bytes! file is reached, and one an unreachable file names is not',
+               sorted(str(p.relative_to(root)) for p in orphans(root)),
+               ['src/dead.rs', 'src/named_by_dead.rs'])
+        expect('an include_bytes! target sits in the module tree',
+               'bytes_only.rs' in [p.name for p in declared(root)], True)
 
     # A nested package under tests/ is a crate of its own, judged in this same run: its undeclared
     # file fails and is named once, a deeper package under it is judged too, and a file the outer
