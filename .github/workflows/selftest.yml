@@ -608,3 +608,32 @@ jobs:
           [ "$PERSON" = "leave none" ] || { echo "a person's pull request should be left: leave none"; exit 1; }
           [ "$DEPENDABOT" = "review review" ] || { echo "a Dependabot bump of another's code should go to review: review review"; exit 1; }
           echo "==> the arm workflow judged and decided all three"
+
+  # The stale pull requests workflow, dry: it reads this repository's open pull requests, changes
+  # none, and reports the exempt labels it used. The caller's list splits on a comma and a newline.
+  stale-dry-run:
+    name: selftest (stale pull requests, dry run)
+    needs: lint
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    uses: ./.github/workflows/stale-pull-requests.yml
+    with:
+      dry-run: true
+      exempt-labels: |
+        needs-bench, bump-blocked
+        held
+  stale-exempt-labels:
+    name: selftest (stale pull requests, the exempt labels)
+    needs: stale-dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          LABELS: ${{ needs.stale-dry-run.outputs.exempt-labels }}
+        run: |
+          echo "exempt labels: $LABELS"
+          [ "$LABELS" = "needs-architect,needs-bench,bump-blocked,held" ] || { echo "expected needs-architect,needs-bench,bump-blocked,held"; exit 1; }
+          echo "==> the stale workflow listed its own exempt label, then the caller's"
