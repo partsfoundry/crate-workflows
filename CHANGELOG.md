@@ -18,6 +18,11 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   caller changes: the scaffold has no caller for it yet (#231). `docs/stale-pull-requests.md` says
   how to call it.
 
+- `check / supply-chain` requires the release in a trailing comment on every pinned `uses:`
+  (`@<SHA> # v<N>`), as this repository's own lint does since v23, and a bare SHA fails with the
+  form to write (#222). Each caller takes the comment in its pull request for #223; from then on
+  Dependabot moves each SHA and its comment together.
+
 ## v25 (2026-12-14)
 
 - `helpers/falsify.py --check --exact-patches` run on macOS now reports a shifted hunk, because
