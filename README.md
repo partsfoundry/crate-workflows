@@ -28,6 +28,7 @@ publishing from a `partsfoundry` workflow. This repository is where all three la
 | `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
 | `.github/workflows/arm.yml` (provisional name) | every pull request event, through `pull_request_target` | `judge`, `act`, `disarm-after-failure` |
 | `.github/workflows/arm-this-repository.yml` (provisional name) | this repository only: its own pull request events | `arm` |
+| `.github/workflows/stale-pull-requests.yml` (provisional name; read [docs/stale-pull-requests.md](docs/stale-pull-requests.md)) | a schedule the caller sets | `stale` |
 
 Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
 `targets` (space-separated bare-metal targets, default none), `toolchain`

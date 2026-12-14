@@ -7,6 +7,13 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- `stale-pull-requests.yml` (provisional name), a new reusable workflow, labels an open pull request
+  `stalled` after `idle-days` without activity (default 7) and posts `message`, whose default any
+  contributor can read (#230). It skips `needs-architect` and the caller's `exempt-labels`, never
+  closes anything and never acts on issues. Its last step removes the label after an update
+  `actions/stale` misses, a workaround for actions/stale#1378, which is still open. `dry-run` reads
+  and changes nothing. No caller changes: the scaffold has no caller for it yet (#231).
+  `docs/stale-pull-requests.md` says how to call it.
 - `helpers/ratchet.py` (provisional name) holds each row as a ceiling: a count below its row
   passes, and `bank` lowers the row in the same change or a later one. An exact match failed a
   merge group in which two changes each lowered one row. A row whose count is 0 still fails until
