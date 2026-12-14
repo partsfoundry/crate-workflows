@@ -21,7 +21,7 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 - `helpers/comment_blocks.py` measures block comments (`/* */`, `/** */`, `/*! */`, nested ones
   included) as it measures `//` runs. A block comment joins an adjacent run of its kind, and `////`
   is a plain comment, as in the Rust reference. The helper carries a selftest. No caller holds a
-  block over 40 lines under the new measure at its main branch. Callers take the change with its
+  block over 40 lines under the new measure at its main branch. Callers take the change with their
   next pin bump (#219).
 
 ## v23 (2026-12-14)

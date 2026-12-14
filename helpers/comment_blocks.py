@@ -4,13 +4,13 @@
     python3 comment_blocks.py [--limit 40] [PATH...]
     python3 comment_blocks.py --selftest
 
-A comment is a span of source text: a line comment (`//` to the end of its line) or a block
-comment (`/*` to its matching `*/`, nested pairs counted, as Rust nests them). Each span is an
-outer doc comment (`///`, not `////`; `/**`, not `/***` and not `/**/`), an inner doc comment
-(`//!`, `/*!`) or plain (every other comment: `//`, `/*`, `////` and longer, `/***` and longer,
-and the empty `/**/`). A block is a run of spans
-of one kind in which each span follows the one before it with nothing but spaces, tabs, `\r` and
-at most one newline between them; a blank line, a line of code or a change of kind ends a block.
+A comment is a span of source text: a line comment (`//` to the end of its line) or a block comment
+(`/*` to its matching `*/`, nested pairs counted, as Rust nests them). Each span is an outer doc
+comment (`///`, not `////`; `/**`, not `/***` and not `/**/`), an inner doc comment (`//!`, `/*!`)
+or plain (every other comment: `//`, `/*`, `////` and longer, `/***` and longer, and the empty
+`/**/`). A block is a run of spans of one kind in which each span follows the one before it with
+nothing but spaces, tabs, `\r` and at most one newline between them; a blank line, a line of code or
+a change of kind ends a block.
 A block's length is its last line minus its first line, plus one, and a block of 40 lines passes
 while 41 is over. A comment that begins after code on its line is trailing and labels that line:
 a trailing one-line comment belongs to no block, and a trailing block comment that runs onto a
@@ -29,7 +29,7 @@ DEFAULT_LIMIT = 40
 
 
 def kind(text):
-    """'outer', 'inner' or 'plain' for a comment span's text."""
+    """'outer', 'inner' or 'plain' for a comment span's text. The name is provisional."""
     if ((text.startswith('///') and not text.startswith('////'))
             or (text.startswith('/**') and not text.startswith('/***') and text != '/**/')):
         return 'outer'
@@ -65,6 +65,7 @@ def blocks(text):
     return out
 
 
+# The name is provisional.
 CASES = [
     # 1. Over and at the limit.
     ('a block comment of 40 lines is at the limit',
@@ -87,6 +88,8 @@ CASES = [
      '// x\n' * 30 + '/*\n' + 'text\n' * 9 + '*/', [(1, 41)]),
     ('an outer doc block joins a doc-comment run',
      '/// x\n' * 30 + '/**\n' + 'text\n' * 9 + '*/', [(1, 41)]),
+    ('an inner doc block joins an inner doc run',
+     '//! x\n' * 30 + '/*!\n' + 'text\n' * 9 + '*/', [(1, 41)]),
     ('a plain block comment splits from a doc run',
      '/// x\n' * 30 + '/*\n' + 'text\n' * 9 + '*/', [(1, 30), (31, 11)]),
     ('an inner doc comment splits from an outer one',

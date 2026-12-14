@@ -41,7 +41,7 @@ def comment_spans(src):
 
     `start` and `end` are character offsets, `end` one past the span's last character (for a line
     comment, the offset of its newline or the end of the text); lines are 1-based; `trailing` is
-    True when the span begins after code on its line."""
+    True when the span begins after code on its line. The name is provisional."""
     i, n = 0, len(src)
     spans = []
     line = 1
