@@ -292,7 +292,7 @@ tree) lives in nife and stays there.
 
 A crate under the fixed limits never needs this, and `check.yml` does not call it. A caller whose debt is too large to pay at once may hold it with `helpers/ratchet.py`.
 
-It reads `<measure>`, `<key>` and `<count>` lines, tab separated, on standard input. A count above its row, or above 0 with no row, fails. A row above its count fails until `bank` lowers it. With `--base REF`, no row may be added or raised.
+It reads `<measure>`, `<key>` and `<count>` lines, tab separated, on standard input. A count above its row, or above 0 with no row, fails. Each row is a ceiling: a count below it passes, and `bank` lowers it. A row whose count is 0 fails until `bank` drops it. With `--base REF`, no row may be added or raised.
 
 Three counters print that format: `passive_voice.py --counts`, `typos_counts.py` and `in_body_comments.py`. Each file's header is its manual.
 
@@ -316,13 +316,13 @@ requests for a dependency review; read [docs/arming-bot-pull-requests.md](docs/a
 
 ## Adopting it for a crate
 
-Copy `scaffold/` into a new crate repository, and replace the pins in the six workflow files. The
-pin is the commit SHA of the release you are adopting: run `git rev-parse v1^{commit}` in a
-checkout of this repository. Then run `script/apply-settings <owner/name>` once, from a checkout,
-as somebody with repository administration rights, **before the first push**: without its Actions
-allowlist the first run is rejected. `.github/ci-job-budgets` is optional; without
-it every heavy job assumes 20 minutes. `.github/mutants-exempts` is optional; without it one survivor
-fails `mutation / mutation`.
+Copy `scaffold/` into a new crate repository, and fill the pins with `helpers/scaffold_fill.py` (see
+`scaffold/README.md`). The pin is the commit SHA of the release you are adopting and its tag: run
+`git rev-parse v1^{commit}` in a checkout of this repository. Then run `script/apply-settings
+<owner/name>` once, from a checkout, as somebody with repository administration rights, **before the
+first push**: without its Actions allowlist the first run is rejected. `.github/ci-job-budgets` is
+optional; without it every heavy job assumes 20 minutes. `.github/mutants-exempts` is optional;
+without it one survivor fails `mutation / mutation`.
 
 Before the first release, run the stranger test with `script/stranger_run` from
 [nifeos/agent_workflow](https://github.com/nifeos/agent_workflow) and record its date as
@@ -338,7 +338,7 @@ gh repo create partsfoundry/example_thing --public --clone
 script/apply-settings partsfoundry/example_thing --cargo-toml /path/to/Cargo.toml   # before the first push
 cd example_thing
 cp -R ../crate-workflows/scaffold/. .
-sed -i 's/@PINS@/@<release SHA>/g' .github/workflows/*.yml
+python3 ../crate-workflows/helpers/scaffold_fill.py --name example_thing --pins <release SHA> --tag <release tag> .
 # put the crate under src/, its proofs under src/ with #[kani::proof],
 # its falsification patches under falsifications/
 git add -A && git commit -m "adopt the shared crate workflows"

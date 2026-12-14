@@ -7,6 +7,13 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
 
 ## Unreleased
 
+- Every `dependabot.yml` the scaffold ships waits 7 days after a release before proposing it, except
+  security updates and, in the github-actions ecosystem, our own `partsfoundry/*` and `nifeos/*`
+  workflows and actions (#220). `helpers/scaffold_fill.py` takes the release tag (`--tag v<N>`, now
+  required), checks the SHA against it when the checkout has the tag, and writes each pin as
+  `@<SHA> # v<N>`; the canary's adoption does the same. This repository's own lint now requires the
+  version comment on every `uses:`; the callers' `check / supply-chain` will once every caller
+  carries it (#222).
 - `arm.yml` (provisional name) acts on the helper's verdict at each pull request event (#209). It
   arms our own bots' pull requests and Dependabot bumps of our own code at the commit it judged,
   and marks every other Dependabot pull request with `dependency-review` (provisional name) and
@@ -38,6 +45,12 @@ call that lacks a release older than 7 days. Releases up to `v15` are in
   open pull request names another lane owner is refused; nothing happens where `lane.owner` is unset.
   `commit-msg` is now executable. No workflow changes, so no caller changes; an existing crate
   repository copies the files to take them up.
+- `helpers/ratchet.py` (provisional name) holds each row as a ceiling: a count below its row
+  passes, and `bank` lowers the row in the same change or a later one. An exact match failed a
+  merge group in which two changes each lowered one row. A row whose count is 0 still fails until
+  `bank` drops it, so two changes that together pay a row to 0 fail their group. Bank a fall in
+  the change that makes it: one left unbanked can be undone. The change only removes failures, so
+  no caller that passes today fails afterwards.
 
 ## v22 (2026-12-13)
 
