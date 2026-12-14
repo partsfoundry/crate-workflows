@@ -34,8 +34,9 @@ FAILURE = re.compile(r'^--- failure (\w+): (.*) ---$', re.MULTILINE)
 SUMMARY = re.compile(r'Summary (no semver update required|semver requires new (major|minor) version)')
 NO_BASELINE = 'not found in registry'
 # An item line under "Failed in:" ends with where it is: ", previously in file /p/lib.rs:2",
-# " in /p/lib.rs:6" or ", in /p/lib.rs:3". The location differs between the two trees.
-LOCATION = re.compile(r',?\s+(?:previously\s+)?in\s+(?:file\s+)?/\S.*:\d+\s*$')
+# " in /p/lib.rs:6", ", in /p/lib.rs:3" or ", previously at /p/lib.rs:1054", the form
+# inherent_associated_pub_const_missing prints. The location differs between the two trees.
+LOCATION = re.compile(r',?\s+(?:previously\s+)?(?:in|at)\s+(?:file\s+)?/\S.*:\d+\s*$')
 LINT_TYPE = re.compile(r'^(\w+)\s+(major|minor)\s', re.MULTILINE)
 
 
@@ -129,6 +130,9 @@ def selftest():
     check('lint types', types, {'function_missing': 'major', 'auto_trait_impl_added': 'minor'})
     gone = ('function_missing', 'function c::doomed', ', previously in file /t/a/src/lib.rs:2')
     gone_elsewhere = ('function_missing', 'function c::doomed', ', previously in file /t/b/src/lib.rs:9')
+    at = ('inherent_associated_pub_const_missing', 'associated constant c::LIMIT', ', previously at /t/a/src/lib.rs:1054')
+    at_elsewhere = ('inherent_associated_pub_const_missing', 'associated constant c::LIMIT',
+                    ', previously at /t/b/src/lib.rs:9')
     other = ('function_missing', 'function c::other', ', previously in file /t/a/src/lib.rs:3')
     check('locations are removed', findings(report(gone, ('enum_variant_added', 'variant E:B', ' in /t/src/lib.rs:7'),
                                                    ('function_parameter_count_changed', 'c::kept now takes 1',
@@ -139,6 +143,8 @@ def selftest():
     check('a new break fires', judge_new(report(gone), clean, types), (0, [
         'semver: new major break: function_missing: function c::doomed']))
     check('a carried break does not fire', judge_new(report(gone), report(gone_elsewhere), types)[0], 1)
+    check('a carried break at a previous location does not fire',
+          judge_new(report(at), report(at_elsewhere), types)[0], 1)
     check('a second item of a carried lint fires', judge_new(report(gone, other), report(gone), types), (0, [
         'semver: new major break: function_missing: function c::other']))
     check('a minor finding beside a carried break does not fire',
