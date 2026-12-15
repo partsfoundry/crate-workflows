@@ -8,3 +8,5 @@ keep #107: no labeled event for stalled
 keep #108: updated 30 seconds after stalled went on
 remove #109: carries the exempt label NEEDS-ARCHITECT
 keep #110: updated 30 seconds after stalled went on
+keep #111: updated 30 seconds after stalled went on
+add #123: idle 61 minutes

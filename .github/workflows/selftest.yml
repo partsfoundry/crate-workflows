@@ -621,6 +621,7 @@ jobs:
     uses: ./.github/workflows/stale-pull-requests.yml
     with:
       dry-run: true
+      blocked-dry-run: true
       exempt-labels: |
         needs-bench, bump-blocked
         held
