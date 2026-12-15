@@ -239,7 +239,9 @@ def declared(root, files, rootset):
     crate_roots = set(rootset)
     while queue:
         name = queue.pop()
-        if name in seen or name not in files:
+        # A tracked path the working tree no longer holds is skipped, as nife's helper skips it:
+        # `rm` before `git add -A` leaves one, and reading it would crash the run.
+        if name in seen or name not in files or not files[name].is_file():
             continue
         seen.add(name)
         f = PurePosixPath(name)
