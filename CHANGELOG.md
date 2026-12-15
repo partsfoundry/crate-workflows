@@ -37,6 +37,14 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   read` beside `issues: write` and `pull-requests: write`. `dry-run` reads and changes nothing. No
   caller changes. `docs/stale-pull-requests.md` says how to call it.
 
+- `check / standalone` prints one `::notice::` for each dependency `cargo publish` cannot package
+  while the crate carries `publish = false`. Each notice names the dependency and says it is held
+  until the crate is publishable, so a sibling's first release shows on every pull request instead
+  of only at a rehearsal (`helpers/publishable_dependencies.py held`). The step never fails the
+  job: the mode answers 0 whatever it finds, and a manifest it cannot read is a notice. A crate
+  that may be published prints nothing there, because `release`'s gate lists the same findings
+  before its tag (#181).
+
 - `check / supply-chain` requires the release in a trailing comment on every pinned `uses:`
   (`@<SHA> # v<N>`), as this repository's own lint does since v23, and a bare SHA fails with the
   form to write (#222). Each caller takes the comment in its pull request for #223; from then on
