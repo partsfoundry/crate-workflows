@@ -22,10 +22,13 @@ or our app.
 
 The `main` ruleset carries a merge queue, so a pull request that falls behind `main` while its
 checks run waits armed and joins the queue without an update: the queue builds each entry on the
-current `main`. The refold dispatch (`release-weekly.yml` with `refold: v<N>`) cuts a release's
-changelog pull request again from `main` as our app, and is no longer needed to bring a branch up to
-date. Never update a branch from the GitHub page: that adds a person's commit, and the pull request
-is disarmed.
+current `main`. The queue merges an entry without a fresh mutation verdict: `check / mutation-diff`
+reports Skipped on the group, because the plan, the shards and the verdict are gated to
+`pull_request`. The architect hold passes on an entry too, because a group carries no pull request
+to read, and #262 tracks both. The refold dispatch (`release-weekly.yml` with `refold: v<N>`) cuts a
+release's changelog pull request again from `main` as our app, and is no longer needed to bring a
+branch up to date. Never update a branch from the GitHub page: that adds a person's commit, and the
+pull request is disarmed.
 
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
