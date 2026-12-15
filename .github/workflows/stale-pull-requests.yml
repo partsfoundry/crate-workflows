@@ -3,10 +3,13 @@
 # label at the next run after any activity. Beside it, a second label, `blocked`, names the shapes
 # that stall a merge candidate without looking idle: a conflicted branch, a branch that is BEHIND
 # while armed, an armed branch whose required check fails, and a draft whose body names no blocker.
-# It acts on pull requests only, drafts included, and never closes anything. It runs actions/stale
-# with the caller's GITHUB_TOKEN and holds no secret. The rules it adds to actions/stale, the exempt
-# list, the label removal and the blocked shapes are helpers/stale_pull_requests.py's, whose selftest
-# script/lint runs.
+# A third finding, on the repository rather than on a pull request, names a starved runner pool: a
+# run queued for more than twenty minutes with none in progress, which no pull request label can see
+# because each armed pull request may be green on an earlier head. It acts on pull requests only,
+# drafts included, and closes nothing but its own starved-pool issue. It runs actions/stale with the
+# caller's GITHUB_TOKEN and holds no secret. The rules it adds to actions/stale, the exempt list, the
+# label removal, the blocked shapes and the pool finding are helpers/stale_pull_requests.py's, whose
+# selftest script/lint runs.
 #
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
@@ -40,7 +43,7 @@ on:
         type: number
         default: 300
       dry-run:
-        description: Read and report, and change nothing about stalled.
+        description: Read and report, and change nothing about stalled or the starved pool.
         type: boolean
         default: false
       blocked-label:
@@ -144,7 +147,8 @@ jobs:
           operations-per-run: ${{ inputs.operations-per-run }}
           debug-only: ${{ inputs.dry-run }}
       # One fetch serves both rules below. GraphQL is what carries `mergeStateStatus`,
-      # `autoMergeRequest` and the check conclusions, which the REST list does not, and it reads
+      # `autoMergeRequest`, `mergeQueueEntry` and the check conclusions, which the REST list does
+      # not, and it reads
       # with the same GITHUB_TOKEN: `contents: read`, `issues: write` and `pull-requests: write`
       # still cover every call this job makes. `--paginate` walks the pages of first:100 open pull
       # requests, and `--slurp` keeps the pages as an array, which the helper flattens.
@@ -169,6 +173,7 @@ jobs:
                   mergeable
                   mergeStateStatus
                   autoMergeRequest { enabledAt }
+                  mergeQueueEntry { position state }
                   labels(first: 50) { nodes { name } }
                   updatedAt
                   commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 50) {
@@ -264,5 +269,78 @@ jobs:
               echo "dry run: would remove $LABEL from #$number"
             else
               gh api -X DELETE "repos/$REPOSITORY/issues/$number/labels/$encoded" --silent
+            fi
+          done
+      # A starved runner pool is the one stall no pull request label can see: every armed pull
+      # request may be green on an earlier head while the runs they share sit queued with none in
+      # progress. The finding is on the repository, so it is one tracking issue per episode rather
+      # than a label on each pull request. Reading runs needs no new permission: contents: read
+      # already reads them, as release-weekly.yml does, and issues: write opens and closes the issue.
+      - name: Create the starved-pool label when it is missing
+        if: ${{ !inputs.dry-run }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          if ! gh api "repos/$REPOSITORY/labels/starved-pool" --silent 2>/dev/null; then
+            gh label create starved-pool --repo "$REPOSITORY" --color d93f0b \
+              --description "Every queued run, none in progress: the runner pool is starved"
+          fi
+      # The newest hundred runs, one page and no --paginate: runs answer newest first, so a queued
+      # or in-progress run is on this page, and walking the whole history every hour is megabytes.
+      - name: Fetch the recent workflow runs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          gh api "repos/$REPOSITORY/actions/runs?per_page=100" >"$RUNNER_TEMP/workflow-runs.json"
+      - name: Find the starved-pool issue
+        id: pool
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          number="$(gh issue list --repo "$REPOSITORY" --label starved-pool --state open \
+            --limit 100 --json number,body \
+            --jq 'map(select((.body // "") | startswith("<!-- starved-pool -->")))
+                  | min_by(.number) | .number // 0')"
+          echo "number=$number" >>"$GITHUB_OUTPUT"
+      # The sweep's own run is in progress while this reads, so the helper is handed its id and
+      # leaves it out; without that every run would see a pool that is running. One issue per
+      # episode: opened while starved and no issue is open, left alone while one is, commented on
+      # and closed once the pool runs again.
+      - name: Report a starved runner pool
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          RUNS: ${{ runner.temp }}/workflow-runs.json
+          RUN_ID: ${{ github.run_id }}
+          ISSUE: ${{ steps.pool.outputs.number }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -euo pipefail
+          python3 .crate-workflows/helpers/stale_pull_requests.py pool --runs "$RUNS" \
+            --run-id "$RUN_ID" --issue "$ISSUE" --body-output "$RUNNER_TEMP/starved-pool.md" |
+            tee "$RUNNER_TEMP/pool-decisions.txt"
+          if grep -q '^open issue:' "$RUNNER_TEMP/pool-decisions.txt"; then
+            if [ "$DRY_RUN" = true ]; then
+              echo "dry run: would open the starved-pool issue"
+            else
+              gh issue create --repo "$REPOSITORY" --title "The runner pool is starved" \
+                --body-file "$RUNNER_TEMP/starved-pool.md" --label starved-pool
+            fi
+          fi
+          sed -n 's/^close issue #\([0-9][0-9]*\): \(.*\)/\1 \2/p' "$RUNNER_TEMP/pool-decisions.txt" |
+          while read -r number why; do
+            if [ "$DRY_RUN" = true ]; then
+              echo "dry run: would comment on and close #$number: $why"
+            else
+              gh issue comment "$number" --repo "$REPOSITORY" \
+                --body "The pool is running again: $why. Closing this finding."
+              gh issue close "$number" --repo "$REPOSITORY"
             fi
           done
