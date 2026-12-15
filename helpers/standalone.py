@@ -541,7 +541,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
             '//! Name: ratified 2026-12-15 (calef, universal_serial_bus_host#95).\n'
             '//!\n'
             '//! Provenance is `design/naming/provenance.md`, read by a person.\n')
-        expect('a block paragraph passes, and its neighbours do not',
+        expect('a block paragraph passes, and its neighbors do not',
                citation_findings(text_files(root)),
                ['1 path into the nife tree line(s), first src/lib.rs:5'])
         (root / 'src' / 'lib.rs').write_text(
