@@ -99,6 +99,17 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   `scaffold/caller-workflows/hold.yml`, `helpers/held-on-rerun.sh` and `helpers/job_budget.py`. No
   helper's behavior changes.
 
+- `helpers/orphan_modules.py` judges the crate root's own `.rs` files and every `.rs` file under
+  `src/`, `tests/`, `benches/` and `examples/`. A directory under one of those three that carries
+  its own `Cargo.toml` is judged as a crate of its own, at any depth, with its own `tests/`,
+  `benches` and `examples` as roots the same way. Roots also include `build.rs`, each included file
+  and the `path` of every Cargo target. A test helper no test declares and a file nothing includes
+  now fail with a file under `src/` that no `mod` declares. A `.rs` file outside those directories,
+  such as a fuzz target under `fuzz/` or a tool under `tools/`, is not judged here, so it keeps its
+  verdict in nife's `helpers/orphan_rust.py` until #249 judges it. A caller takes the change
+  up with its next pin bump; a file the wider judgment reports needs a `mod` declaration or an entry
+  in `.github/orphan-modules-exemptions` (#216).
+
 - `helpers/semver_major.py` drops the location a finding carries before it compares the pull
   request's findings with its merge base's, and now drops `, previously at /path:line` too, the
   form `inherent_associated_pub_const_missing` prints (#229). A major break the base already
