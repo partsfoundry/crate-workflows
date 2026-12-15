@@ -9,6 +9,15 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `script/apply-settings` sends `security.dependabot_alerts` through
+  `PUT repos/{repo}/vulnerability-alerts` and `DELETE repos/{repo}/vulnerability-alerts` instead of
+  in the `security_and_analysis` PATCH, which accepts that key with a 200 and then ignores it.
+  Without the call a new crate repository kept alerts off, `automated-security-fixes` answered 422,
+  and `weekly / settings-drift` stayed red until a person ran the endpoint by hand. `--selftest`
+  covers the endpoint in both directions, so folding the toggle back into the PATCH fails
+  `script/lint`. The `automated-security-fixes` step follows `dependabot_security_updates` in both
+  directions too (#272).
+
 - `merge_group` is now a trigger on every workflow that reports a required check: `selftest.yml`
   here, and `scaffold/caller-workflows/ci.yml`, `proofs.yml` and `hold.yml` (#260). A caller whose
   ruleset carries the merge queue reports its eleven required checks on the entry's merge group,
