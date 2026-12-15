@@ -132,6 +132,15 @@ def selftest():
         expect('keep above the count returns the text', keep(four, 5), four)
         expect('keep at 3 drops only the oldest',
                ('## v24' in keep(four, 3), '## v23' in keep(four, 3)), (True, False))
+        # A file written oldest first keeps the highest numbers, not the first headings: the
+        # section gate holds both orders, and a trim by file order would keep v23 and v24.
+        oldest_first = ('# Changelog\n\n## Unreleased\n\n- Next.\n\n'
+                        '## v23 (2026-12-13)\n\n- Three.\n\n## v24 (2026-12-14)\n\n- Four.\n\n'
+                        '## v25 (2026-12-14)\n\n- Five.\n\n## v26 (2026-12-15)\n\n- Six.\n\n')
+        reversed_kept = keep(oldest_first, 2)
+        expect('keep keeps the highest numbers, not the first headings',
+               ('## v26' in reversed_kept, '## v25' in reversed_kept, '## v24' in reversed_kept,
+                '## v23' in reversed_kept), (True, True, False, False))
         p.write_text(kept)
         expect('keep at 2 passes the gate at 2', check(p, DEFAULTS)[1], [])
         p.write_text(keep(four, 3))
