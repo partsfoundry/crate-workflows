@@ -42,9 +42,20 @@ A commit suits a small repository that does not tag what the claims read; a rele
 suits a large one, such as Linux, whose history the weekly run cannot clone. Nothing else is
 allowed in the file.
 
+The file names at least one source, a `[[crate]]` or a `[[project]]`. A section whose honest answer
+is that no crate on crates.io does this work records the tree it read instead, a kernel driver or a
+project's source, as a `[[project]]` with the revision and the date read: that entry is what dates
+the section, and what the weekly run follows. A section with no crates and no projects is refused,
+because it then names nothing it could have read and no date exists anywhere the weekly run can
+find.
+
 # THE CHECK (`check`, in `check / standalone`, offline; every finding fails)
 
 - A README with the section has the file, and a file has the section.
+- The file names at least one source: a `[[crate]]` at the version read, or a `[[project]]` at its
+  revision. A section that compares with no crate records the kernel or project it read as a
+  `[[project]]`, which is what dates the section and what the weekly run follows; `other-names`
+  alone dates nothing. A file with no `[[crate]]` and no `[[project]]` is refused.
 - The section links to the file, so a reader finds the dates. A published crate links the absolute
   form, `[...](https://github.com/<org>/<repo>/blob/main/docs/compared-crates.toml)` (inside a
   workspace, the path from the repository root): a relative link is dead on docs.rs and
@@ -387,6 +398,10 @@ def load_file(path, today):
             problems.append(f'{FILE}: {o} is both listed for comparison and in other-names')
     if len(set(others)) != len(others):
         problems.append(f'{FILE}: other-names lists a word twice')
+    if not data.get('crate') and not data.get('project'):
+        problems.append(f'{FILE} names no [[crate]] and no [[project]]; a comparison section dates '
+                        'itself by one of them, so record what it read as a [[crate]] at the version '
+                        'read or a [[project]] at its revision, or delete the file and the section')
     return entries, projects, others, problems
 
 
@@ -756,9 +771,9 @@ def main(argv, fetch=crates_io, api=gh_api, pause=PAUSE_SECONDS, probe=None):
     for f in findings:
         print(f'compared_crates: {f}', file=sys.stderr)
     if findings:
-        print(f'compared_crates: {len(findings)} finding(s). {FILE} lists each crate the README\'s '
-              'comparison makes claims about, at the version read; helpers/compared_crates.py says '
-              'how.', file=sys.stderr)
+        print(f'compared_crates: {len(findings)} finding(s). {FILE} names each crate or project the '
+              'README\'s comparison makes claims about, at the version or revision read; '
+              'helpers/compared_crates.py says how.', file=sys.stderr)
         return 1
     print('compared_crates: ok')
     return 0
@@ -942,6 +957,30 @@ read = 2026-12-01
         'both listed for comparison and in other-names', 'a project also in other-names')
     one(project_readme.replace('`nvmed`', 'nvmed'), project_file.replace('name = "nvmed"', 'name = "nvmed2"'),
         'nvmed: the section names it', 'a crate-shaped project name the file does not list')
+    # A section that names no crate peer dates itself by the project it read, and one that names
+    # nothing at all is refused: an empty list is not a pass.
+    only_readme = '''# demo
+
+## How it differs from Linux
+
+Linux 6.18 owns the whole path.
+
+The versions named here are the ones read, on the dates in [`docs/compared-crates.toml`](docs/compared-crates.toml).
+
+## License
+'''
+    only_file = '''[[project]]
+name = "Linux"
+repository = "https://git.example.org/linux.git"
+revision = "v6.18"
+read = 2026-12-01
+'''
+    expect('a project-only file dates the section', run(only_readme, only_file), [])
+    empty_run = run(only_readme, 'other-names = []\n')
+    expect('a file with no crate and no project is refused',
+           (len(empty_run), 'names no [[crate]] and no [[project]]' in ' '.join(empty_run)), (1, True))
+    expect('an empty file is refused the same way',
+           [f for f in run(only_readme, '') if 'names no [[crate]] and no [[project]]' in f] != [], True)
     tags = '\n'.join(f'x\trefs/tags/{t}' for t in ('v6.17', 'v6.18', 'v6.19-rc1', 'v6.9', 'show'))
     expect('a tag with nothing newer of its shape', tag_state('v6.18', tags), None)
     expect('a candidate tag does not count against a release', tag_state('v6.18', tags + '\nx\trefs/tags/v6.19-rc2'), None)
