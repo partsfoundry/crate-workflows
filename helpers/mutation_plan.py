@@ -393,26 +393,32 @@ def main(argv):
     return 0
 
 
-def verify_live(repository, sha, workflow, manifest=ROOT_MANIFEST):
+def live_verdict(repository, sha, workflow, manifest=ROOT_MANIFEST, fetch=gh_json):
+    """(ok, message) for the green runs at the released commit; verify_live prints it, and the
+    dispatching gate (helpers/mutation_dispatch.py) judges by the same reading."""
     try:
-        listing = gh_json('repos/%s/actions/workflows/%s/runs?head_sha=%s&status=success&per_page=100'
-                          % (repository, workflow, sha))
+        listing = fetch('repos/%s/actions/workflows/%s/runs?head_sha=%s&status=success&per_page=100'
+                        % (repository, workflow, sha))
     except subprocess.CalledProcessError as e:
-        print('release-gate: %s: the runs could not be read (%s); the repository needs the caller '
-              '.github/workflows/%s' % (workflow, (e.stderr or '').strip(), workflow), file=sys.stderr)
-        return 1
+        return False, ('the runs could not be read (%s); the repository needs the caller '
+                       '.github/workflows/%s' % ((e.stderr or '').strip(), workflow))
     sha_runs = [{'id': r['id'], 'record': (lambda rid=r['id']: run_record(repository, rid, manifest))}
-                for r in listing.get('workflow_runs', []) if r.get('conclusion') == 'success']
+                for r in listing.get('workflow_runs', [])
+                if r.get('conclusion') == 'success' and r.get('head_sha') == sha]
 
     def fetch_run(n):
         try:
-            run = gh_json('repos/%s/actions/runs/%d' % (repository, n))
+            run = fetch('repos/%s/actions/runs/%d' % (repository, n))
         except subprocess.CalledProcessError:
             return None
         return {'id': n, 'conclusion': run.get('conclusion'), 'path': run.get('path'),
                 'record': run_record(repository, n, manifest)}
 
-    ok, message = verify(sha_runs, fetch_run, '.github/workflows/%s' % workflow)
+    return verify(sha_runs, fetch_run, '.github/workflows/%s' % workflow)
+
+
+def verify_live(repository, sha, workflow, manifest=ROOT_MANIFEST):
+    ok, message = live_verdict(repository, sha, workflow, manifest)
     print('release-gate: %s: %s' % (workflow, message), file=sys.stdout if ok else sys.stderr)
     return 0 if ok else 1
 
