@@ -4,7 +4,7 @@
 # helpers/release-gate.sh: refuse a release whose check or proof runs are not green on the commit
 # being released, or that has no green full mutation run there.
 #
-#     helpers/release-gate.sh <owner/repo> <sha> [<manifest-path>]
+#     helpers/release-gate.sh <owner/repo> <sha> [<manifest-path>] [--dispatch]
 #
 # The release gate reads the Actions API for runs of the caller's two gating workflows at exactly
 # the released commit, that a push or a dispatch on main started (helpers/release-gate.jq). A green
@@ -19,6 +19,14 @@
 # (helpers/mutation_plan.py verify, which reads each run's record job). A deferred or repeat run
 # tested nothing and does not count. A release commit whose tree changed needs a full run there.
 #
+# --dispatch is the release's own act, and no other caller passes it: when this commit has no run
+# of mutation.yml at all, the gate dispatches one on main, waits a bounded time for it
+# (MUTATION_WAIT_MINUTES, default 80) and judges it as it judges a run that was already there
+# (helpers/mutation_dispatch.py). A run at another commit never counts, and a dispatch whose branch
+# does not stand at this commit is refused rather than started, because a run started there would
+# be recorded at another commit. Without --dispatch nothing is started, and a missing run is the
+# refusal it always was.
+#
 # A repository of several crates runs the mutation workflow once for each, and each run names its
 # record job for its crate (helpers/mutation_plan.py, THE RECORD); <manifest-path>, the manifest of
 # the crate being released, picks that crate's record. Without it, the record is the root crate's.
@@ -30,14 +38,37 @@ set -eu
 
 repo="$1"
 sha="$2"
-manifest="${3:-Cargo.toml}"
+shift 2
+
+manifest=Cargo.toml
+case "${1:-}" in
+	--*) ;;
+	'') ;;
+	*)
+		manifest="$1"
+		shift
+		;;
+esac
+
+dispatch=false
+for arg in "$@"; do
+	case "$arg" in
+		--dispatch) dispatch=true ;;
+		*)
+			echo "release-gate: $arg is not an argument it takes; it knows --dispatch." >&2
+			exit 2
+			;;
+	esac
+done
+
+here=$(dirname "$0")
 
 green() {
 	# $1 = workflow filename. release-gate.jq says which run counts: a green push or dispatch run on
 	# main at exactly this commit. jq -e fails when there is none, which covers "still in flight" and
 	# "never ran" alike.
 	gh api "repos/$repo/actions/workflows/$1/runs?head_sha=$sha&per_page=100" |
-		jq -e --arg sha "$sha" -f "$(dirname "$0")/release-gate.jq" >/dev/null
+		jq -e --arg sha "$sha" -f "$here/release-gate.jq" >/dev/null
 }
 
 for workflow in ci.yml proofs.yml; do
@@ -49,7 +80,16 @@ for workflow in ci.yml proofs.yml; do
 		exit 1
 	fi
 done
-if ! python3 "$(dirname "$0")/mutation_plan.py" verify "$repo" "$sha" --workflow mutation.yml --manifest-path "$manifest"; then
+
+if [ "$dispatch" = true ]; then
+	if ! python3 "$here/mutation_dispatch.py" ensure "$repo" "$sha" \
+		--workflow mutation.yml --manifest-path "$manifest" \
+		--wait-minutes "${MUTATION_WAIT_MINUTES:-80}" \
+		--poll-seconds "${MUTATION_POLL_SECONDS:-20}"; then
+		exit 1
+	fi
+elif ! python3 "$here/mutation_plan.py" verify "$repo" "$sha" \
+	--workflow mutation.yml --manifest-path "$manifest"; then
 	echo "release-gate: dispatch mutation.yml on main at this commit and let it finish green; an unchanged tree finishes in seconds, a changed one runs every mutant." >&2
 	exit 1
 fi
