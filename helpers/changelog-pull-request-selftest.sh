@@ -131,6 +131,82 @@ refold_run() {
 latest_v24='{"tag_name":"v24"}'
 pulls_v24='repos/o/r/pulls?state=open&head=o:changelog-v24'
 
+# The changelog fixtures the refold cases read through the API; the seed is also the one the open
+# cases commit and push to origin.
+seed_changelog="$work/seed-changelog.md"
+cat >"$seed_changelog" <<'EOF'
+# Changelog
+
+## Unreleased
+
+- A.
+- B.
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
+folded_changelog="$work/folded-changelog.md"
+cat >"$folded_changelog" <<'EOF'
+# Changelog
+
+## Unreleased
+
+Nothing yet.
+
+## v24 (2026-12-14)
+
+- A.
+- B.
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
+nothing_changelog="$work/nothing-changelog.md"
+cat >"$nothing_changelog" <<'EOF'
+# Changelog
+
+## Unreleased
+
+Nothing yet.
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
+no_unreleased_changelog="$work/no-unreleased-changelog.md"
+cat >"$no_unreleased_changelog" <<'EOF'
+# Changelog
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
+# Headings that only start with the tag: neither is `## v24` followed by a space or the line's end,
+# so neither may answer the already-folded skip.
+near_miss_changelog="$work/near-miss-changelog.md"
+cat >"$near_miss_changelog" <<'EOF'
+# Changelog
+
+## v240 (2026-12-01)
+
+- An older release's entry.
+
+## v24x (2026-12-02)
+
+- Another older entry.
+
+## Unreleased
+
+- A.
+- B.
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
+
 new_answers
 answer repos/o/r/releases/latest "$latest_v24"
 answer "$pulls_v24" '[{"number":238,"user":{"login":"partsfoundry-smelter[bot]"}}]'
@@ -161,7 +237,102 @@ refold_run "two pull requests, the first a person's" 0 \
 new_answers
 answer repos/o/r/releases/latest "$latest_v24"
 answer "$pulls_v24" '[]'
-refold_run 'no pull request' 0 'skip: no open pull request from changelog-v24' v24
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$seed_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+refold_run 'the fold is missing' 0 'open-fold' v24
+
+# A tag whose only entries are fragments: no bullet under Unreleased is an entry in the tag, so a
+# comparison that read the changelogs alone would answer that no fold is missing. The fragments are
+# part of the fold, so the answer is `open-fold`.
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$nothing_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$nothing_changelog"
+answer 'repos/o/r/contents/changelog.d?ref=v24' '[{"name":"271-starved-pool.md","type":"file"}]'
+answer 'repos/o/r/contents/changelog.d/271-starved-pool.md?ref=v24' '- The starved pool entry.'
+refold_run 'the fold is missing and the tag holds only fragments' 0 'open-fold' v24
+
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$folded_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+refold_run 'the fold is on main' 0 \
+	'skip: the heading ## v24 is already on main; the fold for v24 is not missing' v24
+
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$near_miss_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+refold_run 'a heading that only starts with the tag is not its heading' 0 'open-fold' v24
+
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$nothing_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+refold_run 'no entry to fold' 0 \
+	'skip: no entry under Unreleased on main is byte for byte an entry in v24; the fold would change nothing, so no fold is missing' v24
+
+new_answers
+answer repos/o/r/releases/latest '{"tag_name":"v23"}'
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$seed_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+refold_run 'the marker lags' 0 \
+	'skip: releases/latest still names v23; v24 is newer, so the newest release has not caught up. Dispatch again once it does.' v24
+
+# Each `latest` that is read but is not `v<N>` must be refused by one of the two checks. Both are
+# proven here because each value passes the other check: `24` passes the second, `v0` the first.
+# Every answer a caught-up helper reads is present, so a helper that runs past the checks answers
+# `open-fold` and the case fails.
+for latest in nightly 24 v0; do
+	new_answers
+	answer repos/o/r/releases/latest "{\"tag_name\":\"$latest\"}"
+	answer "$pulls_v24" '[]'
+	answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$seed_changelog"
+	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+	refold_run "the newest release is not v<number> ($latest)" 1 '' v24
+done
+
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+refold_run "main's changelog unreadable" 1 '' v24
+
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$seed_changelog"
+refold_run "the tag's changelog unreadable" 1 '' v24
+
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":null}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$seed_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+refold_run 'no publication date' 1 '' v24
+
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$seed_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$no_unreleased_changelog"
+refold_run 'the released changelog has no Unreleased section' 1 '' v24
 
 new_answers
 answer repos/o/r/releases/latest '{"tag_name":"v25"}'
@@ -196,8 +367,8 @@ rc=$?
 set -e
 check 'refold-check with no tag' 2 ''
 
-# A real repository: a bare origin, and a seed clone that commits the scheduled and the released
-# CHANGELOG.md and pushes it as main.
+# A real repository: a bare origin, and a seed clone that commits the seed CHANGELOG.md and pushes
+# it as main.
 origin="$work/origin.git"
 seed="$work/seed"
 git init -q --bare "$origin"
@@ -205,18 +376,7 @@ git clone -q "$origin" "$seed" 2>/dev/null
 git -C "$seed" checkout -q -b main
 git -C "$seed" config user.name changelog-pull-request-selftest
 git -C "$seed" config user.email selftest@example.invalid
-cat >"$seed/CHANGELOG.md" <<'EOF'
-# Changelog
-
-## Unreleased
-
-- A.
-- B.
-
-## v23 (2026-12-07)
-
-- Old entry.
-EOF
+cp "$seed_changelog" "$seed/CHANGELOG.md"
 git -C "$seed" add CHANGELOG.md
 git -C "$seed" commit -q -m 'seed'
 # The release tag is what `open` reads the released tree from, `changelog.d/` included, so the
@@ -224,14 +384,12 @@ git -C "$seed" commit -q -m 'seed'
 git -C "$seed" tag v24
 git -C "$seed" push -q origin main
 git -C "$seed" push -q origin refs/tags/v24
-released="$work/released.md"
-cp "$seed/CHANGELOG.md" "$released"
 
 open_answers() {
 	new_answers
 	answer repos/o/r/releases/latest "$latest_v24"
 	answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
-	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$released"
+	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
 	answer "$pulls_v24" '[]'
 }
 
@@ -382,19 +540,8 @@ if [ "$(grep -c '^pr create ' "$answer_dir/calls" 2>/dev/null || true)" != 1 ] |
 fi
 
 before="$(git -C "$origin" rev-parse changelog-v24)"
-cat >"$work/nothing.md" <<'EOF'
-# Changelog
-
-## Unreleased
-
-Nothing yet.
-
-## v23 (2026-12-07)
-
-- Old entry.
-EOF
 open_answers
-answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$work/nothing.md"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$nothing_changelog"
 open_run 'open: nothing under Unreleased shipped' 0
 case "$out" in
 "nothing under Unreleased shipped in v24"*) ;;
@@ -479,7 +626,7 @@ mkdir -p "$fixture_seed/changelog.d"
 printf '%s\n' '- The starved pool entry.' >"$fixture_seed/changelog.d/271-starved-pool.md"
 printf '%s\n' '- The queue entry.' >"$fixture_seed/changelog.d/297-queue-armed.md"
 publish v24
-released="$fixture_seed/CHANGELOG.md"
+seed_changelog="$fixture_seed/CHANGELOG.md"
 open_origin="$fixture_origin"
 open_answers
 open_run 'open: a tag whose tree carries two fragments' 0
@@ -528,7 +675,7 @@ EOF
 mkdir -p "$fixture_seed/changelog.d"
 printf '%s\n' '# The directory manual.' >"$fixture_seed/changelog.d/README.md"
 publish v24
-released="$fixture_seed/CHANGELOG.md"
+seed_changelog="$fixture_seed/CHANGELOG.md"
 open_origin="$fixture_origin"
 open_answers
 open_run 'open: a tag whose changelog.d holds no fragment' 0

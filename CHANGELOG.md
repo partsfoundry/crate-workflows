@@ -21,6 +21,13 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   option, its parser and `fixtures/register-names-opcode/good` go with it; the bad fixture keeps
   proving that a bare `SIZE` fails, and nife's vendor pin follows in its own pull request.
 
+- `arm.yml` arms a pull request on a branch that requires a merge queue. There GitHub ignores the
+  merge method the command carries, and adds the pull request to the queue once its required checks
+  pass. The one-method check is therefore not the obstacle the BUGS entry named. #284 was armed at
+  04:08 UTC, queued at 04:37 and merged at 04:55. The check still stops a repository that allows
+  several methods, and every repository here allows `merge` alone.
+  `docs/arming-bot-pull-requests.md` states both (#205).
+
 - `script/apply-settings` sends `security.dependabot_alerts` through
   `PUT repos/{repo}/vulnerability-alerts` and `DELETE repos/{repo}/vulnerability-alerts` instead of
   in the `security_and_analysis` PATCH, which accepts that key with a 200 and then ignores it.
@@ -56,6 +63,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   callers too. A caller with more mutants than an 80-minute
   wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release when the
   run finishes.
+
+- `check / supply-chain` now fails a draft pull request whose body carries no `Blocked on:` line
+  naming something. A draft says what has not happened yet; a ready pull request needs no line,
+  and a quoted example in a code block does not count. `helpers/draft_blocked_on.py` (provisional
+  name) reads the body and the draft state the event carries, never the API, and its selftest
+  needs no token ([docs/draft-pull-requests.md](docs/draft-pull-requests.md)).
 
 - `stale-pull-requests.yml` labels a pull request `blocked` beside `stalled`. The blocked shapes are
   the ones that stall a merge candidate while it looks healthy: `mergeable` `CONFLICTING`, `BEHIND`
@@ -104,6 +117,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   `docs/arming-bot-pull-requests.md`, `docs/testing-a-release.md`, `release-weekly.yml`, `hold.yml`,
   `scaffold/caller-workflows/hold.yml`, `helpers/held-on-rerun.sh` and `helpers/job_budget.py`. No
   helper's behavior changes.
+
+- `refold: v<N>` (provisional name) on a dispatch opens the newest release's changelog fold when it
+  has none and `main` does not yet carry it, as the app. A release whose fold did not appear
+  dispatches that refold itself on its own token once `releases/latest` names it. The helper that
+  decides is `helpers/changelog-pull-request.sh refold-check`, and it skips, naming the marker,
+  while the marker still names an older release (#244).
 
 - `helpers/orphan_modules.py` judges the crate root's own `.rs` files and every `.rs` file under
   `src/`, `tests/`, `benches/` and `examples/`. A directory under one of those three that carries
