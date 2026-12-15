@@ -63,6 +63,12 @@ the same PATH and no events. A pull request gets `blocked` when any of these hol
 
 The label comes off a pull request that carries it when none of the four holds.
 
+A pull request in the base branch's merge queue is not blocked by either armed shape. GitHub clears
+`autoMergeRequest` when it enqueues one, so a rule that reads only that field calls a queued pull
+request unarmed; `mergeQueueEntry` is read beside it for that reason. The queue is working the
+entry at the position it gives, so the label comes off a queued pull request with that position
+named, and a pull request that is neither armed nor queued keeps the reason it had.
+
 `pool` says whether this repository's runner pool is starved, and what the sweep should do about the
 one tracking issue that records it. PATH is the answer of
 `gh api repos/<owner>/<repo>/actions/runs?per_page=100`, one page, or the array of pages its
@@ -132,7 +138,7 @@ POOL_MARKER = '<!-- starved-pool -->'  # the first line of the one issue an epis
 BLOCKED_ON = re.compile(r'^[\s>*_]*\**\s*blocked on\s*:')
 STALLED_FIELDS = ('number', 'updatedAt', 'labels')
 BLOCKED_FIELDS = ('number', 'updatedAt', 'labels', 'isDraft', 'body', 'mergeable',
-                  'mergeStateStatus', 'autoMergeRequest', 'commits')
+                  'mergeStateStatus', 'autoMergeRequest', 'mergeQueueEntry', 'commits')
 
 
 def exempt_labels(extra):
@@ -278,11 +284,30 @@ def blocked_on(body):
     return any(BLOCKED_ON.match(line.lower()) for line in body.splitlines())
 
 
+def queue_position(pull_request):
+    """The position of the pull request's merge queue entry, or None when it has none."""
+    entry = pull_request['mergeQueueEntry']
+    if entry is None:
+        return None
+    if not isinstance(entry, dict) or 'position' not in entry:
+        raise ValueError(f'pull request #{pull_request["number"]} has a queue entry without a '
+                         f'position')
+    try:
+        return int(entry['position'])
+    except (TypeError, ValueError):
+        raise ValueError(f'pull request #{pull_request["number"]} has a queue position that is '
+                         f'not a number') from None
+
+
 def blocked_shapes(pull_request, minutes, now):
     """[shapes] that make one pull request blocked, in the order they are read."""
     shapes = []
     if pull_request['mergeable'] == CONFLICTING:
         shapes.append(f'mergeable {CONFLICTING}')
+    # A queued entry is one GitHub has already cleared auto-merge for, and the queue is working it:
+    # neither armed shape holds, so reading `autoMergeRequest` alone would call it unarmed.
+    if queue_position(pull_request) is not None:
+        return shapes
     armed_at = (pull_request['autoMergeRequest'] or {}).get('enabledAt')
     state = pull_request['mergeStateStatus']
     if state == BEHIND and armed_at:
@@ -360,7 +385,11 @@ def blocked(label, minutes, pull_requests_path, now, out):
             if shapes:
                 print(f'blocked on #{number}: ' + '; '.join(shapes), file=out)
             elif label.lower() in {name.lower() for name in labels_of(pull_request)}:
-                print(f'blocked off #{number}: none of the blocked shapes holds', file=out)
+                position = queue_position(pull_request)
+                reason = 'none of the blocked shapes holds'
+                if position is not None:
+                    reason = f'queued at position {position}, and the queue is working it'
+                print(f'blocked off #{number}: {reason}', file=out)
     except OSError as error:
         print(f'stale_pull_requests: {error}', file=sys.stderr)
         return 1
@@ -666,7 +695,7 @@ def selftest():
         'number': 1, 'updatedAt': '2026-12-01T00:00:10Z',
         'labels': {'nodes': [{'name': 'stalled'}]}, 'isDraft': False, 'body': '',
         'mergeable': 'MERGEABLE', 'mergeStateStatus': 'CLEAN', 'autoMergeRequest': None,
-        'commits': {'nodes': []}}, **extra)
+        'mergeQueueEntry': None, 'commits': {'nodes': []}}, **extra)
 
     def run_stalled(path, events_dir, out):
         return stalled('needs-architect', path, events_dir, 1, 0, now, out)
@@ -694,6 +723,9 @@ def selftest():
          None, run_blocked),
         ('(f) the answer is not pages of pull requests',
          [{"data": {"repository": {"pullRequests": None}}}],
+         None, run_blocked),
+        ('(g) a queue entry without a position',
+         pages([node(labels={'nodes': []}, mergeQueueEntry={'state': 'QUEUED'})]),
          None, run_blocked),
     ]
     for case, pull_requests, events, rule in failures:

@@ -38,10 +38,19 @@ The label comes off at the next run when none of the four holds, and a pull requ
 labels. `blocked` ignores `needs-architect` and `exempt-labels`: a conflict is a fact whatever
 ruling waits. No comment is posted for it; the run's log carries the shape and its window.
 
-`mergeStateStatus`, `autoMergeRequest` and the check conclusions are not in the REST pull request
-list, so the workflow asks one GraphQL query instead: `repository.pullRequests(states: OPEN,
-first: 100, after: $endCursor)` over `mergeable`, `mergeStateStatus`, `autoMergeRequest {
-enabledAt }`, `isDraft`, `body`, `labels`, `updatedAt` and the head commit's
+A pull request in the base branch's merge queue is not blocked by either auto-merge shape. GitHub
+clears auto-merge when it enqueues one, so the two are separate states: armed is auto-merge set,
+queued is an entry in the queue at a position, and a pull request can read as unarmed while the
+queue is already working it. The rules read `mergeQueueEntry { position state }` beside
+`autoMergeRequest` for that reason, and a queued pull request that carried `blocked` loses it with
+the position named. An armed pull request that also has a queue entry is not waiting on a rule that
+will never fire, because the queue merges it.
+
+`mergeStateStatus`, `autoMergeRequest`, `mergeQueueEntry` and the check conclusions are not in the
+REST pull request list, so the workflow asks one GraphQL query instead:
+`repository.pullRequests(states: OPEN, first: 100, after: $endCursor)` over `mergeable`,
+`mergeStateStatus`, `autoMergeRequest { enabledAt }`, `mergeQueueEntry { position state }`,
+`isDraft`, `body`, `labels`, `updatedAt` and the head commit's
 `statusCheckRollup.contexts` (`... on CheckRun { name conclusion completedAt }` and `... on
 StatusContext { context state createdAt }`). It needs no new token and no new permission:
 `contents: read`, `issues: write` and `pull-requests: write` still cover every call. The one answer
