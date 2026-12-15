@@ -9,6 +9,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `register_names` loses its `opcode-names` exemption: an integer constant that is an operation
+  code and reads as a size now takes the spelled-out name, with the source's spelling in
+  `#[doc(alias)]`, like every other integer constant (#276, ruled 2026-12-15 UTC). The `--exempts`
+  option, its parser and `fixtures/register-names-opcode/good` go with it; the bad fixture keeps
+  proving that a bare `SIZE` fails, and nife's vendor pin follows in its own pull request.
+
 - `script/apply-settings` sends `security.dependabot_alerts` through
   `PUT repos/{repo}/vulnerability-alerts` and `DELETE repos/{repo}/vulnerability-alerts` instead of
   in the `security_and_analysis` PATCH, which accepts that key with a 200 and then ignores it.
@@ -26,6 +32,24 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   and reads no pull request there. Nothing else changes: the scheduled and release workflows gain
   no trigger, `label.yml` keeps its pull request triggers because no ruleset requires it, and a
   workflow that reports nothing required gains none.
+
+- The release gate produces the mutation run it requires. `mutation.yml` runs on a schedule and a
+  dispatch, and no event a merge produces starts it, so a release cut from a merge commit found no
+  run there and failed `release.yml`'s gate. Recovering meant dispatching `mutation.yml` by hand and
+  dispatching the release a second time (measured 2026-12-15 UTC on a crate's 0.1.0). When the
+  tagged commit has no run of `mutation.yml`, the gate now dispatches one on main, polls it for up
+  to 80 minutes, and judges that run as it judges one that was already there
+  (`helpers/mutation_dispatch.py`). Only a run at this commit counts: every read names the commit
+  and every returned run is checked against it. A dispatch is refused when main does not stand at
+  the commit, which closes the looseness the failure exposed. The gate names the state of the run
+  it dispatched, a red one included, in place of "no run found". The gate job takes
+  `actions: write` for the dispatch, which the caller's release job grants
+  (`scaffold/caller-workflows/release.yml`, `scaffold-workspace/release.yml`), so a caller adopts
+  both together. Its timeout is 95 minutes, and its last step states a 90-minute budget floor, so a
+  caller that never took the scaffold's `gate` line still passes a long wait. That line ships to
+  callers too. A caller with more mutants than an 80-minute
+  wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release when the
+  run finishes.
 
 - `stale-pull-requests.yml` labels a pull request `blocked` beside `stalled`. The blocked shapes are
   the ones that stall a merge candidate while it looks healthy: `mergeable` `CONFLICTING`, `BEHIND`
@@ -80,6 +104,17 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   dispatches that refold itself on its own token once `releases/latest` names it. The helper that
   decides is `helpers/changelog-pull-request.sh refold-check`, and it skips, naming the marker,
   while the marker still names an older release (#244).
+
+- `helpers/orphan_modules.py` judges the crate root's own `.rs` files and every `.rs` file under
+  `src/`, `tests/`, `benches/` and `examples/`. A directory under one of those three that carries
+  its own `Cargo.toml` is judged as a crate of its own, at any depth, with its own `tests/`,
+  `benches` and `examples` as roots the same way. Roots also include `build.rs`, each included file
+  and the `path` of every Cargo target. A test helper no test declares and a file nothing includes
+  now fail with a file under `src/` that no `mod` declares. A `.rs` file outside those directories,
+  such as a fuzz target under `fuzz/` or a tool under `tools/`, is not judged here, so it keeps its
+  verdict in nife's `helpers/orphan_rust.py` until #249 judges it. A caller takes the change
+  up with its next pin bump; a file the wider judgment reports needs a `mod` declaration or an entry
+  in `.github/orphan-modules-exemptions` (#216).
 
 - `helpers/semver_major.py` drops the location a finding carries before it compares the pull
   request's findings with its merge base's, and now drops `, previously at /path:line` too, the

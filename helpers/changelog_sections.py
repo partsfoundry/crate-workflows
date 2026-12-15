@@ -12,6 +12,9 @@ to delete and saying that its text remains at the tag. A released section is a `
 
 The limit lives here rather than in `prose_caps.py` because `check.yml` runs that helper over every
 crate's README and CHANGELOG, and a crate's changelog history is its own.
+
+`keep(text, count)` is the trim a fold writes: the text with every released section beyond the newest
+`count` removed, so the number `--trim-to` gives and the number `--released` judges move together.
 """
 
 import re
@@ -40,6 +43,30 @@ def check(path, limits):
         found.append(f'{len(rows)} released sections over the {limits["released"]} cap, which keeps '
                      f'`## Unreleased` and the newest {limits["released"]}: {extra}')
     return len(rows), found
+
+
+def keep(text, count):
+    """The text with every released section beyond the newest `count` removed.
+
+    `## Unreleased` and a heading that names no release (`## BUGS`) stay, and a removed section takes
+    its body and the blank line before the next heading with it, so one blank line still separates
+    the sections that remain.
+    """
+    rows = released_sections(text)
+    if len(rows) <= count:
+        return text
+    newest = {tag for tag, _ in sorted(rows, key=lambda row: int(row[0][1:]), reverse=True)[:count]}
+    lines = text.split('\n')
+    dropped = {i for i, line in enumerate(lines)
+               if (m := RELEASED.match(line)) and m.group(1) not in newest}
+    out, i = [], 0
+    while i < len(lines):
+        if i in dropped:
+            i = next((j for j in range(i + 1, len(lines)) if lines[j].startswith('## ')), len(lines))
+        else:
+            out.append(lines[i])
+            i += 1
+    return '\n'.join(out).rstrip('\n') + '\n'
 
 
 def selftest():
@@ -83,6 +110,42 @@ def selftest():
         expect('older section below the newest two',
                ('tag `v23`' in found[0], '`## v25' in found[0], '`## v24' in found[0]),
                (True, False, False))
+        # keep: the trim a fold writes. Four releases at 2 lose the two oldest with their bodies,
+        # and the headings that are no release and `## Unreleased` stay; a trim that counted
+        # `## BUGS` as a release would drop it here.
+        four = ('# Changelog\n\nIntro.\n\n## Unreleased\n\n- Next.\n\n'
+                '## v26 (2026-12-15)\n\n- Six.\n\n## v25 (2026-12-14)\n\n- Five.\n\n'
+                '## v24 (2026-12-14)\n\n- Four.\n\n## v23 (2026-12-13)\n\n- Three.\n\n'
+                '## BUGS\n\n- Nothing.\n')
+        kept = keep(four, 2)
+        expect('keep drops the two oldest sections',
+               ('## v26' in kept, '## v25' in kept, '## v24' in kept, '## v23' in kept),
+               (True, True, False, False))
+        expect('keep drops their bodies',
+               ('- Six.' in kept, '- Five.' in kept, '- Four.' in kept, '- Three.' in kept),
+               (True, True, False, False))
+        expect('keep leaves Unreleased and BUGS',
+               ('## Unreleased\n\n- Next.' in kept, '## BUGS\n\n- Nothing.' in kept), (True, True))
+        expect('keep leaves one blank line between sections',
+               '- Five.\n\n## BUGS' in kept, True)
+        expect('keep at the count returns the text', keep(four, 4), four)
+        expect('keep above the count returns the text', keep(four, 5), four)
+        expect('keep at 3 drops only the oldest',
+               ('## v24' in keep(four, 3), '## v23' in keep(four, 3)), (True, False))
+        # A file written oldest first keeps the highest numbers, not the first headings: the
+        # section gate holds both orders, and a trim by file order would keep v23 and v24.
+        oldest_first = ('# Changelog\n\n## Unreleased\n\n- Next.\n\n'
+                        '## v23 (2026-12-13)\n\n- Three.\n\n## v24 (2026-12-14)\n\n- Four.\n\n'
+                        '## v25 (2026-12-14)\n\n- Five.\n\n## v26 (2026-12-15)\n\n- Six.\n\n')
+        reversed_kept = keep(oldest_first, 2)
+        expect('keep keeps the highest numbers, not the first headings',
+               ('## v26' in reversed_kept, '## v25' in reversed_kept, '## v24' in reversed_kept,
+                '## v23' in reversed_kept), (True, True, False, False))
+        p.write_text(kept)
+        expect('keep at 2 passes the gate at 2', check(p, DEFAULTS)[1], [])
+        p.write_text(keep(four, 3))
+        expect('keep at 3 passes the gate at 3', check(p, {'released': 3})[1], [])
+        expect('keep at 3 fails the gate at 2', len(check(p, DEFAULTS)[1]), 1)
     expect('a heading that is no release is not counted',
            len(released_sections('## Unreleased\n\n## BUGS\n\n## v1 (2026-01-01)\n')), 1)
     expect('a heading with no version is not a release',
