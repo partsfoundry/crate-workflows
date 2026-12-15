@@ -528,7 +528,8 @@ jobs:
       - name: orphan modules
         run: |
           python3 .crate-workflows/helpers/orphan_modules.py \
-            --exemptions "$GITHUB_WORKSPACE/.github/orphan-modules-exemptions" "$(dirname "$MANIFEST")"
+            --root "$(dirname "$MANIFEST")" \
+            --exemptions "$GITHUB_WORKSPACE/.github/orphan-modules-exemptions"
       - name: markdown links resolve
         run: |
           # shellcheck disable=SC2046  # one file per argument is the point
