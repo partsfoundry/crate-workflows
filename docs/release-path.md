@@ -1,0 +1,45 @@
+## The release path
+
+`release.yml` runs on a dispatch naming a version. `gate` refuses while `docs/stranger-test.md`
+reads `Last run: none`, since a stranger-test run must be on record before the first release, and
+unless the check and proof runs at that exact commit are green. A green `mutation.yml` run there
+must have tested every mutant, or found the tree unchanged since a green full run. Before a real
+publish tags, `gate` refuses a dependency `cargo publish` cannot package (a git source, or a path
+without a version), naming it and its manifest; a rehearsal lists them
+(`helpers/publishable_dependencies.py`). `tag` creates `v<version>`, refusing a version the manifest
+does not state or a tag that exists. A failed publish resumes on its own tag at this commit, and
+no tag is moved or deleted (`helpers/existing_tag.py`).
+`publish` runs last, in the `crates-io` environment (a person approves), gets
+`id-token: write` and nothing else, and exchanges the OpenID Connect (OIDC) token for a temporary crates.io token
+through trusted publishing. `dry-run` defaults to true, so a rehearsal publishes nothing and needs
+no approval. With `publish=false` a real run tags and stops.
+
+crates.io binds a trusted publisher only to a crate that already exists, so a crate's first publish
+uses a token instead. `helpers/publish_mode.py` picks the door by whether the crate is on crates.io:
+absent means the `crates-io` environment secret `CRATES_IO_FIRST_PUBLISH_TOKEN`. Its name is
+provisional. The maintainer creates it limited to the crate name, with the `publish-new` and
+`change-owners` scopes, for one day. The caller passes it by name
+(`scaffold/caller-workflows/release.yml` does), since a called workflow sees only the secrets passed
+to it, environment secrets included. Present means trusted publishing only, even if the secret is
+still set. A failed lookup or a missing secret is a red job; nothing falls back. It passes the same
+gate and approval as every later publish, then adds each owner in `helpers/crates-io-owners.txt` the
+crate lacks; a dry run reports both. `helpers/publish-rehearsal.sh <manifest> [--token-present]`
+runs the package build and the door by hand, with no credential, and publishes nothing.
+
+### Release secrets
+
+`release / tag` creates the tag as the nife-smelter app, because the tags ruleset refuses every
+other actor. Two organization secrets, visible to every crate repository, feed it:
+
+| secret | holds |
+|---|---|
+| `NIFE_SMELTER_APP_ID` | the nife-smelter app's ID |
+| `NIFE_SMELTER_PRIVATE_KEY` | a private key generated for the app (the whole Privacy-Enhanced Mail (PEM) file) |
+
+The caller passes both (`scaffold/caller-workflows/release.yml` does). If either is missing the
+job fails naming it; it never falls back to `github.token`. The app must also be installed on the
+repository, with contents write.
+
+`arm.yml` uses the same two secrets, and the caller passes both (`scaffold/caller-workflows/arm.yml` does). For it the app also needs pull requests and workflows write on the repository.
+
+A release reaches a crate repository through the canary first: [testing-a-release.md](testing-a-release.md).
