@@ -78,7 +78,7 @@ fi
 # The helpers that carry their own tests, named here so a helper without a selftest is a visible
 # gap in this list rather than an invisible gap in a grep.
 for f in rust_names spelled_out unit_symbols abbreviations register_names british_spelling service_model contract_names question_shape standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
-	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers canary_recut mutation_plan job_budget workflow_shape kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_sections changelog_fold naming_exempt_paths feature_args ratchet typos_counts in_body_comments stale_pull_requests; do
+	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_sections changelog_fold naming_exempt_paths feature_args ratchet typos_counts in_body_comments stale_pull_requests; do
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest
@@ -218,7 +218,8 @@ echo "==> mutation-diff exempts only the caller's own app on its own branch"
 sh helpers/mutation-diff-exempt-selftest.sh
 echo "ok"
 
-echo "==> the release gate takes only a green push or dispatch run on main"
+echo "==> the release gate takes only a green run at this commit, and dispatches the mutation run it lacks"
+# Runs helpers/release-gate.jq and helpers/release-gate.sh against a stand-in gh: no network, no run.
 sh helpers/release-gate-selftest.sh
 echo "ok"
 

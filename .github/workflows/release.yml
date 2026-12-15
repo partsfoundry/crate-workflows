@@ -1,8 +1,12 @@
 # The reusable release workflow: gate on green proofs, tag, publish through an approved environment.
 
 # The caller dispatches it with a version. `gate` refuses unless the check and proof runs for this
-# exact commit are green, so a tag whose proof job is red never gets made. On a real publish it also
-# refuses a dependency cargo publish cannot package (a git source, or a path without a version),
+# exact commit are green, so a tag whose proof job is red never gets made. The mutation run is held
+# to the same standard: a green run at that commit that tested every mutant, or found the tree
+# unchanged since one. A merge commit has no mutation run, since nothing a merge produces starts
+# mutation.yml, so the gate dispatches one there and waits for it rather than sending a person to
+# do it by hand and dispatch the release again (helpers/mutation_dispatch.py). On a real publish it
+# also refuses a dependency cargo publish cannot package (a git source, or a path without a version),
 # before a tag exists; a rehearsal lists the same (helpers/publishable_dependencies.py). `tag`
 # creates `v<version>` (`<crate>-v<version>` in a repository of several crates, where
 # `manifest-path` names the crate being released and a crate that may not be published releases no
@@ -79,7 +83,17 @@ jobs:
   gate:
     name: gate (checks and proofs green on this commit)
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # The gate waits for the mutation run it dispatches, so its timeout is that wait plus a margin:
+    # MUTATION_WAIT_MINUTES below (80), this 95, and the `gate` budget of 90 in
+    # .github/ci-job-budgets move together. helpers/job_budget.py refuses a timeout over its budget
+    # plus five, and fails a job that ran past the budget.
+    timeout-minutes: 95
+    # actions: write is the dispatch of mutation.yml a commit with no run needs; reading the runs
+    # takes contents: read only. The caller's release job grants it, and a caller on an older pin
+    # grants neither, so this workflow and scaffold/caller-workflows/release.yml ship together.
+    permissions:
+      contents: read
+      actions: write
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       crate: ${{ steps.release.outputs.crate }}
@@ -153,9 +167,12 @@ jobs:
         run: |
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "a release is dispatched on main, not on $GITHUB_REF"; exit 1; }
       - name: check, proofs and a full mutation run are green on this commit
-        run: .crate-workflows/helpers/release-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$MANIFEST"
+        run: .crate-workflows/helpers/release-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$MANIFEST" --dispatch
         env:
           GH_TOKEN: ${{ github.token }}
+          # The bounded wait for the mutation run this commit lacks: the gate dispatches it, polls
+          # it, and judges the run it started as it judges one that was already there.
+          MUTATION_WAIT_MINUTES: 80
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
