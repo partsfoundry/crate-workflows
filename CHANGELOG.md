@@ -9,6 +9,15 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `canary-adopt.yml` also runs every 30 minutes, because the adoption pull request it opens falls
+  behind when the canary's main moves. A run with no tag derives the tag from the canary's open
+  `adopt-v<N>` pull request whose merge state is `BEHIND` (#242). The rule is
+  `helpers/canary_recut.py`'s (provisional name), and its selftest runs in `script/lint`. A merge
+  state of `UNKNOWN`, which GitHub answers until it has computed mergeability, waits for the next
+  run rather than counting as clean. The promise is a re-cut within the cron interval, not
+  immediately: GitHub may delay a scheduled run, and the existing concurrency group lets a release
+  run go first.
+
 - `helpers/semver_major.py` drops the location a finding carries before it compares the pull
   request's findings with its merge base's, and now drops `, previously at /path:line` too, the
   form `inherent_associated_pub_const_missing` prints (#229). A major break the base already
