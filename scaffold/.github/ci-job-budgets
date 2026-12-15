@@ -1,5 +1,6 @@
 # Job budgets in minutes, one raise per line with its reason; a raise without a reason is refused.
 # The default is 20 minutes. A repository may raise a budget further, with a reason, in its own copy.
+gate 90 the release gate dispatches the mutation run its commit lacks and waits up to 80 minutes for it
 falsify 30 one falsify shard: Kani install plus the replay of up to harnesses-per-shard patches, about five minutes each for a slow harness
 drift 30 two channels, stable and beta, each building, testing and linting
 msrv 30 installs the manifest's rust-version and builds and tests at it
