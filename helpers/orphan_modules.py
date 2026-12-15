@@ -483,7 +483,10 @@ def selftest():
         expect('a virtual workspace manifest scopes nothing', run(root, '--root', '.'),
                (0, notice('loose.rs') + success(2, 1, 1), ''))
 
-    # 6. The nearest manifest wins: an outer root does not reach into a nearer package.
+    # 6. The walk judges the union of every package manifest's roots: roots are gathered from every
+    # package manifest in scope and one walk judges them, so a file no root reaches is named once
+    # however many manifests enclose it. Which enclosing manifest is nearest never enters that
+    # verdict, so no selector can change it; cases 7, 11 and 12 guard the gathering itself.
     with tempfile.TemporaryDirectory() as tmp:
         root = repo(Path(tmp), {
             'Cargo.toml': package,
@@ -491,7 +494,7 @@ def selftest():
             'tools/t/Cargo.toml': package,
             'tools/t/src/helper.rs': '',
         })
-        expect('the nearest manifest wins', run(root, '--root', '.'),
+        expect('a file no root reaches is named once', run(root, '--root', '.'),
                (1, '', finding('tools/t/src/helper.rs')))
 
     # 7. A nearer package's tests/ roots its own files, with no `mod` anywhere.
@@ -627,9 +630,8 @@ def selftest():
                (0, '==> orphan modules: crates/a/src/vendored.rs is exempt '
                    '(orphan-modules-exemptions:1)\n' + counted, ''))
         ex.write_text('src/vendored.rs owned by another project\n')
-        # The body quotes the stale-entry line alone. The orphan is also unexempted, and the rule
-        # prints an unexempted orphan as a finding, so both lines stand and the quoted line is the
-        # one the wrong base produces.
+        # The body states both lines: this orphan is also unexempted, so the finding line comes
+        # first, and the stale-entry line follows because the key was written from the root.
         expect('the key is written from the working directory, not from the root',
                run(root, '--root', 'crates/a', '--exemptions', str(ex)),
                (1, '', finding('crates/a/src/vendored.rs')
