@@ -656,6 +656,25 @@ def selftest():
         expect('a tracked edge target gone from disk is skipped', run(root, '--root', '.'),
                (0, success(2, 1, 0), ''))
 
+    # 17. A git index that cannot be read is refused, not read as an empty file set: the run that
+    # judged no file would report every file declared.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': '',
+            'src/orphan.rs': '//! nobody declares me\n',
+        })
+        expect('the index reads before it breaks', run(root, '--root', '.'),
+               (1, '', finding('src/orphan.rs')))
+        (root / '.git' / 'index').write_bytes(b'junk\n')
+        done = subprocess.run(['git', '-C', str(root), 'ls-files', '-z'],
+                              capture_output=True, text=True)
+        expect('a junk index makes git ls-files fail', done.returncode != 0, True)
+        line = (done.stderr.strip().splitlines() or ['git ls-files failed'])[0]
+        expect('an index git cannot read is refused', run(root, '--root', '.'),
+               (2, '', 'orphan_modules: . has an index git cannot read; this check judges the '
+                       f'files git tracks, and git said {line} (#249)\n'))
+
     print('orphan_modules selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
