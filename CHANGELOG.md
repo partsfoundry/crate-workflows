@@ -21,6 +21,13 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   option, its parser and `fixtures/register-names-opcode/good` go with it; the bad fixture keeps
   proving that a bare `SIZE` fails, and nife's vendor pin follows in its own pull request.
 
+- `arm.yml` arms a pull request on a branch that requires a merge queue. There GitHub ignores the
+  merge method the command carries, and adds the pull request to the queue once its required checks
+  pass. The one-method check is therefore not the obstacle the BUGS entry named. #284 was armed at
+  04:08 UTC, queued at 04:37 and merged at 04:55. The check still stops a repository that allows
+  several methods, and every repository here allows `merge` alone.
+  `docs/arming-bot-pull-requests.md` states both (#205).
+
 - `script/apply-settings` sends `security.dependabot_alerts` through
   `PUT repos/{repo}/vulnerability-alerts` and `DELETE repos/{repo}/vulnerability-alerts` instead of
   in the `security_and_analysis` PATCH, which accepts that key with a 200 and then ignores it.

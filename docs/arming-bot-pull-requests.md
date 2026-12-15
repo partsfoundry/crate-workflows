@@ -41,8 +41,12 @@ without it a review fails naming the label.
 
 ## BUGS
 
-- `arm.yml` arms only when the repository allows exactly one merge method. A branch that requires
-  a merge queue takes no method, and nothing here handles one yet.
+- `arm.yml` arms only when the repository allows exactly one merge method. On a branch that requires
+  a merge queue the method is the queue's: GitHub ignores the one the command carries and adds the
+  pull request to the queue once its required checks pass, so the arm works there (measured on #284:
+  auto-merge enabled at 04:08 UTC, added to the queue at 04:37, merged at 04:55). A repository that
+  allowed several methods and required a queue would stop at the method check although the queue
+  would take the pull request; every repository here allows `merge` alone.
 - An arm outlives a push by anyone with write access. Between that push and the arm run that judges
   it, the pull request stays armed, and the required checks, which run again on every push, hold
   the merge.
