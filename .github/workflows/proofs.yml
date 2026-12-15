@@ -50,9 +50,12 @@ on:
           Refuse a falsification patch with no `Region:` line that applies only at a shifted line
           number or with fuzz, which means it drifted from the source it was cut against. A patch
           that carries a `Region:` line is held to its region instead, and this input does not
-          touch it.
+          touch it. True is the default, so a crate gets the exact check from the template
+          revision it pins. A crate whose records have not been regenerated sets
+          `exact-falsification-patches: false` in its own caller's `with:` block as a temporary
+          exemption, and deletes that line once its records are regenerated with `git diff`.
         type: boolean
-        default: false
+        default: true
       require-falsification-regions:
         description: >-
           Require a `Region:` line on every falsification hunk, which holds a patch to the text it
