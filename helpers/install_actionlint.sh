@@ -8,7 +8,9 @@
 # tools, does not carry actionlint. Only linux amd64 is supported: the checksum below is that
 # archive's. A bump changes VERSION and SHA256 together, and the -ignore patterns in script/lint
 # are re-checked against the new release (a newer actionlint that knows a property makes its
-# ignore dead, and the ignore is then deleted).
+# ignore dead, and the ignore is then deleted). The ShellCheck pin in
+# helpers/install_shellcheck.sh is re-checked here too, since actionlint runs that binary over
+# every run: block.
 
 set -eu
 
