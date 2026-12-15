@@ -9,6 +9,15 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `merge_group` is now a trigger on every workflow that reports a required check: `selftest.yml`
+  here, and `scaffold/caller-workflows/ci.yml`, `proofs.yml` and `hold.yml` (#260). A caller whose
+  ruleset carries the merge queue reports its eleven required checks on the entry's merge group,
+  so a queued pull request merges instead of waiting for checks that never start. The two check
+  workflows name `types: [checks_requested]`; the hold names no type, because it holds the entry
+  and reads no pull request there. Nothing else changes: the scheduled and release workflows gain
+  no trigger, `label.yml` keeps its pull request triggers because no ruleset requires it, and a
+  workflow that reports nothing required gains none.
+
 - `stale-pull-requests.yml` labels a pull request `blocked` beside `stalled`. The blocked shapes are
   the ones that stall a merge candidate while it looks healthy: `mergeable` `CONFLICTING`, `BEHIND`
   while armed, an armed branch with a failing required check, and a draft whose body names no

@@ -8,6 +8,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A merge queue builds each entry on the current main and asks the required checks to report on
+  # that commit. A workflow without this trigger starts no run for an entry, which then waits for
+  # checks that never arrive. `checks_requested` is the only activity type a merge group has, and
+  # naming it here records that this workflow runs its checks again rather than holding anything.
+  merge_group:
+    types: [checks_requested]
   schedule:
     # Mondays 06:20 UTC: a canary pass of the whole weekly and mutation workflows against the
     # fixture, so a tool that rots under the template finds out here and not in nine crate
