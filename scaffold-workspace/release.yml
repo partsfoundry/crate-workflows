@@ -26,6 +26,9 @@ jobs:
     if: ${{ inputs.crate == 'first_crate' }}
     permissions:
       contents: read
+      # The release gate dispatches mutation.yml when the tagged commit has no run of it, and waits
+      # for that run; the dispatch is an Actions write on this repository.
+      actions: write
       id-token: write
     uses: partsfoundry/crate-workflows/.github/workflows/release.yml@PINS@
     with:
@@ -42,6 +45,7 @@ jobs:
     if: ${{ inputs.crate == 'second_crate' }}
     permissions:
       contents: read
+      actions: write
       id-token: write
     uses: partsfoundry/crate-workflows/.github/workflows/release.yml@PINS@
     with:
