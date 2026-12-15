@@ -57,6 +57,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release when the
   run finishes.
 
+- `check / supply-chain` now fails a draft pull request whose body carries no `Blocked on:` line
+  naming something. A draft says what has not happened yet; a ready pull request needs no line,
+  and a quoted example in a code block does not count. `helpers/draft_blocked_on.py` (provisional
+  name) reads the body and the draft state the event carries, never the API, and its selftest
+  needs no token ([docs/draft-pull-requests.md](docs/draft-pull-requests.md)).
+
 - `stale-pull-requests.yml` labels a pull request `blocked` beside `stalled`. The blocked shapes are
   the ones that stall a merge candidate while it looks healthy: `mergeable` `CONFLICTING`, `BEHIND`
   while armed, an armed branch with a failing required check, and a draft whose body names no
