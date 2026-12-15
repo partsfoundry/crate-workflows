@@ -462,6 +462,10 @@ def _lines_phrase(numbers):
     return ', '.join(numbers[:-1]) + ' and ' + numbers[-1]
 
 
+def _count(n, noun):
+    return f'{n} {noun}' if n == 1 else f'{n} {noun}s'
+
+
 def region_findings(root, patch_rel, require_regions=False):
     """(findings, notices) for a patch that carries a `Region:` line, both lists of complete
     sentences. The findings are warnings or failures according to the crate's setting, which the
@@ -520,7 +524,7 @@ def region_findings(root, patch_rel, require_regions=False):
                 if len(all_hits) == 1:
                     hit = all_hits[0]
                     notices.append(f'hunk {n} of {path} applies at line {hit + 1}, '
-                                   f'{abs(hit + 1 - old_start)} line(s) from its recorded '
+                                   f'{_count(abs(hit + 1 - old_start), "line")} from its recorded '
                                    f'{old_start}; its region is unchanged')
                 elif all_hits:
                     findings.append(f'hunk {n} of {path}: the region occurs at lines '
@@ -560,7 +564,7 @@ def region_findings(root, patch_rel, require_regions=False):
             if len(hits) == 1:
                 hit = hits[0]
                 notices.append(f'hunk {n} of {path} applies at line {hit + 1}, '
-                               f'{abs(hit + 1 - old_start)} line(s) from its recorded '
+                               f'{_count(abs(hit + 1 - old_start), "line")} from its recorded '
                                f'{old_start}; its region inside {ditem} is unchanged')
                 continue
             if len(hits) > 1:
@@ -790,8 +794,9 @@ def record(root, harness, patch_rel, weakening=None, dry_run=False, no_replay=Fa
         else:
             os.replace(tmp_path, patch_path)
         drift = sum(abs(i['found'] - i['old']) for i in infos)
-        print(f'record: {len(infos)} of {len(infos)} hunk(s) recorded in {patch_rel}; '
-              f'{drift} line(s) of drift corrected', file=err if dry_run else out)
+        noun = 'hunk' if len(infos) == 1 else 'hunks'
+        print(f'record: {len(infos)} of {len(infos)} {noun} recorded in {patch_rel}; '
+              f'{_count(drift, "line")} of drift corrected', file=err if dry_run else out)
         return 0
     finally:
         if tmp_path.exists():
@@ -2014,7 +2019,7 @@ fn check_add() {
         expect('a move has no finding', found, [])
         expect('a move has one notice', len(notices), 1)
         expect('the notice names the landed line', 'applies at line 15' in notices[0], True)
-        expect('the notice names the distance', '1 line(s) from its recorded 14' in notices[0], True)
+        expect('the notice names the distance', '1 line from its recorded 14' in notices[0], True)
         expect('the notice names the item', 'inside first' in notices[0], True)
 
         # 4. Two identical copies in two items are each accepted in their own item.
@@ -2030,7 +2035,7 @@ fn check_add() {
         expect('the second copy has no finding', b_found, [])
         expect('the first copy has one notice', len(a_notices), 1)
         expect('the second copy has one notice', len(b_notices), 1)
-        expect('both drift one line', ('1 line(s)' in a_notices[0], '1 line(s)' in b_notices[0]),
+        expect('both drift one line', ('1 line from' in a_notices[0], '1 line from' in b_notices[0]),
                (True, True))
 
         # 5. A changed region is refused, even when the patch applies.
