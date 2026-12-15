@@ -29,7 +29,6 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | caller-workflows/ruled.yml | calls ruled.yml on label events |
 | caller-workflows/arm.yml | calls arm.yml on pull request events through pull_request_target, with the release app's two secrets |
 | caller-workflows/stale-pull-requests.yml | calls stale-pull-requests.yml every hour and on dispatch; labels a pull request quiet for a week `stalled` and never closes one |
-| .github/ci-job-budgets | the template's budgets, with reasons; raise one with a reason of your own |
 | .github/mutants-exempts | empty; a survivor goes here with a reason, or the full mutation run goes red |
 | .github/coverage-exemptions | empty; a file that cannot run on the host goes here with a reason |
 | .github/dependabot.yml | cargo and github-actions ecosystems, both weekly; each waits 7 days after a third-party release, and security updates and our own workflows do not wait |
@@ -49,6 +48,9 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .githooks/pre-commit, pre-merge-commit, pre-push | each runs `lane-owner` |
 | docs/stranger-test.md | the stranger cadence record; starts at `Last run: none`, which the release gate refuses |
 | docs/compared-crates.toml | not copied: a crate whose README gains a `## How it differs from` section adds it, listing each crate compared at the version read and the date (`helpers/compared_crates.py` states the format). The section links the file as `https://github.com/<org>/<repo>/blob/main/docs/compared-crates.toml`, because a relative link is dead on docs.rs and crates.io; the link is live once the file is on `main` |
+
+A copied repository carries no budgets file, and a job it measures above its default takes one line
+with its reason.
 
 A crate repository wires the hooks with `git config core.hooksPath .githooks`.
 
