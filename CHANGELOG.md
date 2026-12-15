@@ -141,16 +141,14 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   decides is `helpers/changelog-pull-request.sh refold-check`, and it skips, naming the marker,
   while the marker still names an older release (#244).
 
-- `helpers/orphan_modules.py` judges the crate root's own `.rs` files and every `.rs` file under
-  `src/`, `tests/`, `benches/` and `examples/`. A directory under one of those three that carries
-  its own `Cargo.toml` is judged as a crate of its own, at any depth, with its own `tests/`,
-  `benches` and `examples` as roots the same way. Roots also include `build.rs`, each included file
-  and the `path` of every Cargo target. A test helper no test declares and a file nothing includes
-  now fail with a file under `src/` that no `mod` declares. A `.rs` file outside those directories,
-  such as a fuzz target under `fuzz/` or a tool under `tools/`, is not judged here, so it keeps its
-  verdict in nife's `helpers/orphan_rust.py` until #249 judges it. A caller takes the change
-  up with its next pin bump; a file the wider judgment reports needs a `mod` declaration or an entry
-  in `.github/orphan-modules-exemptions` (#216).
+- `recut.yml` (provisional name) is a workflow in this repository only. It runs on every push to
+  `main` and on a dispatch, and it lists the open pull requests from a branch a job here can cut
+  again. Today that branch is `changelog-v<N>`, cut by `release-weekly.yml` with `refold`. For each
+  pull request our app armed and that is behind its base, it dispatches that job. A pull request a
+  person armed, or disarmed, is left alone, so a person's commit on it is never overwritten. The
+  judgment is `helpers/recut_pull_requests.py` (provisional name), whose selftest `script/lint`
+  runs. The dispatch uses `github.token` with `actions: write`, so the app's permissions do not
+  change. A selftest job runs the helper in plan mode read-only against this repository (#241).
 
 - `helpers/semver_major.py` drops the location a finding carries before it compares the pull
   request's findings with its merge base's, and now drops `, previously at /path:line` too, the
