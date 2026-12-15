@@ -9,11 +9,21 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `merge_group` is now a trigger on every workflow that reports a required check: `selftest.yml`
+  here, and `scaffold/caller-workflows/ci.yml`, `proofs.yml` and `hold.yml` (#260). A caller whose
+  ruleset carries the merge queue reports its eleven required checks on the entry's merge group,
+  so a queued pull request merges instead of waiting for checks that never start. The two check
+  workflows name `types: [checks_requested]`; the hold names no type, because it holds the entry
+  and reads no pull request there. Nothing else changes: the scheduled and release workflows gain
+  no trigger, `label.yml` keeps its pull request triggers because no ruleset requires it, and a
+  workflow that reports nothing required gains none.
+
 - `check / supply-chain` now fails a draft pull request whose body carries no `Blocked on:` line
   naming something. A draft says what has not happened yet; a ready pull request needs no line,
   and a quoted example in a code block does not count. `helpers/draft_blocked_on.py` (provisional
   name) reads the body and the draft state the event carries, never the API, and its selftest
   needs no token ([docs/draft-pull-requests.md](docs/draft-pull-requests.md)).
+
 - A falsification patch is anchored on its content, not its line numbers. Each hunk of a recorded
   patch carries `Region: <hunk> <path> <item> sha256:<digest>`, a digest of the text it replaces,
   written by the new `helpers/falsify.py --record` mode from the source. The check finds the region
