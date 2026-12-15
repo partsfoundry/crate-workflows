@@ -81,6 +81,9 @@ jobs:
       manifest-path: sample/Cargo.toml
       exact-falsification-patches: true
 
+  # The single-crate call, and the only weekly call on a repository of one crate: `semver` names a
+  # plain `v<version>` baseline, `crates.io badges` passes over a crate that may not be published
+  # (helpers/crate_info.py, PUBLISHED and RELEASE TARGET).
   weekly:
     name: selftest (weekly)
     needs: lint
@@ -109,10 +112,10 @@ jobs:
       skip-unchanged: false
       stagger: false
 
-  # A repository of several crates calls each reusable workflow once for each crate, and the calls
-  # land in one run. sample-workspace/ is that repository: a virtual workspace over a crate that
-  # may be published and one that may not, called the way scaffold-workspace/ shows. A call that
-  # collides with its sibling (a concurrency group, an artifact name, a code scan category, a
+  # A repository of several crates calls check, proofs and mutation once for each crate, and the
+  # calls land in one run. sample-workspace/ is that repository: a virtual workspace over a crate
+  # that may be published and one that may not, called the way scaffold-workspace/ shows. A call
+  # that collides with its sibling (a concurrency group, an artifact name, a code scan category, a
   # mutants.out), or a gate that reads the repository's root and finds no crate, is red here.
   check-contract:
     name: selftest (check, workspace, publishable crate)
@@ -155,6 +158,11 @@ jobs:
     with:
       manifest-path: sample-workspace/workspace_sample_fixture/Cargo.toml
 
+  # The workspace call, and the only weekly call whose member answers `published` = yes: `crates.io
+  # badges` runs the crates.io and docs.rs pair judgement (helpers/crate_info.py, PUBLISHED;
+  # `--published-only`, which no other call reaches), and `semver` runs under a `<crate>-v<version>`
+  # baseline. A second workspace call adds only `semver`'s `release-target` = no pass over for the
+  # unpublished member, which crate_info.py's selftest and script/lint's workspace shape hold.
   weekly-contract:
     name: selftest (weekly, workspace, publishable crate)
     needs: lint
@@ -163,16 +171,6 @@ jobs:
     uses: ./.github/workflows/weekly.yml
     with:
       manifest-path: sample-workspace/workspace_sample_contract/Cargo.toml
-      caller-checks: false
-
-  weekly-fixture:
-    name: selftest (weekly, workspace, unpublished crate)
-    needs: lint
-    permissions:
-      contents: read
-    uses: ./.github/workflows/weekly.yml
-    with:
-      manifest-path: sample-workspace/workspace_sample_fixture/Cargo.toml
       caller-checks: false
 
   # One mutant a shard, so each crate's two mutants make two shards and the two calls upload four

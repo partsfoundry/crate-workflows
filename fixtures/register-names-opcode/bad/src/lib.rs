@@ -1,4 +1,4 @@
-//! Fixture: an opcode named `SIZE` with no entry in `.github/opcode-names` is refused.
+//! Fixture: an opcode named `SIZE` is refused; a size carries its unit.
 
 pub mod block {
     /// **Size**, the command that asks the device for its size.

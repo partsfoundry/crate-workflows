@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A CI job has a wall-time budget, and nothing may exceed it quietly.
 
-    helpers/job_budget.py check <job> <started-epoch>   # the last step of the heavy jobs
+    helpers/job_budget.py check <job> <started-epoch> [<floor-minutes>]
+                                                        # the last step of the heavy jobs
     helpers/job_budget.py lint [WORKFLOW...]            # script/lint: every job carries the check
                                                         # (the workflows default to this template's)
     helpers/job_budget.py --selftest
@@ -28,6 +29,10 @@ until a budget with a warning line existed. The same creep happens on a crate's 
 - The budget is `BUDGET_MINUTES` unless `.github/ci-job-budgets` raises it for that job. A line there
   is `<job> <minutes> <reason>`, and a line without a reason is refused, so a budget grows only by
   saying why in the diff that grows it.
+- A job whose length is a wait it bounds, rather than work it does, states that bound as `check`'s
+  third argument: the release gate waits up to 80 minutes for the mutation run it dispatches, and a
+  caller that never adopted the scaffold's `gate` line would otherwise fail the last step after a
+  green run. The stated figure is a floor, so the caller's file may still raise it further.
 - `timeout-minutes` is set on every job and is at most the budget plus `MARGIN_MINUTES`, so creep
   ends a job at 25 minutes rather than burning an hour. A job with no `timeout-minutes` gets
   GitHub's six hours, which is how nife's old bound was never a bound.
@@ -86,14 +91,15 @@ def parse_ratchet(text):
     return budgets, problems
 
 
-def budget_for(job, ratchet):
-    return ratchet.get(job, BUDGET_MINUTES)
+def budget_for(job, ratchet, stated=None):
+    """The job's budget: the caller's ratchet line, or the default, but never under `stated`."""
+    return max(ratchet.get(job, BUDGET_MINUTES), stated or 0)
 
 
-def check(job, started, now, ratchet):
-    """(exit code, message). `started` and `now` are epoch seconds."""
+def check(job, started, now, ratchet, stated=None):
+    """(exit code, message). `started` and `now` are epoch seconds; `stated` is a floor."""
     minutes = (now - started) / 60.0
-    budget = budget_for(job, ratchet)
+    budget = budget_for(job, ratchet, stated)
     warn_at = budget * WARN_FRACTION
     if minutes > budget:
         return 1, ("::error::%s took %.1f minutes against a budget of %d. Make it faster or split it; "
@@ -104,16 +110,16 @@ def check(job, started, now, ratchet):
     return 0, "==> %s took %.1f minutes (budget %d)" % (job, minutes, budget)
 
 
-def summary_line(job, started, now, ratchet):
+def summary_line(job, started, now, ratchet, stated=None):
     """The job's row in the step summary's budget table: minutes, budget, share, and a verdict."""
     minutes = (now - started) / 60.0
-    budget = budget_for(job, ratchet)
+    budget = budget_for(job, ratchet, stated)
     share = minutes / budget
     verdict = "over budget" if minutes > budget else ("warning" if share >= WARN_FRACTION else "")
     return ("| `%s` | %.1f | %d | %.0f%% | %s" % (job, minutes, budget, share * 100, verdict)).rstrip() + " |"
 
 
-def write_summary(job, started, now, ratchet):
+def write_summary(job, started, now, ratchet, stated=None):
     """Append the budget table to `GITHUB_STEP_SUMMARY`, if the runner gave one. Best effort: a
     summary that cannot be written must not change the job's verdict."""
     path = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -124,7 +130,7 @@ def write_summary(job, started, now, ratchet):
             f.write("### Wall time against the budget\n\n| job | minutes | budget | share | |\n"
                     "|---|---:|---:|---:|---|\n%s\n\nThe warning line is %d%% of the budget "
                     "(helpers/job-budget.py, §254).\n"
-                    % (summary_line(job, started, now, ratchet), round(WARN_FRACTION * 100)))
+                    % (summary_line(job, started, now, ratchet, stated), round(WARN_FRACTION * 100)))
     except OSError:
         pass
 
@@ -270,6 +276,13 @@ def selftest():
     expect("ratchet warn line moves", check("j", 0, 20 * 60, {"j": 24})[1][:3], "==>")
     expect("summary line", summary_line("j", 0, 17 * 60, {}), "| `j` | 17.0 | 20 | 85% | warning |")
     expect("summary line quiet", summary_line("j", 0, 6 * 60, {}), "| `j` | 6.0 | 20 | 30% | |")
+    # A stated floor is for a job whose length is the wait it bounds, and the file still wins above it.
+    expect("a stated floor passes a long wait", check("gate", 0, 80 * 60, {}, 90)[0], 0)
+    expect("a stated floor still fails above itself", check("gate", 0, 91 * 60, {}, 90)[0], 1)
+    expect("the ratchet wins over a lower floor", check("gate", 0, 100 * 60, {"gate": 120}, 90)[0], 0)
+    expect("no floor changes nothing", check("j", 0, 21 * 60, {}, 0)[0], 1)
+    expect("a floor in the summary line", summary_line("gate", 0, 45 * 60, {}, 90),
+           "| `gate` | 45.0 | 90 | 50% | |")
 
     # The ratchet file refuses a raise with no reason, a non-raise, and junk.
     _, p = parse_ratchet("cpu-matrix 24\n")
@@ -314,7 +327,7 @@ def selftest():
 def main(argv):
     if argv[1:] == ["--selftest"]:
         return selftest()
-    if len(argv) == 4 and argv[1] == "check":
+    if len(argv) in (4, 5) and argv[1] == "check":
         try:
             with open(RATCHET) as f:
                 ratchet, problems = parse_ratchet(f.read())
@@ -326,10 +339,16 @@ def main(argv):
         if not argv[3].isdigit():
             print("::error::JOB_STARTED_AT is %r; the first step of the job did not record it" % argv[3])
             return 1
+        stated = None
+        if len(argv) == 5:
+            if not argv[4].isdigit():
+                print("::error::the budget argument is %r; it takes whole minutes" % argv[4])
+                return 1
+            stated = int(argv[4])
         now = time.time()
-        code, msg = check(argv[2], int(argv[3]), now, ratchet)
+        code, msg = check(argv[2], int(argv[3]), now, ratchet, stated)
         print(msg)
-        write_summary(argv[2], int(argv[3]), now, ratchet)
+        write_summary(argv[2], int(argv[3]), now, ratchet, stated)
         return code
     if argv[1:2] == ["lint"]:
         problems = lint(workflows=argv[2:] or WORKFLOWS)
