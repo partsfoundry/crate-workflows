@@ -161,10 +161,18 @@ jobs:
           cd "$RUNNER_TEMP"
           cargo install --locked kani-verifier --version "$(cat "$GITHUB_WORKSPACE/.crate-workflows/.kani-version")"
           cargo kani setup
-      # One shard is `cargo kani` over the crate. More, and each runs its part of Kani's own list.
+      # One shard goes through the helper too, so a `.github/kani-harness-apart` list proves its
+      # harnesses alone there; with no list the helper runs plain `cargo kani`. More shards, and
+      # each runs its part of Kani's own list.
       - name: prove
         if: inputs.kani-shards == 1
-        run: cargo kani --manifest-path "$MANIFEST" ${{ inputs.kani-args }}
+        env:
+          KANI_ARGS: ${{ inputs.kani-args }}
+          SHARD: 1
+          SHARDS: 1
+        run: >-
+          python3 .crate-workflows/helpers/kani_shards.py run --shard "$SHARD" --shards "$SHARDS"
+          --manifest-path "$MANIFEST" --kani-args="$KANI_ARGS"
       - name: prove this shard
         if: inputs.kani-shards != 1
         env:

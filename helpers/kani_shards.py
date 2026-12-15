@@ -11,6 +11,16 @@ shard computes the same assignment from that list and runs its own part with `--
 <name>` once per harness. The run is green only when Kani exits 0 and its closing line says it
 verified exactly as many harnesses as the shard asked for, with no failure.
 
+A `.github/kani-harness-apart` file beside the manifest names harnesses to prove apart, one per
+line: each such harness leaves its shard's batch command and runs in its own command, whose closing
+line must say it verified exactly 1. A listed name Kani does not list fails the run, so the list
+cannot outlive its harness. An absent or empty file changes nothing. A row that names a module is
+not supported: the shard already sends every harness of its set in one command, so a module prefix
+saves no compile, and it would trade an exact set for a substring match that only the closing-line
+count guards. The riscv64 run with a patched Kani is not carried here; it reopens on a second crate
+with architecture-gated harnesses, or on model-checking/kani#4913 shipping in a release, which
+removes the pin and the build.
+
 Kani 0.68.0 reads the manifest's `[package.metadata.kani] unstable` table for a run but not for
 `list`, so `run` passes `-Z <feature>` to `list` for each feature the table sets to true, in the
 table's order. Without it a crate that uses `#[kani::stub]` fails to compile while listing.
@@ -18,7 +28,8 @@ table's order. Without it a crate that uses `#[kani::stub]` fails to compile whi
 `cargo kani list` takes none of the arguments that choose harnesses, so with more than one shard
 `--kani-args` may hold only `--jobs`, `-j` and `--output-format`. Anything else (`--tests`,
 `--workspace`, a feature) could make the run and the list disagree, and is refused. A crate that
-needs one keeps `kani-shards: 1`, which runs `cargo kani` once and does not use this file.
+needs one keeps `kani-shards: 1`, where a run with no apart list is plain `cargo kani`; an apart
+list there narrows the run to Kani's list and takes the same limited arguments.
 
 Shards are balanced by the measured seconds in `.github/kani-harness-seconds` beside the manifest,
 one line per harness, `<harness> <seconds>` (`#` starts a comment). The longest harness goes first,
@@ -43,6 +54,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from falsify import VERDICT  # noqa: E402
 
 SECONDS_FILE = '.github/kani-harness-seconds'
+APART_FILE = '.github/kani-harness-apart'
 
 
 def listed(text):
@@ -101,6 +113,21 @@ def read_seconds(text, names):
     return seconds, findings
 
 
+def read_apart(text, names):
+    """([harness], [finding]) from an apart file's text, judged against names."""
+    apart, findings = [], []
+    for n, raw in enumerate(text.splitlines(), 1):
+        line = raw.split('#', 1)[0].strip()
+        if not line:
+            continue
+        if line not in names:
+            findings.append(f'{APART_FILE}:{n}: {line} is no harness Kani lists; '
+                            f'remove the line or fix the name')
+        else:
+            apart.append(line)
+    return apart, findings
+
+
 def assign(names, seconds, n):
     """[[name]] for n shards: longest first, each to the lightest shard."""
     load = [(0, 0)] * n
@@ -135,14 +162,37 @@ def verified_all(output, want):
     return None
 
 
+def kani(command, root):
+    """(returncode, output) of a Kani command run in root, printed as it goes."""
+    seen = []
+    with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors='replace') as p:
+        for line in p.stdout:
+            print(line, end='', flush=True)
+            seen.append(line)
+    return p.returncode, ''.join(seen)
+
+
 def run(manifest, shard, n, kani_args, cargo='cargo'):
     extra = shlex.split(kani_args)
+    root = Path(manifest).resolve().parent
+    apart_file = root / APART_FILE
+    apart_text = apart_file.read_text() if apart_file.is_file() else ''
+    apart_lines = [raw.split('#', 1)[0].strip() for raw in apart_text.splitlines()]
+    apart_lines = [line for line in apart_lines if line]
+    if n == 1 and not apart_lines:
+        # One shard with no apart list is plain `cargo kani`, so a crate that needs an argument
+        # `list` cannot follow keeps it.
+        return kani([cargo, 'kani', *extra], root)[0]
     bad = refused_args(extra)
     if bad is not None:
-        print(f'kani_shards: {bad} in kani-args may change which harnesses run, and '
-              f'`cargo kani list` cannot follow it; use kani-shards: 1', file=sys.stderr)
+        if n > 1:
+            print(f'kani_shards: {bad} in kani-args may change which harnesses run, and '
+                  f'`cargo kani list` cannot follow it; use kani-shards: 1', file=sys.stderr)
+        else:
+            print(f'kani_shards: {bad} in kani-args may change which harnesses run, and '
+                  f'an apart list cannot follow it; remove it', file=sys.stderr)
         return 1
-    root = Path(manifest).resolve().parent
     out = root / 'kani-list.json'
     out.unlink(missing_ok=True)
     manifest_file = Path(manifest).resolve()
@@ -152,6 +202,8 @@ def run(manifest, shard, n, kani_args, cargo='cargo'):
     out.unlink()
     path = root / SECONDS_FILE
     shards, findings = plan(names, n, path.read_text() if path.is_file() else '')
+    apart, apart_findings = read_apart(apart_text, set(names))
+    findings += apart_findings
     for f in findings:
         print(f, file=sys.stderr)
     if findings:
@@ -159,19 +211,26 @@ def run(manifest, shard, n, kani_args, cargo='cargo'):
     mine = shards[shard - 1]
     print(f'==> kani shard {shard} of {n}: {len(mine)} of {len(names)} harness(es): '
           + ', '.join(mine), flush=True)
-    command = [cargo, 'kani', *extra, '--exact', *(a for h in mine for a in ('--harness', h))]
-    seen = []
-    with subprocess.Popen(command, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True, errors='replace') as p:
-        for line in p.stdout:
-            print(line, end='', flush=True)
-            seen.append(line)
-    if p.returncode != 0:
-        return 1
-    why = verified_all(''.join(seen), len(mine))
-    if why is not None:
-        print(f'kani_shards: {why}', file=sys.stderr)
-        return 1
+    mine_set, apart_set = set(mine), set(apart)
+    batch = [h for h in mine if h not in apart_set]
+    if batch:
+        code, output = kani([cargo, 'kani', *extra, '--exact',
+                             *(a for h in batch for a in ('--harness', h))], root)
+        if code != 0:
+            return 1
+        why = verified_all(output, len(batch))
+        if why is not None:
+            print(f'kani_shards: {why}', file=sys.stderr)
+            return 1
+    for h in (x for x in apart if x in mine_set):
+        print(f'==> kani: {h} apart from the rest', flush=True)
+        code, output = kani([cargo, 'kani', *extra, '--exact', '--harness', h], root)
+        if code != 0:
+            return 1
+        why = verified_all(output, 1)
+        if why is not None:
+            print(f'kani_shards: {h} apart: {why}', file=sys.stderr)
+            return 1
     return 0
 
 
@@ -275,11 +334,11 @@ def selftest():
         cargo.chmod(0o755)
         (root / 'list.json').write_text(json.dumps(doc))
 
-        def go(shard, args='--jobs 2', drift=0, code=0):
+        def go(shard, args='--jobs 2', drift=0, code=0, n=2):
             (root / 'drift').write_text(str(drift))
             (root / 'exit').write_text(str(code))
             with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
-                return run(root / 'Cargo.toml', shard, 2, args, str(cargo))
+                return run(root / 'Cargo.toml', shard, n, args, str(cargo))
 
         expect('run: both shards green', (go(1), go(2)), (0, 0))
         expect('run: the commands', (root / 'ran.txt').read_text().splitlines(),
@@ -307,6 +366,38 @@ def selftest():
         (root / '.github').mkdir()
         (root / SECONDS_FILE).write_text('gone 5\n')
         expect('run: the seconds file beside the manifest is read', go(1), 1)
+        (root / SECONDS_FILE).unlink()
+        (root / 'ran.txt').unlink(missing_ok=True)
+        (root / APART_FILE).write_text('q::c\n')
+        expect('run: a listed harness proves alone', go(1), 0)
+        expect('run: the batch leaves the listed harness out',
+               (root / 'ran.txt').read_text().splitlines(),
+               ['kani --jobs 2 --exact --harness p::a',
+                'kani --jobs 2 --exact --harness q::c'])
+        (root / 'ran.txt').unlink(missing_ok=True)
+        (root / APART_FILE).write_text('gone\n')
+        expect('run: an apart name Kani does not list is red', go(1), 1)
+        (root / APART_FILE).write_text('')
+        (root / 'ran.txt').unlink(missing_ok=True)
+        expect('run: an empty apart file changes nothing', go(1), 0)
+        expect('run: empty file, the whole batch',
+               (root / 'ran.txt').read_text().splitlines(),
+               ['kani --jobs 2 --exact --harness p::a --harness q::c'])
+        (root / APART_FILE).unlink()
+        (root / 'ran.txt').unlink(missing_ok=True)
+        (root / 'listed.txt').unlink(missing_ok=True)
+        expect('run: one shard with no file is plain cargo kani', go(1, args='--tests', n=1), 0)
+        expect('run: one shard runs the arguments unread',
+               (root / 'ran.txt').read_text().splitlines(), ['kani --tests'])
+        expect('run: one shard with no file does not list', (root / 'listed.txt').exists(), False)
+        (root / 'ran.txt').unlink(missing_ok=True)
+        (root / APART_FILE).write_text('q::c\n')
+        expect('run: one shard proves a listed harness apart', go(1, args='', n=1), 0)
+        expect('run: one shard, the batch and the apart harness',
+               (root / 'ran.txt').read_text().splitlines(),
+               ['kani --exact --harness p::a --harness p::b',
+                'kani --exact --harness q::c'])
+        (root / APART_FILE).unlink()
 
     with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
         expect('matrix', main(['', 'matrix', '--shards', '3']), 0)
