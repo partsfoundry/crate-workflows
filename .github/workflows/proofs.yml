@@ -47,10 +47,20 @@ on:
         default: 3
       exact-falsification-patches:
         description: >-
-          Refuse a falsification patch that applies only at a shifted line number or with fuzz,
-          which means it drifted from the source it was cut against. False (the default for now)
-          prints a warning naming each such patch; true fails the form check and the loom replay.
-          Regenerate a flagged patch with `git diff`, then set this true so none drifts again.
+          Refuse a falsification patch with no `Region:` line that applies only at a shifted line
+          number or with fuzz, which means it drifted from the source it was cut against. A patch
+          that carries a `Region:` line is held to its region instead, and this input does not
+          touch it.
+        type: boolean
+        default: false
+      require-falsification-regions:
+        description: >-
+          Require a `Region:` line on every falsification hunk, which holds a patch to the text it
+          was cut against instead of its line numbers. False (the default for now) prints a warning
+          naming each patch that has none, and a patch that has one is held to it as a warning too;
+          true fails the form check and the loom replay on either. Record a patch with
+          `python3 helpers/falsify.py --record <harness>`, which writes the line from the source;
+          then set this true in the caller when every patch in the crate carries one.
         type: boolean
         default: false
 
@@ -219,9 +229,11 @@ jobs:
       - name: form check
         env:
           EXACT: ${{ inputs.exact-falsification-patches }}
+          REGIONS: ${{ inputs.require-falsification-regions }}
         run: |
           flags=()
           [ "$EXACT" = true ] && flags+=(--exact-patches)
+          [ "$REGIONS" = true ] && flags+=(--require-regions)
           python3 .crate-workflows/helpers/falsify.py --manifest-path "$MANIFEST" --check "${flags[@]}"
 
       # The shard count is ceil(replayable records / harnesses-per-shard), 0 when there is none, in
@@ -378,10 +390,12 @@ jobs:
         run: |
           flags=()
           [ "$EXACT" = true ] && flags+=(--exact-patches)
+          [ "$REGIONS" = true ] && flags+=(--require-regions)
           python3 .crate-workflows/helpers/falsify.py --loom --manifest-path "$MANIFEST" "${flags[@]}"
         env:
           RUSTUP_TOOLCHAIN: ${{ inputs.toolchain }}
           EXACT: ${{ inputs.exact-falsification-patches }}
+          REGIONS: ${{ inputs.require-falsification-regions }}
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

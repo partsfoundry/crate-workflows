@@ -9,6 +9,38 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- A falsification patch is anchored on its content, not its line numbers. Each hunk of a recorded
+  patch carries `Region: <hunk> <path> <item> sha256:<digest>`, a digest of the text it replaces,
+  written by the new `helpers/falsify.py --record` mode from the source. The check finds the region
+  inside the item the line names, and accepts it when that text is intact wherever it sits. It
+  refuses it when that text changed, which is the edit a line number cannot see. A patch with no
+  `Region:` line is checked exactly as before and warns, so no caller changes anything to take this
+  up. `require-falsification-regions` makes the line required when a crate has recorded all of its
+  patches (#258).
+
+- `canary-adopt.yml` also runs every 30 minutes, because the adoption pull request it opens falls
+  behind when the canary's main moves. A run with no tag derives the tag from the canary's open
+  `adopt-v<N>` pull request whose merge state is `BEHIND` (#242). The rule is
+  `helpers/canary_recut.py`'s (provisional name), and its selftest runs in `script/lint`. A merge
+  state of `UNKNOWN`, which GitHub answers until it has computed mergeability, waits for the next
+  run rather than counting as clean. The promise is a re-cut within the cron interval, not
+  immediately: GitHub may delay a scheduled run, and the existing concurrency group lets a release
+  run go first.
+
+- The `main` ruleset in `settings/repository-settings.json` carries a merge queue, so every crate
+  repository takes one at its next `script/apply-settings`. The queue merges with `MERGE`, builds
+  up to five entries, merges up to five at once, waits five minutes for a minimum of one entry,
+  groups by `HEADGREEN`, and allows 60 minutes for a check to report. A pull request that `main`
+  passes while its checks run is built on the current `main` and needs no branch update first, so
+  it no longer waits armed and behind. The ruleset call answers `422 Invalid property /rules/4`
+  when `min_entries_to_merge_wait_minutes` is missing and names no field; the ruleset's `_readme`
+  says so. `apply-settings` already sends a parameterized rule as its `parameters` and
+  `check-settings` already compares one, so neither script changes. Text that said a branch must
+  be up to date with `main`, or that a crate has no merge queue, is corrected in `README.md`,
+  `docs/arming-bot-pull-requests.md`, `docs/testing-a-release.md`, `release-weekly.yml`, `hold.yml`,
+  `scaffold/caller-workflows/hold.yml`, `helpers/held-on-rerun.sh` and `helpers/job_budget.py`. No
+  helper's behavior changes.
+
 - `helpers/orphan_modules.py` judges the crate root's own `.rs` files and every `.rs` file under
   `src/`, `tests/`, `benches/` and `examples/`. A directory under one of those three that carries
   its own `Cargo.toml` is judged as a crate of its own, at any depth, with its own `tests/`,
