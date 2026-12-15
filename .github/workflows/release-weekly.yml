@@ -132,12 +132,26 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA"
           echo "created refs/tags/$TAG at $SHA"
           gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$SHA" -H 'Accept: application/vnd.github.raw' > released-changelog.md
+          # The fragments this release ships, read at the released commit: the job holds main's
+          # checkout, and a fragment merged after $SHA must not appear in this release's notes. A
+          # commit whose tree has no changelog.d/ answers 404, and the notes are the Unreleased
+          # entries alone, as they were before fragments existed.
+          mkdir -p released-fragments
+          if names="$(gh api "repos/$GITHUB_REPOSITORY/contents/changelog.d?ref=$SHA" \
+            --jq '.[] | select(.type == "file") | .name' 2>/dev/null)"; then
+            for name in $names; do
+              case "$name" in
+              *.md) gh api "repos/$GITHUB_REPOSITORY/contents/changelog.d/$name?ref=$SHA" \
+                      -H 'Accept: application/vnd.github.raw' > "released-fragments/$name" ;;
+              esac
+            done
+          fi
           {
             echo "The weekly release: the newest main commit with a green selftest since $PREVIOUS, $SHA."
             echo
-            echo "What changed since $PREVIOUS (the \`## Unreleased\` section of \`CHANGELOG.md\` at this commit; a pull request folds it under the \`## $TAG\` heading):"
+            echo "What changed since $PREVIOUS (the \`changelog.d/\` fragments and the \`## Unreleased\` section of \`CHANGELOG.md\` at this commit; a pull request folds them under the \`## $TAG\` heading):"
             echo
-            python3 helpers/changelog_fold.py notes released-changelog.md
+            python3 helpers/changelog_fold.py notes released-changelog.md --released-fragments released-fragments
             echo
             echo "Dependabot opens each crate's bump once a week, and the lag check allows that week: bump the pin with the Dependabot pull request. Supersedes $PREVIOUS."
           } > notes.md

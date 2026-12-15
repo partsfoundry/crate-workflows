@@ -25,7 +25,7 @@
 | file-length ratchet, 2,000 lines | same limit, no baseline file (a new repository starts under the cap) | `check / standalone` |
 | comment-block ratchet, 40 lines | same rule | `check / standalone` |
 | workspace lints | `unsafe_op_in_unsafe_fn`, `missing_docs`, and `unexpected_cfgs` naming `cfg(kani)` required in the crate's own `[lints]` | `check / standalone` |
-| orphan Rust files | `src/`, `tests/`, `benches/`, `examples/` and the crate root's own `.rs` files are judged; a directory under the three with its own `Cargo.toml` is a crate of its own; a file no declaration reaches fails | `check / standalone` |
+| orphan Rust files | every `.rs` file the checkout tracks is judged against the nearest `Cargo.toml` above it that declares a `[package]`, at any depth, so a fuzz target under `fuzz/` and a tool crate under `tools/` are judged where they live; a file under no such manifest is out of scope, and the run prints one notice for it and states the count; a file no declaration reaches fails | `check / standalone` |
 | prose ratchet | README and CHANGELOG at nife's caps (3,000 words, median 20, longest 40) | `check / standalone` |
 | passive-voice ratchet | README, the CHANGELOG's `## Unreleased` section (released entries are history and skipped; the limit and the 200-word floor use the whole file's words; a heading that names Unreleased but is not one is refused) and `docs/*.md` at nife's limit of 2 passives per 1,000 prose words; no baseline | `check / standalone` |
 | history ratchet | README and `docs/*.md` carry no phrase that only a history uses (`supersede`, `renamed from`, `moved from` a document, a Timeline heading); the CHANGELOG is exempt; no baseline | `check / standalone` |
@@ -41,7 +41,7 @@
 | a swallowed failure says where it goes | the template's own `script/lint`; callers inherit the workflows' behavior | template selftest |
 | shellcheck, `sh -n` | over the caller's `script/` and the template's helpers | `check / standalone` |
 | tracked-but-ignored files | same check | `check / standalone` |
-| job budgets | a budgets file and a warn-at-85%, fail-over check on the heavy jobs | `.github/ci-job-budgets` in the caller, `helpers/job_budget.py` |
+| job budgets | a budgets file and a warn-at-85%, fail-over check on the heavy jobs | `helpers/job_budget.py` and its `BUDGET_DEFAULTS` table, the home of the defaults; the caller's `.github/ci-job-budgets` holds only a measured exception |
 | CodeQL | same job, advanced setup, `build-mode: none` | `check / supply-chain` |
 | `Co-Authored-By` commit hook | documented in the scaffold's `.githooks`; a crate repository copies nife's hook file | scaffold |
 | lane owner hooks | the same files as nife's `.githooks`, refusing a commit or push under another lane owner (nifeos/agent_workflow#22) | scaffold |

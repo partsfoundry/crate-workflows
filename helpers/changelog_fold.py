@@ -1,19 +1,33 @@
 #!/usr/bin/env python3
 """Fold the released entries of a CHANGELOG's `## Unreleased` section under a release heading.
 
-    python3 helpers/changelog_fold.py notes  <released-changelog>
+    python3 helpers/changelog_fold.py notes  <released-changelog> [--released-fragments <dir>]
     python3 helpers/changelog_fold.py fold   <current-changelog> <released-changelog> <tag> <date>
+                                             [--fragments <dir>] [--released-fragments <dir>]
+                                             [--trim-to <n>]
+    python3 helpers/changelog_fold.py apply  <current-changelog> <released-changelog> <tag> <date>
+                                             [--fragments <dir>] [--released-fragments <dir>]
+                                             [--trim-to <n>]
     python3 helpers/changelog_fold.py --selftest
 
-`notes` prints the Unreleased entries of the changelog as it stood at the released commit: the
-release's notes. `fold` rewrites the changelog as it stands now: each entry (a `- ` bullet and its
-two-space continuations, or a `### ` title with its bullets) that was already in the released
-commit's Unreleased section moves under a new `## <tag> (<date>)` heading; an entry added after that
-commit stays under Unreleased, which reads `Nothing yet.` when nothing is left. Nothing in the
-released entries changes.
+`notes` prints the entries a release publishes: the `changelog.d/` fragments first, then the
+Unreleased entries of the changelog as it stood at the released commit. `fold` prints the changelog
+as it stands now: each entry (a `- ` bullet and its two-space continuations, or a `### ` title with
+its bullets) that was already in the released commit's Unreleased section moves under a new
+`## <tag> (<date>)` heading; an entry added after that commit stays under Unreleased, which reads
+`Nothing yet.` when nothing is left. Nothing in the released entries changes. `apply` writes what
+`fold` prints and deletes the fragments it shipped.
+
+`--fragments` is the fragment directory as it stands, `changelog.d` beside the current changelog by
+default; an absent directory is no fragment and not an error. `--released-fragments` is the
+fragment directory the released commit held, read by the caller at the tag; it defaults to absent,
+which states that the released commit had no `changelog.d/`. Every entry a release publishes is the
+released directory's text, never a reread of the worktree. `--trim-to` is the number of released
+sections kept, 2 by default, the count `changelog_sections.py` judges at.
 """
 
 import sys
+from pathlib import Path
 
 UNRELEASED = '## Unreleased'
 EMPTY = 'Nothing yet.'
@@ -84,34 +98,71 @@ def split(text):
     return lines[:start], ['\n'.join(e) for e in entries], lines[end:]
 
 
-def notes(released):
-    entries = split(released)[1]
-    return '\n'.join(entries) + '\n' if entries else EMPTY + '\n'
+def notes(released, fragments=()):
+    """The entries a release publishes: the fragments first, then the Unreleased bullets.
+
+    A fragment entry is separated from the next by a blank line and the bullets stay adjacent,
+    which is the layout `changelog_fragments.fold` gives the section, so the notes read as the
+    section they become.
+    """
+    body = '\n\n'.join(entry for _, entry in fragments)
+    bullets = split(released)[1]
+    if bullets:
+        body = (body + '\n\n' if body else '') + '\n'.join(bullets)
+    return body + '\n' if body else EMPTY + '\n'
 
 
-def fold(current, released, tag, date):
-    before, entries, after = split(current)
-    shipped = set(split(released)[1])
-    out_shipped = [e for e in entries if e in shipped]
-    kept = [e for e in entries if e not in shipped]
-    if not out_shipped:
-        return current
-    unreleased = '\n'.join(kept) if kept else EMPTY
-    block = [UNRELEASED, '', unreleased, '', f'## {tag} ({date})', '', '\n'.join(out_shipped), '']
-    return '\n'.join(before + block + after)
+def read_fragments(directory):
+    """The `(name, text)` pairs at `directory`, in the section order; absent is no fragment.
+
+    The import is inside the call, not at the module's top: `changelog_fragments` imports `split`
+    from this file, and the two modules must never import each other while their bodies run.
+    """
+    if directory is None:
+        return []
+    from changelog_fragments import read
+    return read(directory)
+
+
+def fold(current, released, tag, date, released_fragments=(), current_fragments=(), trim_to=2):
+    """(text, names) from `changelog_fragments.fold`, which owns the fold from the fragment on.
+
+    A caller with no fragment directory passes the defaults, and the text is the one this command
+    printed before the fragments existed, byte for byte.
+    """
+    from changelog_fragments import fold as fragments_fold
+    return fragments_fold(current, released, released_fragments, current_fragments, tag, date,
+                          trim_to)
+
+
+def apply(changelog, released_changelog, tag, date, released_fragments, current_fragments,
+          trim_to=2):
+    """0 with the changelog written, from `changelog_fragments.apply`, which owns the steps."""
+    from changelog_fragments import apply as fragments_apply
+    return fragments_apply(changelog, released_changelog, released_fragments, current_fragments,
+                           tag, date, trim_to)
 
 
 def selftest():
     released = '# C\n\nintro\n\n## Unreleased\n\n- one\n  more of one\n- two\n\n## v1 (2026-01-01)\n\n- old\n'
     assert notes(released) == '- one\n  more of one\n- two\n'
     assert notes('## Unreleased\n\nNothing yet.\n\n## v1\n') == EMPTY + '\n'
-    got = fold(released, released, 'v2', '2026-02-02')
+    # The release body is the section the fold writes: a fragment entry, a blank line, the next
+    # fragment, a blank line, then the migration bullets adjacent as they were.
+    fragments = [('297-queue-armed.md', '- queued'), ('271-starved-pool.md', '- starved')]
+    assert notes(released, fragments) == '- queued\n\n- starved\n\n- one\n  more of one\n- two\n', \
+        notes(released, fragments)
+    folded = fold(released, released, 'v2', '2026-02-02', fragments, fragments)[0]
+    section = folded.split('## v2 (2026-02-02)\n\n', 1)[1].split('\n\n## v1', 1)[0]
+    assert notes(released, fragments) == section + '\n', (notes(released, fragments), section)
+    got, names = fold(released, released, 'v2', '2026-02-02')
     assert got == ('# C\n\nintro\n\n## Unreleased\n\nNothing yet.\n\n## v2 (2026-02-02)\n\n'
                    '- one\n  more of one\n- two\n\n## v1 (2026-01-01)\n\n- old\n'), got
+    assert names == [], names
     later = released.replace('## Unreleased\n\n', '## Unreleased\n\n- three\n')
-    got = fold(later, released, 'v2', '2026-02-02')
+    got = fold(later, released, 'v2', '2026-02-02')[0]
     assert '## Unreleased\n\n- three\n\n## v2 (2026-02-02)\n\n- one\n  more of one\n- two\n\n## v1' in got, got
-    assert fold('## Unreleased\n\nNothing yet.\n\n## v1\n', '## Unreleased\n\nNothing yet.\n\n## v1\n', 'v2', 'd') \
+    assert fold('## Unreleased\n\nNothing yet.\n\n## v1\n', '## Unreleased\n\nNothing yet.\n\n## v1\n', 'v2', 'd')[0] \
         == '## Unreleased\n\nNothing yet.\n\n## v1\n'
     for label, shape, want in SPLIT_SHAPES:
         got = split(shape)[1]
@@ -120,17 +171,59 @@ def selftest():
     print('changelog_fold: selftest ok')
 
 
+OPTIONS = ('--fragments', '--released-fragments', '--trim-to')
+
+
+def parse(argv):
+    """(positional, options), or None for an option with no value or a count that is no count."""
+    positional, options, index = [], {}, 0
+    while index < len(argv):
+        if argv[index] in OPTIONS:
+            if index + 1 == len(argv):
+                return None
+            options[argv[index]] = argv[index + 1]
+            index += 2
+            continue
+        positional.append(argv[index])
+        index += 1
+    value = options.get('--trim-to')
+    if value is not None and not (value.isascii() and value.isdigit() and int(value) >= 1):
+        return None
+    return positional, options
+
+
 def main(argv):
     if argv == ['--selftest']:
         selftest()
-    elif len(argv) == 2 and argv[0] == 'notes':
-        sys.stdout.write(notes(open(argv[1]).read()))
-    elif len(argv) == 5 and argv[0] == 'fold':
-        sys.stdout.write(fold(open(argv[1]).read(), open(argv[2]).read(), argv[3], argv[4]))
-    else:
+        return 0
+    parsed = parse(argv)
+    if parsed is None or not parsed[0]:
         print(__doc__, file=sys.stderr)
         return 2
-    return 0
+    positional, options = parsed
+    from changelog_fragments import FragmentsError
+    trim_to = int(options.get('--trim-to', '2'))
+    try:
+        if positional[0] == 'notes' and len(positional) == 2:
+            released_fragments = read_fragments(options.get('--released-fragments'))
+            sys.stdout.write(notes(open(positional[1]).read(), released_fragments))
+            return 0
+        if positional[0] in ('fold', 'apply') and len(positional) == 5:
+            current, released, tag, date = positional[1:]
+            directory = options.get('--fragments', str(Path(current).parent / 'changelog.d'))
+            released_fragments = read_fragments(options.get('--released-fragments'))
+            current_fragments = read_fragments(directory)
+            if positional[0] == 'fold':
+                sys.stdout.write(fold(open(current).read(), open(released).read(), tag, date,
+                                      released_fragments, current_fragments, trim_to)[0])
+                return 0
+            return apply(current, released, tag, date, released_fragments, current_fragments,
+                         trim_to)
+    except FragmentsError as error:
+        print(f'changelog_fold: {error}', file=sys.stderr)
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
 
 
 if __name__ == '__main__':

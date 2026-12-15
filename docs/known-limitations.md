@@ -50,3 +50,8 @@
   tag. The app is accepted as a bypass actor only once it is installed on the repository. Measured
   on the canary 2026-10-17: a repository-level tag ruleset is accepted, a hand-made `v*` tag is
   refused (422), and a tag that does not match `v*` is allowed.
+- A `Name:` block is read as form, and the parenthetical after the date is never read, so `(UTC)`
+  and `(calef, issue#95)` are the same text to `helpers/name_block.py`. A block that names a
+  timezone records that a ruling exists without saying who made it. Requiring `<who>, <where>` is a
+  grammar change in `nifeos/record` and this repository does not make it. The same reads hold at
+  the merge, where `check / standalone` reports the record and refuses nothing.

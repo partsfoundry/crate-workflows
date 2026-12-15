@@ -32,6 +32,17 @@ fold did not appear dispatches that refold itself once the marker catches up, an
 says the marker has not caught up is dispatched again later. Never update a branch from the GitHub
 page: that adds a person's commit, and the pull request is disarmed.
 
+Two states are read, and they are named apart. Armed is auto-merge set. Queued is an entry in the
+base branch's merge queue, at a position. GitHub clears auto-merge when it enqueues a pull request,
+so a read of `auto_merge` alone calls every queued pull request unarmed, and a sweep that trusts it
+arms what the queue already holds: arming a queued pull request takes it out of the queue first.
+`arm.yml` asks for `mergeQueueEntry { position state }` beside the pull request, `decide` judges
+both, and `helpers/bot_pull_request.py state` answers `armed`, `queued` or `unarmed` for the jobs
+that act, with the position. A queued pull request is never armed again, whatever the verdict. A
+disarm names the state it found, and a queued entry leaves the queue through `dequeuePullRequest`;
+`--disable-auto` has nothing to turn off there. The review comment says what the pull request was
+when it was judged for the same reason.
+
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
 pull request and change nothing, as the selftest does. The caller sets the concurrency group, so
@@ -60,6 +71,9 @@ without it a review fails naming the label.
   branch update, now decides when it goes in, and the extra approval for unattributed changes still
   holds the merge. #238, this repository's v24 changelog pull request, was armed and fell behind
   before its checks finished, and merged only after a person armed it again; the queue removes that
-  particular wait, since it builds the entry on the current `main`.
+  particular wait, since it builds the entry on the current `main`. A push to `main` also re-cuts an
+  armed app pull request that is behind (`recut.yml`, `helpers/recut_pull_requests.py`), so a person
+  no longer dispatches the refold. The canary's adoption pull request has its own re-cut
+  (`canary-adopt.yml`, `helpers/canary_recut.py`); Dependabot's (#243) still has no such step.
 - The selftest's dry runs judge and decide but change nothing, so the jobs that arm, label and
   comment run only on a real pull request.

@@ -23,6 +23,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The tooling expects a Linux host, and this script runs the helpers. helpers/requires_linux.sh
+# refuses any other and names the container to run instead (the Dockerfile at the repository root).
+guard = subprocess.run(['sh', str(Path(__file__).resolve().parent.parent / 'helpers' /
+                                  'requires_linux.sh')])
+if guard.returncode != 0:
+    raise SystemExit(guard.returncode)
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
 import settings_members  # noqa: E402
 import settings_description  # noqa: E402

@@ -71,7 +71,7 @@ jobs:
         run: |
           set -e
           labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR" --jq '.labels[].name')"
-          if printf '%s\n' "$labels" | grep -qx architect-ruled || printf '%s\n' "$labels" | grep -qx held-by-lane; then
+          if grep -qx architect-ruled <<< "$labels" || grep -qx held-by-lane <<< "$labels"; then
             echo "A ruling label is on; the labeler stands down."
             echo "SKIP=1" >> "$GITHUB_ENV"
           fi
@@ -103,7 +103,7 @@ jobs:
           base=$(.crate-workflows/helpers/scope-merge-base.sh \
               "${{ github.event.pull_request.base.ref }}" \
               "${{ github.event.pull_request.base.sha }}")
-          if ! git diff --name-only "$base" HEAD | grep -qE '(\.rs|(^|/)Cargo\.toml)$'; then
+          if ! grep -qE '(\.rs|(^|/)Cargo\.toml)$' <<< "$(git diff --name-only "$base" HEAD)"; then
             echo "no Rust source or manifest change; the semver rule does not run"
             exit 0
           fi

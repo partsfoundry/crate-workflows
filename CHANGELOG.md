@@ -9,6 +9,22 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `script/lint` pins `ShellCheck` beside `actionlint`. `helpers/install_shellcheck.sh` holds the
+  version and checksum, the selftest installs it, and actionlint runs it through `-shellcheck`.
+  A host or runner image with a newer ShellCheck then no longer turns the gate red with a finding
+  no author caused. Six `grep -q` pipelines in the workflows read their input through a here-string
+  instead of a pipe, removing the race ShellCheck 0.12.0 reports (#283).
+
+- `check / mutation-diff` runs on a merge group, and `hold / architect hold` reads the entry's pull
+  request there. A group is not a pull request, so `mutation-diff-plan`, the shards and the verdict
+  were gated to `pull_request` and reported Skipped on the entry, which a required check counts as
+  passed. The base and head now come from `github.event.merge_group` through
+  `helpers/mutation-diff-base.sh`, which refuses a checkout that is not the group's merge, so the
+  plan and every shard read the tree the queue would land. The hold reads the pull request number
+  out of the queue's ref (`gh-readonly-queue/<base>/pr-<N>-<sha>`,
+  `helpers/queue-pull-request.sh`) and judges that pull request's labels and body on the group, so
+  a `needs-architect` label added while an entry waits holds it (#262).
+
 - `compared_crates check` refuses a `docs/compared-crates.toml` that names no `[[crate]]` and no
   `[[project]]`. An empty list passed, so a section whose honest answer is that no crate peer
   exists left its claim undated, and `weekly / compared crates` had nothing to follow. That section
@@ -42,9 +58,9 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   ruleset carries the merge queue reports its eleven required checks on the entry's merge group,
   so a queued pull request merges instead of waiting for checks that never start. The two check
   workflows name `types: [checks_requested]`; the hold names no type, because it holds the entry
-  and reads no pull request there. Nothing else changes: the scheduled and release workflows gain
-  no trigger, `label.yml` keeps its pull request triggers because no ruleset requires it, and a
-  workflow that reports nothing required gains none.
+  and reads the entry's pull request from the group's ref. Nothing else changes: the scheduled and
+  release workflows gain no trigger, `label.yml` keeps its pull request triggers because no
+  ruleset requires it, and a workflow that reports nothing required gains none.
 
 - The release gate produces the mutation run it requires. `mutation.yml` runs on a schedule and a
   dispatch, and no event a merge produces starts it, so a release cut from a merge commit found no
@@ -58,11 +74,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   it dispatched, a red one included, in place of "no run found". The gate job takes
   `actions: write` for the dispatch, which the caller's release job grants
   (`scaffold/caller-workflows/release.yml`, `scaffold-workspace/release.yml`), so a caller adopts
-  both together. Its timeout is 95 minutes, and its last step states a 90-minute budget floor, so a
-  caller that never took the scaffold's `gate` line still passes a long wait. That line ships to
-  callers too. A caller with more mutants than an 80-minute
-  wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release when the
-  run finishes.
+  both together. Its timeout is 95 minutes, and the gate takes its 90-minute budget from the
+  default table in `helpers/job_budget.py`, so the 80-minute wait it bounds fits with no budget
+  line in any caller's file. A caller raises a job above its default in its own
+  `.github/ci-job-budgets`, one line with its reason. A caller with more mutants than an
+  80-minute wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release
+  when the run finishes.
 
 - `check / supply-chain` now fails a draft pull request whose body carries no `Blocked on:` line
   naming something. A draft says what has not happened yet; a ready pull request needs no line,
@@ -124,16 +141,14 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   decides is `helpers/changelog-pull-request.sh refold-check`, and it skips, naming the marker,
   while the marker still names an older release (#244).
 
-- `helpers/orphan_modules.py` judges the crate root's own `.rs` files and every `.rs` file under
-  `src/`, `tests/`, `benches/` and `examples/`. A directory under one of those three that carries
-  its own `Cargo.toml` is judged as a crate of its own, at any depth, with its own `tests/`,
-  `benches` and `examples` as roots the same way. Roots also include `build.rs`, each included file
-  and the `path` of every Cargo target. A test helper no test declares and a file nothing includes
-  now fail with a file under `src/` that no `mod` declares. A `.rs` file outside those directories,
-  such as a fuzz target under `fuzz/` or a tool under `tools/`, is not judged here, so it keeps its
-  verdict in nife's `helpers/orphan_rust.py` until #249 judges it. A caller takes the change
-  up with its next pin bump; a file the wider judgment reports needs a `mod` declaration or an entry
-  in `.github/orphan-modules-exemptions` (#216).
+- `recut.yml` (provisional name) is a workflow in this repository only. It runs on every push to
+  `main` and on a dispatch, and it lists the open pull requests from a branch a job here can cut
+  again. Today that branch is `changelog-v<N>`, cut by `release-weekly.yml` with `refold`. For each
+  pull request our app armed and that is behind its base, it dispatches that job. A pull request a
+  person armed, or disarmed, is left alone, so a person's commit on it is never overwritten. The
+  judgment is `helpers/recut_pull_requests.py` (provisional name), whose selftest `script/lint`
+  runs. The dispatch uses `github.token` with `actions: write`, so the app's permissions do not
+  change. A selftest job runs the helper in plan mode read-only against this repository (#241).
 
 - `helpers/semver_major.py` drops the location a finding carries before it compares the pull
   request's findings with its merge base's, and now drops `, previously at /path:line` too, the

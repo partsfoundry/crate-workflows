@@ -458,6 +458,23 @@ jobs:
           fi
           # shellcheck disable=SC2086
           [ -z "$files" ] || python3 .crate-workflows/helpers/service_model.py --prose $files
+      # The record a crate's names carry: the crate's own `Name:` block from its root docs, and every
+      # block in the crate's own files, read as form (helpers/name_block.py). REPORT ONLY: a
+      # malformed block, an ad-hoc marker, a second block and a block that claims its neighbors go
+      # to this job's summary and its log, and the step exits 0 on every finding. A merge is never
+      # refused for a missing block, because a merge-time presence gate would fail every public item
+      # in every crate at once and hold unrelated merges behind a review nobody can hurry. The
+      # publish is the one enforcement point, and it refuses an unratified name there. It exits 2
+      # only on a file list it cannot read, which is a broken caller rather than a name.
+      - name: name blocks (report only, in the job summary)
+        run: |
+          set -e
+          crate_dir=$(dirname "$MANIFEST")
+          rs=$(git ls-files -- "$crate_dir" | grep '[.]rs$' || true)
+          # One file per argument is the point; shellcheck wants quoting everywhere otherwise.
+          # shellcheck disable=SC2086
+          python3 .crate-workflows/helpers/name_block.py check --manifest "$MANIFEST" \
+            --summary "$GITHUB_STEP_SUMMARY" $rs
       # Every component of every name the crate defines that is not an English word, a technical
       # word or an accepted one (helpers/abbreviations.py). REPORT ONLY: the findings go to this
       # job's summary and its log, and the step never fails on them. It fails only on a malformed
@@ -528,7 +545,8 @@ jobs:
       - name: orphan modules
         run: |
           python3 .crate-workflows/helpers/orphan_modules.py \
-            --exemptions "$GITHUB_WORKSPACE/.github/orphan-modules-exemptions" "$(dirname "$MANIFEST")"
+            --root "$(dirname "$MANIFEST")" \
+            --exemptions "$GITHUB_WORKSPACE/.github/orphan-modules-exemptions"
       - name: markdown links resolve
         run: |
           # shellcheck disable=SC2046  # one file per argument is the point
@@ -538,7 +556,7 @@ jobs:
           set -e
           for f in $(git ls-files '*.sh'); do
             shellcheck --severity=warning "$f"
-            if head -1 "$f" | grep -q '#!/bin/sh'; then sh -n "$f"; fi
+            if grep -q '#!/bin/sh' <<< "$(head -1 "$f")"; then sh -n "$f"; fi
           done
       - name: tracked-but-ignored files
         run: sh .crate-workflows/helpers/tracked_litter.sh
@@ -628,7 +646,12 @@ jobs:
         run: |
           suffix=$(.crate-workflows/helpers/crate-slug.sh "$MANIFEST")
           [ -z "$suffix" ] || echo "CODEQL_CATEGORY=/crate:${suffix#-}" >> "$GITHUB_ENV"
+      # A merge group build names no pull request, and the CodeQL action resolves its ref through
+      # the REST API, which does not serve refs/heads/gh-readonly-queue/..., while the same content
+      # was scanned on each entry's own pull request run. cargo deny and cargo machete still run on
+      # the group, so the required check still judges dependency policy on the batch head.
       - name: CodeQL (Rust, build-mode none)
+        if: github.event_name != 'merge_group'
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           languages: rust
@@ -636,34 +659,41 @@ jobs:
       # The analyze action uploads its own SARIF; nife's split-job retry exists for its four-language
       # matrix, and one language in one job does not need it.
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        if: github.event_name != 'merge_group'
         with:
           category: ${{ env.CODEQL_CATEGORY }}
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
-  # The pull request's changed lines, mutated (helpers/mutation-diff.sh): a survivor or a timeout
-  # on a line this pull request changed fails unless .github/mutants-exempts lists it with a
-  # reason. mutation-diff-plan counts the mutants, `mutation-diff` tests one shard each, and
-  # mutation-diff-verdict judges the plan and every shard together. The verdict job carries the name
-  # `mutation-diff`, so `check / mutation-diff` stays the one required check. The shard job keeps
-  # the id `mutation-diff`, so a caller's budget line for it still applies.
+  # The changed lines of a pull request or of a queued entry, mutated (helpers/mutation-diff.sh): a
+  # survivor or a timeout on a line the change touched fails unless .github/mutants-exempts lists
+  # it with a reason. mutation-diff-plan counts the mutants, `mutation-diff` tests one shard each,
+  # and mutation-diff-verdict judges the plan and every shard together. The verdict job carries the
+  # name `mutation-diff`, so `check / mutation-diff` stays the one required check. The shard job
+  # keeps the id `mutation-diff`, so a caller's budget line for it still applies.
+  #
+  # A merge group runs the same three jobs for the entry the queue built. That commit is not a pull
+  # request, so its base and head come from github.event.merge_group (base_sha, head_sha) through
+  # helpers/mutation-diff-base.sh, which refuses a checkout that is not that merge; the diff and
+  # every shard then read the tree that would land. Without it the queue merged an entry whose
+  # required check reported Skipped, and a skipped required check counts as passed.
   #
   # Each shard's cargo-mutants run has a 20-minute cap. Reaching it fails unless the caller's full
-  # mutation workflow (mutation.yml) has a green run at the pull request's exact head commit, which
-  # judged every mutant; the failure names the dispatch command. The run listing is read with the
-  # job's token, which reads a public repository's Actions runs with contents: read (the mutation
-  # plan and the release gate read them the same way), so the caller grants nothing more.
+  # mutation workflow (mutation.yml) has a green run at the change's exact head commit, which judged
+  # every mutant; the failure names the dispatch command. The run listing is read with the job's
+  # token, which reads a public repository's Actions runs with contents: read (the mutation plan and
+  # the release gate read them the same way), so the caller grants nothing more.
   #
-  # On a push or a dispatch on main there is no pull request diff, so all three jobs are skipped. A
-  # dispatch anywhere else fails the verdict: a skip would count as passed for a pull request with
-  # that head. A pull request that the caller's own app opened from the caller's exempt branch
-  # prefix (mutation-diff-exempt-author and mutation-diff-exempt-branch-prefix;
+  # On a push or a dispatch on main there is no diff, so all three jobs are skipped. A dispatch
+  # anywhere else fails the verdict: a skip would count as passed for a pull request with that head.
+  # A pull request that the caller's own app opened from the caller's exempt branch prefix
+  # (mutation-diff-exempt-author and mutation-diff-exempt-branch-prefix;
   # helpers/mutation-diff-exempt.sh holds the conditions) passes without mutating: the plan says so
   # and why in its log, the shards are skipped, and the verdict still runs and ends green.
   mutation-diff-plan:
     name: mutation-diff plan (count the mutants)
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -675,7 +705,8 @@ jobs:
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      # Full history: the diff's base is the merge ref's first parent.
+      # Full history: the diff's base is the merge ref's first parent, or the base_sha a merge group
+      # names, and both commits must be here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
@@ -685,6 +716,17 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
+      # The revision the diff is read against, and the refusal of a checkout that is not the merge
+      # group's commit: helpers/mutation-diff-base.sh holds both decisions.
+      - name: the diff's base
+        id: base
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -e
+          base="$(.crate-workflows/helpers/mutation-diff-base.sh "$GITHUB_EVENT_NAME" "$BASE_SHA" "$HEAD_SHA")"
+          echo "rev=$base" >>"$GITHUB_OUTPUT"
       - name: upstream merge exemption
         id: exemption
         run: .crate-workflows/helpers/mutation-diff-exempt.sh
@@ -702,9 +744,9 @@ jobs:
         uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-mutants@27.1.0
-      # A pull request's checkout is the merge of its head into its base, so the first parent is
-      # the base the pull request is read against. A checkout with one parent cannot say what
-      # changed, and fails rather than guesses. Every job of the run checks out the same commit.
+      # A pull request's checkout with one parent cannot say what changed, and fails rather than
+      # guesses. A merge group's head_sha may be such a commit by design, and helpers/mutation-diff-base.sh
+      # has already refused a checkout that is not that commit, so the test is the pull request's.
       - name: count the changed lines' mutants
         id: plan
         if: steps.exemption.outputs.exempt != 'true'
@@ -713,18 +755,20 @@ jobs:
           MOST_SHARDS: ${{ inputs.mutation-diff-most-shards }}
         run: |
           set -e
-          parents=$(( $(git rev-list --parents -n 1 HEAD | wc -w) - 1 ))
-          if [ "$parents" -ne 2 ]; then
-            echo "::error::the checkout has $parents parent(s), not a pull request's merge; no diff to mutate"
-            exit 1
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            parents=$(( $(git rev-list --parents -n 1 HEAD | wc -w) - 1 ))
+            if [ "$parents" -ne 2 ]; then
+              echo "::error::the checkout has $parents parent(s), not a pull request's merge; no diff to mutate"
+              exit 1
+            fi
           fi
-          .crate-workflows/helpers/mutation-diff-plan.sh "$MANIFEST" HEAD^1 "$PER_SHARD" "$MOST_SHARDS"
+          .crate-workflows/helpers/mutation-diff-plan.sh "$MANIFEST" "${{ steps.base.outputs.rev }}" "$PER_SHARD" "$MOST_SHARDS"
       # The changed-lines run cannot call an exemption stale. A failure here fails this job, and
       # with it the verdict. An upstream merge skips it, as it skips the rest of the job.
       - name: every mutation exemption names its mutant
         if: steps.exemption.outputs.exempt != 'true'
         run: |
-          python3 .crate-workflows/helpers/mutants_exempts_moved.py "$MANIFEST" HEAD^1 .github/mutants-exempts
+          python3 .crate-workflows/helpers/mutants_exempts_moved.py "$MANIFEST" "${{ steps.base.outputs.rev }}" .github/mutants-exempts
           .crate-workflows/helpers/mutants-exempts-listed.sh "$MANIFEST" .github/mutants-exempts
       - name: budget
         if: always()
@@ -745,7 +789,8 @@ jobs:
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      # Full history: the diff's base is the merge ref's first parent.
+      # Full history: the diff's base is the merge ref's first parent, or the base_sha a merge group
+      # names, and both commits must be here.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
@@ -755,6 +800,17 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
+      # The revision the diff is read against (helpers/mutation-diff-base.sh). A merge group's
+      # checkout is its own commit, and the shard mutates the tree the queue would land.
+      - name: the diff's base
+        id: base
+        env:
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        run: |
+          set -e
+          base="$(.crate-workflows/helpers/mutation-diff-base.sh "$GITHUB_EVENT_NAME" "$BASE_SHA" "$HEAD_SHA")"
+          echo "rev=$base" >>"$GITHUB_OUTPUT"
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
@@ -766,7 +822,7 @@ jobs:
       # Debug information is off (CARGO_PROFILE_*_DEBUG), as in mutation.yml: nothing reads it here,
       # and writing it costs build time.
       - name: mutate this shard of the changed lines (20-minute cap)
-        run: .crate-workflows/helpers/mutation-diff.sh "$MANIFEST" HEAD^1 "$GITHUB_WORKSPACE/.github/mutants-exempts" 20
+        run: .crate-workflows/helpers/mutation-diff.sh "$MANIFEST" "${{ steps.base.outputs.rev }}" "$GITHUB_WORKSPACE/.github/mutants-exempts" 20
         env:
           CARGO_PROFILE_DEV_DEBUG: 0
           CARGO_PROFILE_TEST_DEBUG: 0
@@ -774,18 +830,19 @@ jobs:
           MUTATION_DIFF_TEST_TOOL: ${{ inputs.mutation-diff-test-tool }}
           GH_TOKEN: ${{ github.token }}
           MUTATION_DIFF_REPOSITORY: ${{ github.repository }}
-          MUTATION_DIFF_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MUTATION_DIFF_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
           MUTATION_DIFF_HEAD_REF: ${{ github.event.pull_request.head.ref }}
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
   # It runs on always(), so a failed or cancelled plan or shard makes this job red rather than
-  # skipped, since a skipped job would satisfy a required status.
+  # skipped, since a skipped job would satisfy a required status. A merge group runs it too: the
+  # plan and the shards judge the entry, and their absence there would count as a pass.
   mutation-diff-verdict:
     name: mutation-diff
     needs: [mutation-diff-plan, mutation-diff]
-    if: always() && (github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'))
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
