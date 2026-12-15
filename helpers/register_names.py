@@ -4,7 +4,7 @@
     python3 register_names.py [--manifest Cargo.toml] [--report] FILE...
     python3 register_names.py --selftest
 
-Four rules, each judged on the names the crate defines (helpers/rust_names.py says which):
+Five rules, each judged on the names the crate defines (helpers/rust_names.py says which):
 
 1. **A register offset ends `_REGISTER`.** A constant with a plain integer literal for its value
    that either has `offset` in its name or sits in a module named for registers or offsets
