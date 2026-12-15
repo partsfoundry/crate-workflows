@@ -213,6 +213,12 @@ echo "==> mutation-diff exempts only the caller's own app on its own branch"
 sh helpers/mutation-diff-exempt-selftest.sh
 echo "ok"
 
+echo "==> a merge group's diff base, and the pull request a queue's ref names"
+# Builds a throwaway repository holding the group's merge, and reads the queue refs.
+sh helpers/mutation-diff-base-selftest.sh
+sh helpers/queue-pull-request-selftest.sh
+echo "ok"
+
 echo "==> the release gate takes only a green run at this commit, and dispatches the mutation run it lacks"
 # Runs helpers/release-gate.jq and helpers/release-gate.sh against a stand-in gh: no network, no run.
 sh helpers/release-gate-selftest.sh
