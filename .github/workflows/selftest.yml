@@ -645,3 +645,27 @@ jobs:
           echo "exempt labels: $LABELS"
           [ "$LABELS" = "needs-architect,needs-bench,bump-blocked,held" ] || { echo "expected needs-architect,needs-bench,bump-blocked,held"; exit 1; }
           echo "==> the stale workflow listed its own exempt label, then the caller's"
+
+  # The recut plan, live and read-only: it reads this repository's own open pull requests, prints
+  # what it would dispatch for each armed app pull request that is behind main, and dispatches
+  # nothing. No pull request is armed or changed.
+  recut-plan:
+    name: selftest (recut plan, read-only)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 helpers/recut_pull_requests.py plan --repository "$GITHUB_REPOSITORY"
+      - name: budget
+        if: always()
+        run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
