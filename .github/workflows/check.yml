@@ -727,8 +727,9 @@ jobs:
         uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-mutants@27.1.0
-      # A checkout with one parent cannot say what changed, and fails rather than guesses. Every job
-      # of the run checks out the same commit.
+      # A pull request's checkout with one parent cannot say what changed, and fails rather than
+      # guesses. A merge group's head_sha may be such a commit by design, and helpers/mutation-diff-base.sh
+      # has already refused a checkout that is not that commit, so the test is the pull request's.
       - name: count the changed lines' mutants
         id: plan
         if: steps.exemption.outputs.exempt != 'true'
@@ -737,10 +738,12 @@ jobs:
           MOST_SHARDS: ${{ inputs.mutation-diff-most-shards }}
         run: |
           set -e
-          parents=$(( $(git rev-list --parents -n 1 HEAD | wc -w) - 1 ))
-          if [ "$parents" -ne 2 ]; then
-            echo "::error::the checkout has $parents parent(s), not a pull request's merge; no diff to mutate"
-            exit 1
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            parents=$(( $(git rev-list --parents -n 1 HEAD | wc -w) - 1 ))
+            if [ "$parents" -ne 2 ]; then
+              echo "::error::the checkout has $parents parent(s), not a pull request's merge; no diff to mutate"
+              exit 1
+            fi
           fi
           .crate-workflows/helpers/mutation-diff-plan.sh "$MANIFEST" "${{ steps.base.outputs.rev }}" "$PER_SHARD" "$MOST_SHARDS"
       # The changed-lines run cannot call an exemption stale. A failure here fails this job, and

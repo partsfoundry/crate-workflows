@@ -5,10 +5,10 @@
 # repository holding both shapes a check reads a diff from.
 #
 # The repository has a base commit on its first branch, a head commit on a branch of its own, and a
-# merge of the head into the base, which is what a merge group builds: two parents, the base and
-# then the head. A checkout of that merge is the case a group must read, and a checkout of the head
-# alone is the case it must refuse, since a commit with one parent cannot say what changed. The pull
-# request case is the merge ref's first parent.
+# merge of the head into the base, which is what a merge group of several entries builds: two
+# parents, the base and then the commit it built before. A checkout of the group's head_sha is the
+# case a group must read, whether that commit is a merge or the entry's own head, and a checkout of
+# anything else is refused. The pull request case is the merge ref's first parent.
 #
 # Run it from the repository root: sh helpers/mutation-diff-base-selftest.sh
 
@@ -85,10 +85,14 @@ case_ 'a merge group base outside the checkout' fail '' 'is not in the checkout'
 	merge_group '0123456789abcdef0123456789abcdef01234567' "$head"
 case_ 'a push names no base' fail '' 'names no diff base' push "$base" "$head"
 
-# The group's commit is the tree that lands; its head alone is a checkout that cannot say what the
-# entry changed, and the helper must refuse it rather than diff the head against itself.
+# The group's head_sha is the tree that lands, and a group of one entry that already carries the base
+# has it as a commit with one parent, so the helper must read it rather than require a merge. A
+# checkout of any other commit still says nothing about what the group changed and is refused.
 git checkout -q "$head"
-case_ 'a merge group checked out at its head, again' fail '' 'is not the merge group' \
+case_ 'a merge group checked out at its head, again' ok "$base" '' \
+	merge_group "$base" "$head"
+git checkout -q "$base"
+case_ 'a merge group checked out at its base' fail '' 'is not the merge group' \
 	merge_group "$base" "$head"
 git checkout -q "$group"
 
