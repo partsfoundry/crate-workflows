@@ -51,11 +51,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   it dispatched, a red one included, in place of "no run found". The gate job takes
   `actions: write` for the dispatch, which the caller's release job grants
   (`scaffold/caller-workflows/release.yml`, `scaffold-workspace/release.yml`), so a caller adopts
-  both together. Its timeout is 95 minutes, and its last step states a 90-minute budget floor, so a
-  caller that never took the scaffold's `gate` line still passes a long wait. That line ships to
-  callers too. A caller with more mutants than an 80-minute
-  wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release when the
-  run finishes.
+  both together. Its timeout is 95 minutes, and the gate takes its 90-minute budget from the
+  default table in `helpers/job_budget.py`, so the 80-minute wait it bounds fits with no budget
+  line in any caller's file. A caller raises a job above its default in its own
+  `.github/ci-job-budgets`, one line with its reason. A caller with more mutants than an
+  80-minute wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release
+  when the run finishes.
 
 - `stale-pull-requests.yml` labels a pull request `blocked` beside `stalled`. The blocked shapes are
   the ones that stall a merge candidate while it looks healthy: `mergeable` `CONFLICTING`, `BEHIND`
