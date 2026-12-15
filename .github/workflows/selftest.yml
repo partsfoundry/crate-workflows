@@ -50,6 +50,9 @@ jobs:
         run: |
           helpers/install_actionlint.sh "$RUNNER_TEMP/actionlint-bin"
           echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
+      # script/lint's workflow-shape sections import yaml; the pin in the file is what the gate needs.
+      - name: install python deps
+        run: python3 -m pip install --no-input --disable-pip-version-check -r helpers/lint-requirements.txt
       - run: script/lint
       - name: budget
         if: always()
@@ -627,6 +630,7 @@ jobs:
     uses: ./.github/workflows/stale-pull-requests.yml
     with:
       dry-run: true
+      blocked-dry-run: true
       exempt-labels: |
         needs-bench, bump-blocked
         held

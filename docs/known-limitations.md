@@ -1,0 +1,52 @@
+## Known limitations
+
+- Names are provisional: this repository's name, the workflow names, and the release cadence
+  wait for calef's naming pass; the team slug is ruled (`crate-maintainers`).
+- The required-check names above describe what GitHub shows for cross-repository reusable workflow
+  calls. The canary repository's runs are the evidence; if GitHub names the checks
+  differently, this section and the ruleset in the settings file are both wrong until they match.
+- The coverage floor here is 85, matching nife's current floor.
+- The semver baseline is the newest `v<x>.<y>.<z>` tag before the commit, pre-release tags
+  included (`helpers/semver_baseline.py`), so a crate not yet on crates.io has one; a package
+  renamed since that tag is compared under its new name (`helpers/semver_renamed.py`). With no tag
+  the tool uses the last published version; with neither, nothing counts as major. A pre-release
+  is checked as minor (`helpers/semver-run.sh`).
+- `weekly / semver` and `weekly / stranger` are reports: a semver break between releases is
+  deliberate waiting, and the stranger run needs a person, so neither fails a release. The release gate refuses only a record that still reads `none`. The
+  per-pull-request semver rule in the labeler is the one that holds a merge.
+- `weekly / settings-drift` reads the rulesets and environments APIs, which need repository
+  Administration read-only. The GITHUB_TOKEN cannot carry that scope: GitHub's parser refuses
+  `administration` in any `permissions` block, at the workflow level as well as the job level
+  (this repository's first selftest runs are the evidence). The check authenticates as the
+  caller's `SETTINGS_TOKEN` secret instead, a fine-grained personal access token (PAT) with that scope, stored once as an
+  organization secret. Until it exists, the job is red on its 403 with instructions. The merge
+  settings (`allow_merge_commit` and the other five) are returned only to a caller with push
+  access, so the PAT also needs Contents read and write; without it each one is an "unreadable"
+  finding naming that scope, not a mismatch.
+- Publishing for real needs the trusted publisher configured on crates.io for the crate and
+  repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
+  run.
+- The repository's Actions allowlist is `patterns_allowed` in the settings file, and each pattern
+  needs the `@*` suffix: `taiki-e/install-action` alone matches no reference. Every caller
+  workflow using a third-party action then ends in `startup_failure` with empty `referenced_workflows`
+  (measured on the canary). The file must name
+  `taiki-e/install-action` and the template's reusable workflows, whichever organization owns the
+  crate. `check-settings` compares the list exactly.
+- `proofs / loom` cannot see whether a model reaches the code it checks; the crate asserts
+  that itself.
+- Kani is installed with `cargo install --locked kani-verifier` at the version in `.kani-version`.
+  The version is read from the template's own pinned checkout, so a crate inherits it through its
+  pin. The `model-checking/kani-github-action` is not used: it calls `dtolnay/rust-toolchain@stable` and
+  `actions/checkout@v3` unpinned, which a repository requiring SHA pinning refuses.
+- The fork pull request approval policy is organization state, and nothing here can set or read
+  it. The org Actions endpoints answer 403 to a non-admin token; the fork-policy path answers
+  Not Found (measured 2026-10-16). Set it once in the org's Actions settings. A public
+  repository's default is approval for first-time outside contributors only.
+- Tag rules: the tags ruleset is a tag-target ruleset (`refs/tags/v*`: creation, update,
+  deletion), because a push-target ruleset refuses ref_name conditions ("Target ref_name is not
+  supported for push rulesets"). Its only bypass actor is the nife-smelter app, which the release
+  workflow's `tag` job authenticates as. The GitHub Actions integration is refused as a bypass
+  actor ("must be part of the ruleset source or owner organization"), so `github.token` cannot
+  tag. The app is accepted as a bypass actor only once it is installed on the repository. Measured
+  on the canary 2026-10-17: a repository-level tag ruleset is accepted, a hand-made `v*` tag is
+  refused (422), and a tag that does not match `v*` is allowed.
