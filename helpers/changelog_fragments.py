@@ -236,7 +236,7 @@ def apply(changelog_path, released_changelog_path, released_fragments, current_f
                   f'release again', file=sys.stderr)
             return 1
     for name, entry in released_fragments:
-        if current[name] != entry:
+        if name in current and current[name] != entry:
             print(f'{name}: the fragment changed after the tag, and {tag} releases the text it held '
                   f'then; take a new slug for the change', file=sys.stderr)
             return 1
@@ -473,7 +473,7 @@ def selftest():
         code, printed = captured(apply, str(ten_changelog), str(ten_changelog), ten_pairs, ten_pairs,
                                  'v26', '2026-12-15')
         expect('10 a leftover refuses done', (code, '272-alpha.md' in printed), (1, True))
-        (ten_dir / '272-alpha.md').unlink()
+        (ten_dir / '272-alpha.md').unlink(missing_ok=True)
         code, printed = captured(apply, str(ten_changelog), str(ten_changelog), ten_pairs, ten_pairs,
                                  'v26', '2026-12-15')
         expect('10 done: once the directory is clean',
