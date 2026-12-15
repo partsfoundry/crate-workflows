@@ -76,6 +76,37 @@ def topics_body(s, repo, extra):
     return {'names': settings_topics.wanted(s, repo, extra)}
 
 
+def _on(flag):
+    """One `security_and_analysis` toggle, in the live `{"status": ...}` schema. The older
+    `{"enabled": bool}` shape answers 200 and is ignored (found live on the exit-test repository)."""
+    return {'status': 'enabled' if flag else 'disabled'}
+
+
+def security_plan(repo, security):
+    """The security block's calls, split by how GitHub applies them, as (patch body, calls) with
+    each call a (label, path, method) that main sends in order.
+
+    `security_and_analysis` applies the secret-scanning toggles and nothing else. It accepts
+    `private_vulnerability_reporting` and `dependabot_alerts` with a 200 and then ignores them, so
+    `check-settings` never sees either change and only a dedicated endpoint applies one:
+    `private-vulnerability-reporting` for the first, `vulnerability-alerts` for the second, whose
+    `PUT` turns alerts on and `DELETE` turns them off. Alerts must be on before
+    `automated-security-fixes` applies, or that call is a 422."""
+    body = {'security_and_analysis': {
+        'secret_scanning': _on(security['secret_scanning']),
+        'secret_scanning_push_protection': _on(security['secret_scanning_push_protection']),
+    }}
+    calls = []
+    if security['private_vulnerability_reporting']:
+        calls.append(('private vulnerability reporting (its own endpoint)',
+                      f'repos/{repo}/private-vulnerability-reporting', 'PUT'))
+    calls.append(('dependabot alerts (its own endpoint)', f'repos/{repo}/vulnerability-alerts',
+                  'PUT' if security['dependabot_alerts'] else 'DELETE'))
+    calls.append(('dependabot security updates', f'repos/{repo}/automated-security-fixes',
+                  'PUT' if security['dependabot_security_updates'] else 'DELETE'))
+    return body, calls
+
+
 def selftest():
     on_all = {'installations': [{'app_slug': 'a', 'repository_selection': 'all'}]}
     selected = {'installations': [{'app_slug': 'a', 'repository_selection': 'selected'}]}
@@ -96,6 +127,50 @@ def selftest():
         if got != want:
             ok = False
             print(f'FAIL topics, {name}: expected {want}, got {got}')
+
+    # The security block, which is where a toggle that GitHub accepts and ignores reaches the
+    # repository as no change at all. Each key that needs its own endpoint is named here, in both
+    # directions, and must be absent from the PATCH.
+    sec = {'private_vulnerability_reporting': True, 'secret_scanning': True,
+           'secret_scanning_push_protection': False, 'dependabot_alerts': True,
+           'dependabot_security_updates': True}
+    alerts = 'repos/o/r/vulnerability-alerts'
+    updates = 'repos/o/r/automated-security-fixes'
+    pvr = 'repos/o/r/private-vulnerability-reporting'
+
+    def calls_for(**changed):
+        """(method, path) for each call security_plan sends for `sec` with each named key changed."""
+        _, calls = security_plan('o/r', dict(sec, **changed))
+        return [(method, path) for _, path, method in calls]
+
+    def method_for(pairs, path):
+        return [method for method, p in pairs if p == path]
+
+    order = [p for _, p in calls_for()]
+    for name, got, want in (
+            ('alerts on are a PUT', method_for(calls_for(), alerts), ['PUT']),
+            ('alerts off are a DELETE', method_for(calls_for(dependabot_alerts=False), alerts), ['DELETE']),
+            ('updates on are a PUT', method_for(calls_for(), updates), ['PUT']),
+            ('updates off are a DELETE', method_for(calls_for(dependabot_security_updates=False), updates),
+             ['DELETE']),
+            ('alerts apply before the updates that need them', order.index(alerts) < order.index(updates), True),
+            ('reporting on is a PUT', method_for(calls_for(), pvr), ['PUT']),
+            ('reporting off sends nothing', method_for(calls_for(private_vulnerability_reporting=False), pvr), [])):
+        if got != want:
+            ok = False
+            print(f'FAIL security, {name}: expected {want}, got {got}')
+
+    applied = security_plan('o/r', sec)[0]['security_and_analysis']
+    for key, want in (('secret_scanning', {'status': 'enabled'}),
+                      ('secret_scanning_push_protection', {'status': 'disabled'})):
+        if applied.get(key) != want:
+            ok = False
+            print(f'FAIL security, {key} is not in the PATCH: expected {want}, got {applied.get(key)}')
+    for key in ('dependabot_alerts', 'private_vulnerability_reporting'):
+        if key in applied:
+            ok = False
+            print(f'FAIL security, {key} is in the PATCH, which accepts it and ignores it')
+
     print('apply-settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -142,25 +217,12 @@ def main(argv):
     body.update(s['merging'])
     step('features, merging and metadata', f'repos/{repo}', method='PATCH', json_body=body)
 
-    # The live schema reads {"status": "enabled"|"disabled"}; the older {"enabled": bool} shape is
-    # accepted with a 200 and then ignored, which the drift check catches as a disabled toggle
-    # (found live on the exit-test repository).
-    def _on(flag):
-        return {'status': 'enabled' if flag else 'disabled'}
-
-    sec = {'security_and_analysis': {
-        'private_vulnerability_reporting': _on(s['security']['private_vulnerability_reporting']),
-        'secret_scanning': _on(s['security']['secret_scanning']),
-        'secret_scanning_push_protection': _on(s['security']['secret_scanning_push_protection']),
-        'dependabot_alerts': _on(s['security']['dependabot_alerts']),
-    }}
-    step('security features', f'repos/{repo}', method='PATCH', json_body=sec)
-    # The security_and_analysis block above is accepted and ignored for private vulnerability
-    # reporting; only this endpoint turns it on, and it needs repository Administration write.
-    if s['security']['private_vulnerability_reporting']:
-        step('private vulnerability reporting (its own endpoint)',
-             f'repos/{repo}/private-vulnerability-reporting', method='PUT')
-    step('dependabot security updates', f'repos/{repo}/automated-security-fixes', method='PUT')
+    # The security block: the PATCH that security_and_analysis applies, then each key that only its
+    # own endpoint applies (security_plan states which, and why).
+    sec_body, sec_calls = security_plan(repo, s['security'])
+    step('security features', f'repos/{repo}', method='PATCH', json_body=sec_body)
+    for label, path, method in sec_calls:
+        step(label, path, method=method)
 
     a = s['actions']
     step('actions enabled, selected actions', f'repos/{repo}/actions/permissions',

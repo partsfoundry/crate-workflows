@@ -9,6 +9,40 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `script/apply-settings` sends `security.dependabot_alerts` through
+  `PUT repos/{repo}/vulnerability-alerts` and `DELETE repos/{repo}/vulnerability-alerts` instead of
+  in the `security_and_analysis` PATCH, which accepts that key with a 200 and then ignores it.
+  Without the call a new crate repository kept alerts off, `automated-security-fixes` answered 422,
+  and `weekly / settings-drift` stayed red until a person ran the endpoint by hand. `--selftest`
+  covers the endpoint in both directions, so folding the toggle back into the PATCH fails
+  `script/lint`. The `automated-security-fixes` step follows `dependabot_security_updates` in both
+  directions too (#272).
+
+- `merge_group` is now a trigger on every workflow that reports a required check: `selftest.yml`
+  here, and `scaffold/caller-workflows/ci.yml`, `proofs.yml` and `hold.yml` (#260). A caller whose
+  ruleset carries the merge queue reports its eleven required checks on the entry's merge group,
+  so a queued pull request merges instead of waiting for checks that never start. The two check
+  workflows name `types: [checks_requested]`; the hold names no type, because it holds the entry
+  and reads no pull request there. Nothing else changes: the scheduled and release workflows gain
+  no trigger, `label.yml` keeps its pull request triggers because no ruleset requires it, and a
+  workflow that reports nothing required gains none.
+
+- `stale-pull-requests.yml` labels a pull request `blocked` beside `stalled`. The blocked shapes are
+  the ones that stall a merge candidate while it looks healthy: `mergeable` `CONFLICTING`, `BEHIND`
+  while armed, an armed branch with a failing required check, and a draft whose body names no
+  blocker. The label comes off at the next run when none holds. `mergeStateStatus`,
+  `autoMergeRequest` and the check conclusions come from one GraphQL query over the open pull
+  requests. The same `GITHUB_TOKEN` reads it with `contents: read`, `issues: write` and
+  `pull-requests: write`, and the one answer serves both labels, so a run makes no second API pass.
+  The idle window is now `idle-hours`, one hour by default, because an hour is the working
+  definition of a stall. `idle-days` stays an alias at 24 hours a day, so `7` is still 168 hours and
+  no caller changes. `blocked-minutes` defaults to 60, the same hour, and `blocked-label` and
+  `blocked-dry-run` turn the second sweep off or hold it read-only. The correction step also labels
+  and comments on a pull request that `actions/stale` misses. The rules are
+  `helpers/stale_pull_requests.py`'s, and `script/lint` runs its selftest over
+  `fixtures/stale-pull-requests/`, which gains a case per shape, a case for the label coming off,
+  and an idle of 59 minutes beside one of 61.
+
 - A falsification patch is anchored on its content, not its line numbers. Each hunk of a recorded
   patch carries `Region: <hunk> <path> <item> sha256:<digest>`, a digest of the text it replaces,
   written by the new `helpers/falsify.py --record` mode from the source. The check finds the region
@@ -90,6 +124,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   (`@<SHA> # v<N>`), as this repository's own lint does since v23, and a bare SHA fails with the
   form to write (#222). Each caller takes the comment in its pull request for #223; from then on
   Dependabot moves each SHA and its comment together.
+
+- The scaffold's pull request template opens with an empty `<!-- Blocked on: -->` line and one
+  sentence saying when to fill it in. The draft check requires that line, and the template asked
+  for nothing of the kind, so a draft author meets the rule where they write the body instead of
+  in a document they may never open. Both comments are hidden, so a ready pull request renders
+  neither of them.
 
 ## v25 (2026-12-14)
 

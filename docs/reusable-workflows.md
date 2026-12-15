@@ -1,0 +1,57 @@
+## The reusable workflows
+
+| workflow | called on | jobs |
+|---|---|---|
+| `.github/workflows/check.yml` | every pull request | `lag`, `fmt`, `clippy`, `tests`, `miri build`, `coverage`, `standalone`, `supply-chain`, `mutation-diff` |
+| `.github/workflows/proofs.yml` | every pull request | `lag`, `kani-plan`, `kani` (one per shard), `kani-verdict` (named `kani`), `falsify-plan`, `falsify` (one per shard), `falsify-verdict` (named `falsify`), `loom-plan` (named `loom plan`), `loom` |
+| `.github/workflows/weekly.yml` | a weekly schedule, no pull request open | `lag`, `drift`, `msrv`, `semver`, `miri`, `settings-drift`, `crates-io-badges`, `stranger`, `compared-crates`, `weekly-issue` |
+| `.github/workflows/mutation.yml` | a schedule and a dispatch, no pull request open | `lag`, `mutation-plan`, `mutation` (one per shard), `mutation-verdict` (named `mutation`), `mutation-record`, `mutation-issue` |
+| `.github/workflows/fuzz.yml` | a weekly schedule, no pull request open | `lag`, `fuzz` |
+| `.github/workflows/release.yml` | a dispatch naming a version | `gate`, `tag`, `publish` |
+| `.github/workflows/release-weekly.yml` | this repository only: a weekly schedule and a dispatch; a dispatch naming refold cuts that release's changelog pull request again from main | `release`, `refold` |
+| `.github/workflows/recut.yml` (provisional name) | this repository only: a push to main and a dispatch; re-cuts an armed app pull request that fell behind its base | `recut` |
+| `.github/workflows/label.yml` | every pull request push; adds `needs-architect` when a rule fires and removes its own when none does | `label` |
+| `.github/workflows/hold.yml` | pull request, body and label events; every 15 minutes | `hold`, `rerun` |
+| `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
+| `.github/workflows/arm.yml` (provisional name) | every pull request event, through `pull_request_target` | `judge`, `act`, `disarm-after-failure` |
+| `.github/workflows/arm-this-repository.yml` (provisional name) | this repository only: its own pull request events | `arm` |
+| `.github/workflows/stale-pull-requests.yml` (provisional name; read [stale-pull-requests.md](stale-pull-requests.md)) | a schedule the caller sets | `stale` |
+
+Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
+`targets` (space-separated bare-metal targets, default none), `toolchain`
+(`stable`), `coverage-floor` (85). `check.yml` takes `exclude-features` (all-features clippy skips them; default none), `mutation-diff-test-tool` (`cargo`), `mutation-diff-mutants-per-shard` (32), `mutation-diff-most-shards` (8) and `allow-unpublished` for
+fixture crates with `publish = false`. `proofs.yml` takes `kani-args`, `kani-shards` (1), `loom-max-preemptions`, `harnesses-per-shard` (3), `exact-falsification-patches`.
+`weekly.yml` takes `caller-checks` (settings drift, stranger, the compared-crates issue; off in the selftest). `mutation.yml` takes `mutants-per-shard` (200), `max-parallel` (2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (default false), `seconds-per-target` (default 300) and `total-seconds` (default
+1,200). `release.yml` takes `version` (required, e.g. `0.1.0`) and `dry-run`
+(default true).
+
+### The full mutation run
+
+`mutation.yml` splits cargo-mutants over a matrix, since one hosted job cannot test a large crate's
+mutants inside its 60-minute timeout. `mutation-plan` counts the mutants with `cargo mutants --list`
+and makes ceil(mutants / `mutants-per-shard`) shards, at least one. Each `mutation` job tests one
+shard (`--shard k/n --sharding round-robin`) and uploads its `mutants.out` as `mutants-shard-k`.
+`mutation-verdict`, named `mutation`, judges all shards against `.github/mutants-exempts`.
+
+A shard holds at most `mutants-per-shard` mutants (200 is about 25 minutes), in at most 256 shards.
+The plan first decides whether to test: a scheduled run outside 08:00-13:00 UTC is deferred,
+and an unchanged tree after a green full run is skipped. `helpers/mutation_plan.py` states the
+rules and prints a caller's weekday cron line.
+
+A scheduled or dispatched run on the default branch keeps one `mutation-survivors` issue
+(provisional) per crate, listing each refused mutant and its fix (`helpers/mutation_issue.py`).
+
+| the run | the crate's issue |
+|---|---|
+| red | opened, or its body rewritten and one comment linking the run |
+| green, every mutant tested | a comment linking the run, then closed |
+| tested nothing (deferred, repeat, unchanged) | left as it is |
+
+Callers grant `issues: write`; without it, filing only warns. It never changes the run's conclusion.
+
+### The other workflows
+
+The label, hold and ruled workflows act on a pull request's events, and the gate table at
+[nife-gates.md](nife-gates.md) holds the rule behind each one. The arming workflow has a document of
+its own, [arming-bot-pull-requests.md](arming-bot-pull-requests.md), and the stale-pull-request
+workflow [stale-pull-requests.md](stale-pull-requests.md).
