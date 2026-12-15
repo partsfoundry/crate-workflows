@@ -64,6 +64,28 @@ jobs:
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
+  # The census walk over a real artifact, not a written one: nightly's rustdoc is what decides
+  # visibility, so the job installs the toolchain and builds fixtures/name-census with every
+  # feature. Without --require-live the helper's own cases would prove only the walk.
+  census:
+    name: selftest (census reads the crate)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal
+      - run: python3 helpers/name_census_json.py --selftest --require-live
+      - name: budget
+        if: always()
+        run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
   check:
     name: selftest (check)
     needs: lint
