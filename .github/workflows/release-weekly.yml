@@ -16,9 +16,10 @@
 # which must be the newest, again from the newest main as the app, and force-pushes it;
 # arm-this-repository.yml judges the push and arms it again. It also opens the fold when the newest
 # release has none: `refold-check` answers `open-fold` when main carries no `## v<N>` heading and
-# the released entries would change it. Why: the main ruleset requires a
-# branch up to date with main, auto-merge does not update one, and GitHub's update-branch adds a
-# commit that is not the app's, which arm.yml disarms.
+# the released entries would change it. The merge queue builds an entry on the
+# current main, so a behind pull request no longer needs this to merge; the dispatch rewrites the
+# pull request as the app's own commit, which arm-this-repository.yml trusts, and a person's update
+# from the GitHub page still adds a commit that is not the app's, which arm.yml disarms.
 #
 # A release whose fold did not appear, because `releases/latest` still named the older release
 # after the open step's retry, waits a second minute for the marker in `wait for the missing fold`;

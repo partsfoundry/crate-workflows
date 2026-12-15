@@ -20,13 +20,17 @@ request, so a reopen of theirs is not armed either. A pull request with `depende
 it again, or a person does. A run that fails or is cancelled disarms a pull request from Dependabot
 or our app.
 
-The `main` ruleset requires a branch up to date with `main`, and auto-merge does not update one, so
-a pull request that `main` passes while its checks run waits armed and behind. Only our app may
-bring its own pull request up to date, by cutting it again from `main`: in this repository, dispatch
-`release-weekly.yml` with `refold: v<N>`. A dispatch also opens the fold when the newest release has
-none; a release whose fold did not appear dispatches that refold itself once the marker catches up,
-and a dispatch that says the marker has not caught up is dispatched again later. Never update its
-branch from the GitHub page: that adds a person's commit, and the pull request is disarmed.
+The `main` ruleset carries a merge queue, so a pull request that falls behind `main` while its
+checks run waits armed and joins the queue without an update: the queue builds each entry on the
+current `main`. The queue merges an entry without a fresh mutation verdict: `check / mutation-diff`
+reports Skipped on the group, because the plan, the shards and the verdict are gated to
+`pull_request`. The architect hold passes on an entry too, because a group carries no pull request
+to read, and #262 tracks both. The refold dispatch (`release-weekly.yml` with `refold: v<N>`) cuts a
+release's changelog pull request again from `main` as our app, and is no longer needed to bring a
+branch up to date. A dispatch also opens the fold when the newest release has none; a release whose
+fold did not appear dispatches that refold itself once the marker catches up, and a dispatch that
+says the marker has not caught up is dispatched again later. Never update a branch from the GitHub
+page: that adds a person's commit, and the pull request is disarmed.
 
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
@@ -48,11 +52,10 @@ without it a review fails naming the label.
 - Our app's commits are unsigned, so `arm.yml` trusts our app's pull request only through the
   sender of its last push. That holds because every app job force-pushes its branch from main. An
   app job that pushes on top of a branch must sign its commits first.
-- Whether a pull request that our app armed merges on its own is not yet shown: the rules require
-  the branch to be up to date and an extra approval for unattributed changes. #238, this
-  repository's v24 changelog pull request, was armed and fell behind before its checks finished,
-  and merged only after a person armed it again. Nothing cuts a behind pull request again by itself
-  yet: a person or the shepherd dispatches the refold (#241). The canary's adoption pull request
-  (#242) and Dependabot's (#243) have no such step.
+- Whether a pull request that our app armed merges on its own is not yet shown: the queue, not a
+  branch update, now decides when it goes in, and the extra approval for unattributed changes still
+  holds the merge. #238, this repository's v24 changelog pull request, was armed and fell behind
+  before its checks finished, and merged only after a person armed it again; the queue removes that
+  particular wait, since it builds the entry on the current `main`.
 - The selftest's dry runs judge and decide but change nothing, so the jobs that arm, label and
   comment run only on a real pull request.

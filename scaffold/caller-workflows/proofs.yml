@@ -17,3 +17,6 @@ jobs:
   # whose models need a preemption bound passes `loom-max-preemptions: <n>` under `with:`.
   proofs:
     uses: partsfoundry/crate-workflows/.github/workflows/proofs.yml@PINS@
+    with:
+      # A crate started from this scaffold records its first patch, so every hunk carries a Region: line.
+      require-falsification-regions: true

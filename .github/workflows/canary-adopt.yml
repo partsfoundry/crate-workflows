@@ -18,6 +18,11 @@ on:
         description: 'the release tag to adopt, e.g. v6'
         required: true
         type: string
+  # The pull request this opens falls behind when the canary's main moves, and no event of this
+  # repository describes that, so a poll is what notices. A scheduled run derives its tag from the
+  # canary's open adopt-v<N> pull request and re-cuts it through the same path a dispatch does.
+  schedule:
+    - cron: '*/30 * * * *'
 
 permissions:
   contents: read
@@ -38,7 +43,6 @@ jobs:
     permissions:
       contents: read
     env:
-      TAG: ${{ github.event.release.tag_name || inputs.tag }}
       CANARY: crate-workflows-test
     steps:
       # A pull request opened with github.token triggers no workflows, and github.token cannot
@@ -70,24 +74,38 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ env.TAG }}
-          path: template
-      # The merge helper comes from this workflow's own commit, so a release that predates it can
-      # still be adopted.
+      # The helper comes from this workflow's own commit, so a release that predates it can still
+      # be adopted.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.workflow_sha }}
           path: tools
           sparse-checkout: helpers
+      # A release and a dispatch name the tag; a scheduled run derives it from the canary's open
+      # adopt-v<N> pull request that is BEHIND, and this step does nothing else. An empty output is
+      # nothing to re-cut, and every step that needs the tag skips.
+      - name: the tag this run adopts
+        id: tag
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: python3 tools/helpers/canary_recut.py decide
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.tag.outputs.tag != ''
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          path: template
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.tag.outputs.tag != ''
         with:
           repository: ${{ github.repository_owner }}/${{ env.CANARY }}
           token: ${{ steps.app.outputs.token }}
           path: canary
       - name: copy the release's callers with the pin filled in
         id: copy
+        if: steps.tag.outputs.tag != ''
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
           set -e
           sha="$(git -C template rev-parse "$TAG^{commit}")"
@@ -110,6 +128,10 @@ jobs:
             mv "$RUNNER_TEMP/merged.yml" "$dest"
           done
           cat "$notes"
+          # The gate below is correct for an unmerged adoption pull request: one that is still open
+          # cannot have its pins on the canary's main, so a re-cut always differs and a scheduled
+          # run cannot be skipped by it. It is wrong for a branch whose content has merged, which
+          # means this run has nothing to push; a scheduler is never pointed at such a branch.
           if git -C canary diff --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "$CANARY's callers already match $TAG ($sha); nothing to open."
@@ -120,12 +142,13 @@ jobs:
       # One branch per release, force-pushed in place, so a re-run updates its pull request
       # instead of opening another.
       - name: open or update the pull request
-        if: steps.copy.outputs.changed == 'true'
+        if: steps.tag.outputs.tag != '' && steps.copy.outputs.changed == 'true'
         working-directory: canary
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           SHA: ${{ steps.copy.outputs.sha }}
-          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ env.TAG }}
+          TAG: ${{ steps.tag.outputs.tag }}
+          RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ steps.tag.outputs.tag }}
         run: |
           set -e
           branch="adopt-$TAG"
