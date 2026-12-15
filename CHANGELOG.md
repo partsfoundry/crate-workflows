@@ -9,6 +9,15 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `canary-adopt.yml` also runs every 30 minutes, because the adoption pull request it opens falls
+  behind when the canary's main moves. A run with no tag derives the tag from the canary's open
+  `adopt-v<N>` pull request whose merge state is `BEHIND` (#242). The rule is
+  `helpers/canary_recut.py`'s (provisional name), and its selftest runs in `script/lint`. A merge
+  state of `UNKNOWN`, which GitHub answers until it has computed mergeability, waits for the next
+  run rather than counting as clean. The promise is a re-cut within the cron interval, not
+  immediately: GitHub may delay a scheduled run, and the existing concurrency group lets a release
+  run go first.
+
 - The `main` ruleset in `settings/repository-settings.json` carries a merge queue, so every crate
   repository takes one at its next `script/apply-settings`. The queue merges with `MERGE`, builds
   up to five entries, merges up to five at once, waits five minutes for a minimum of one entry,
