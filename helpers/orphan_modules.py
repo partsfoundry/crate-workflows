@@ -38,7 +38,9 @@ as an orphan. A file outside the tracked set is never judged: an untracked file,
 and a file on disk that git does not track all sit outside the verdict. An `include!`,
 `include_str!` or `include_bytes!` whose argument is built at compile time rather than written as a
 string literal names no target, so a file it reaches reads as an orphan. A tracked file that is
-missing from disk is skipped, as nife's helper skips it.
+missing from disk is skipped, as nife's helper skips it. When `git ls-files` fails, because the
+index cannot be read, the run refuses with exit 2 and names git's first line of standard error: a
+gate that judged no file would report every file declared.
 """
 
 import contextlib
@@ -67,6 +69,14 @@ class ManifestError(Exception):
         self.path = path
 
 
+class GitError(Exception):
+    """`git ls-files` refused to list the index; a fault, not an empty file set."""
+
+    def __init__(self, line):
+        super().__init__(line)
+        self.line = line
+
+
 def norm(path):
     """A path as the run compares it: posix separators, `./` and doubled slashes dropped."""
     return exemptions_file.normal_path(posixpath.normpath(str(path)))
@@ -88,12 +98,14 @@ def inside_work_tree(root):
 
 
 def tracked(root):
-    """The paths git tracks under `root`, relative to it. The index is enough, so a shallow
-    checkout is enough and no history is read."""
+    """`(names, None)` for the paths git tracks under `root`, relative to it, or `(None, line)` with
+    git's first line of standard error when it refuses to list the index. The index is enough, so a
+    shallow checkout is enough and no history is read. An empty list is a real answer and a failure
+    is not: a run that read a broken index as no file would report every file declared."""
     done = git('-C', str(root), 'ls-files', '-z')
     if done.returncode != 0:
-        return []
-    return [name for name in done.stdout.split('\0') if name]
+        return None, (done.stderr.strip().splitlines() or ['git ls-files failed'])[0]
+    return [name for name in done.stdout.split('\0') if name], None
 
 
 def module_declarations(text):
@@ -175,9 +187,12 @@ def survey(root):
     depth; one that declares no `[package]` is a virtual workspace manifest and scopes nothing. A
     manifest that does not parse raises `ManifestError`. Every key is written from the working
     directory, which is the one base the finding line, the out-of-scope notice and the exemption
-    key share."""
+    key share. A `git ls-files` that fails raises `GitError`."""
     manifests, files = {}, {}
-    for name in tracked(root):
+    names, failure = tracked(root)
+    if names is None:
+        raise GitError(failure)
+    for name in names:
         source = Path(root) / name
         if PurePosixPath(name).name == 'Cargo.toml':
             try:
@@ -301,6 +316,10 @@ def main(argv):
     except ManifestError as bad:
         print(f'orphan_modules: {bad.path} does not parse as a manifest; a repository whose '
               'Cargo.toml does not parse is a fault (#249)', file=sys.stderr)
+        return 2
+    except GitError as bad:
+        print(f'orphan_modules: {root} has an index git cannot read; this check judges the files '
+              f'git tracks, and git said {bad.line} (#249)', file=sys.stderr)
         return 2
 
     entries, errors = exemptions_file.load(exemptions, ('path',))
