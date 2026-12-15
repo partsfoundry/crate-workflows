@@ -114,7 +114,11 @@ def findings(package, manifest):
                         f'with no version and is held until this crate is publishable; '
                         f'cargo publish refuses it.')
         elif dep.get('path') and not source and not versioned and kind != 'dev':
-            path = os.path.relpath(dep['path'], base)
+            # Both sides are resolved: `base` above, and the path cargo reports as written. On a
+            # host whose temporary directory is reached through a symlink (`/var` to
+            # `/private/var` on macOS) the unresolved side counts out of the tree and back, and
+            # the sentence names a path neither the crate nor the reader has.
+            path = os.path.relpath(os.path.realpath(dep['path']), base)
             text = (f'{manifest}: the {label} dependency {named}{where} is a path ({path}) '
                     f'with no version, and cargo publish refuses it. '
                     f'Publish {name} first and give it a version beside the path.')
