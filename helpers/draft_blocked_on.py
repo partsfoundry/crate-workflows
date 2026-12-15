@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""A draft pull request says what it is blocked on.
+
+    printf '%s' "$PR_BODY" | python3 draft_blocked_on.py --draft true
+    python3 draft_blocked_on.py --selftest
+
+Exit 0 when the pull request is not a draft, or when its body carries a `Blocked on:` line
+naming something. Exit 1 when it is a draft and the body carries no such line, and the message
+names the line to add. Exit 2 on bad usage or a body that cannot be read.
+
+**The line.** A line that begins `Blocked on:` (leading whitespace, a quote marker or a bullet
+allowed, case ignored) with at least one letter or digit after the colon. Any words count: the
+check can tell whether a statement is there, not whether it is true, which is the reviewer's
+question. So `Blocked on: nothing at all` passes.
+
+**Where it is read.** In the body, and in the hidden form a template uses,
+`<!-- Blocked on: waiting for #123 -->`, because a template may keep its prompts out of the
+rendered page. A `Blocked on:` line inside a fenced code block is a quoted example and not a
+statement, so it reads as absent, as `helpers/prose_text.py` reads fences elsewhere. A body with
+no line at all is absent.
+
+The helper reads the body it is given, on standard input or from `--body-file`, and never calls
+the API, so its selftest needs no token.
+
+Name: provisional, from the draft pull request lane (2026-12-15).
+"""
+import re
+import sys
+
+FENCE = re.compile(r'\s*(```|~~~)')
+LINE = re.compile(r'^\s*(?:[>*-]+\s*)*Blocked[ \t]+on[ \t]*:[ \t]*(.*)$', re.IGNORECASE)
+CONTENT = re.compile(r'[A-Za-z0-9]')
+
+
+def uncommented(line):
+    """A line with the markers of an HTML comment removed, so its content reads like a statement."""
+    return line.replace('<!--', ' ').replace('-->', ' ')
+
+
+def blocked_on(body):
+    """The words after the first `Blocked on:` line outside a fence, or None when there are none."""
+    fence = None
+    for line in body.splitlines():
+        mark = FENCE.match(line)
+        if mark:
+            fence = None if fence == mark.group(1) else (fence or mark.group(1))
+            continue
+        if fence:
+            continue
+        match = LINE.match(uncommented(line))
+        if match and CONTENT.search(match.group(1)):
+            return match.group(1).strip()
+    return None
+
+
+def verdict(body, draft):
+    """(exit code, message). A pull request that is not a draft always passes."""
+    if not draft:
+        return 0, ''
+    if blocked_on(body) is not None:
+        return 0, ''
+    return 1, (
+        'draft pull request: the body names nothing it is blocked on. '
+        'Add a line saying what has not happened yet, for example:\n'
+        '  Blocked on: waiting for #123\n'
+        'A quoted example inside a code block does not count. When the thing has happened, '
+        'mark the pull request ready.')
+
+
+def selftest():
+    cases = [
+        # (label, body, draft, wanted exit)
+        ('a draft names its blocker', 'Blocked on: waiting for #123\n', True, 0),
+        ('a draft with nothing after the colon', 'Blocked on:\n', True, 1),
+        ('a draft with no line', 'Ready for review.\n', True, 1),
+        ('a ready pull request needs no line', 'Ready for review.\n', False, 0),
+        ('a quoted example is not a statement',
+         'Example:\n```\nBlocked on: waiting for #123\n```\n', True, 1),
+        ('the hidden comment form counts', '<!-- Blocked on: waiting for #123 -->\n', True, 0),
+        ('an empty hidden line does not', '<!-- Blocked on: -->\n', True, 1),
+        ('nothing at all is a statement', 'Blocked on: nothing at all\n', True, 0),
+        ('mid-line prose is not a statement', 'We were blocked on: it once.\n', True, 1),
+        ('a CRLF body', 'Blocked on: waiting for #123\r\n', True, 0),
+    ]
+    failed = 0
+    for label, body, draft, want in cases:
+        code, _ = verdict(body, draft)
+        if code != want:
+            failed += 1
+            print(f'FAIL {label}: exit {code}, wanted {want}', file=sys.stderr)
+    code, message = verdict('Ready for review.\n', True)
+    if code != 1 or 'Blocked on: waiting for #123' not in message:
+        failed += 1
+        print(f'FAIL the failure does not name the line to add: {message!r}', file=sys.stderr)
+    print('draft_blocked_on selftest: %s' % ('FAILED' if failed else 'ok'))
+    return 1 if failed else 0
+
+
+def main(argv):
+    if '--selftest' in argv:
+        return selftest()
+    draft = None
+    body_path = None
+    i = 1
+    while i < len(argv):
+        if argv[i] == '--draft' and i + 1 < len(argv):
+            draft = argv[i + 1].strip().lower()
+            i += 2
+        elif argv[i] == '--body-file' and i + 1 < len(argv):
+            body_path = argv[i + 1]
+            i += 2
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+    if draft in ('true', '1', 'yes'):
+        is_draft = True
+    elif draft in ('false', '0', 'no'):
+        is_draft = False
+    else:
+        print(__doc__, file=sys.stderr)
+        return 2
+    try:
+        if body_path is None:
+            body = sys.stdin.read()
+        else:
+            with open(body_path, encoding='utf-8') as f:
+                body = f.read()
+    except (OSError, UnicodeDecodeError) as e:
+        print(f'draft_blocked_on: could not read the body: {e}', file=sys.stderr)
+        return 2
+    code, message = verdict(body, is_draft)
+    if message:
+        print(message, file=sys.stderr)
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

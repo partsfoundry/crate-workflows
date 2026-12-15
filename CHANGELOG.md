@@ -9,6 +9,11 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `check / supply-chain` now fails a draft pull request whose body carries no `Blocked on:` line
+  naming something. A draft says what has not happened yet; a ready pull request needs no line,
+  and a quoted example in a code block does not count. `helpers/draft_blocked_on.py` (provisional
+  name) reads the body and the draft state the event carries, never the API, and its selftest
+  needs no token ([docs/draft-pull-requests.md](docs/draft-pull-requests.md)).
 - A falsification patch is anchored on its content, not its line numbers. Each hunk of a recorded
   patch carries `Region: <hunk> <path> <item> sha256:<digest>`, a digest of the text it replaces,
   written by the new `helpers/falsify.py --record` mode from the source. The check finds the region
