@@ -2,7 +2,8 @@
 # `held-by-lane`) is on the pull request, and turns green on `architect-ruled`. It also stays red
 # while a `Held on` line in the body names a pull request that has not merged
 # (nifeos/record:notes/held-on-line.md). Its scheduled job is what turns that red green once the
-# target merges, since a crate repository has no merge queue to rerun it.
+# target merges; the merge queue runs only after every required check passes, so nothing else
+# reruns the hold.
 
 # The architect ruled to keep the needs-architect hold on the crates: a semver-breaking API change,
 # or a new dependency, waits for an architect, and a hold nobody can trigger holds nothing, so the label workflow is what puts the label on.

@@ -133,9 +133,19 @@
         }
       },
       "bypass_actors": [],
+      "_readme": "The main ruleset carries a merge queue, so a pull request is built on the current main and needs no branch update first. A queued entry's `check / mutation-diff` reports Skipped, because the plan, the shards and the verdict are gated to `pull_request`: the queue re-derives no mutation verdict for the group, and #262 tracks the fix. Every merge_queue parameter is written out, including min_entries_to_merge_wait_minutes: the ruleset call answers `422 Invalid property /rules/4` when that field is missing and names no field.",
       "rules": {
         "deletion": true,
         "non_fast_forward": true,
+        "merge_queue": {
+          "merge_method": "MERGE",
+          "max_entries_to_build": 5,
+          "min_entries_to_merge": 1,
+          "min_entries_to_merge_wait_minutes": 5,
+          "max_entries_to_merge": 5,
+          "grouping_strategy": "HEADGREEN",
+          "check_response_timeout_minutes": 60
+        },
         "pull_request": {
           "required_approving_review_count": 0,
           "dismiss_stale_reviews_on_push": false,

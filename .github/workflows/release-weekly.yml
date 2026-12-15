@@ -14,9 +14,10 @@
 #
 # A dispatch naming `refold` tags nothing. It cuts the open changelog pull request of that release,
 # which must be the newest, again from the newest main as the app, and force-pushes it;
-# arm-this-repository.yml judges the push and arms it again. Why: the main ruleset requires a
-# branch up to date with main, auto-merge does not update one, and GitHub's update-branch adds a
-# commit that is not the app's, which arm.yml disarms.
+# arm-this-repository.yml judges the push and arms it again. The merge queue builds an entry on the
+# current main, so a behind pull request no longer needs this to merge; the dispatch rewrites the
+# pull request as the app's own commit, which arm-this-repository.yml trusts, and a person's update
+# from the GitHub page still adds a commit that is not the app's, which arm.yml disarms.
 
 name: release weekly
 

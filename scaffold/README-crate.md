@@ -71,6 +71,15 @@ RUSTFLAGS="--cfg loom" cargo test --release --lib <module>::<model> -- --exact  
 git checkout -- src
 ```
 
+A patch is recorded rather than typed. Each hunk's `Region:` line, in the prose head beside
+`Architecture:`, names the item the weakening lives in and the SHA-256 digest of the text it
+replaces, and the check holds the hunk to that text rather than to a line number, so a hunk that
+moved whole is accepted and one whose text changed is refused. Write it with
+`python3 helpers/falsify.py --record <module>::<harness>`, and see it fail with the `patch -p1`
+line and the harness command above. A hunk you widen by hand has a digest other than the one its
+`Region:` line records, so record it again; the recorder refuses rather than guess when the text is
+gone or occurs more than once.
+
 ## BUGS
 
 - The starting shape carries none. A limit you know of lands here, beside the feature it limits, the
