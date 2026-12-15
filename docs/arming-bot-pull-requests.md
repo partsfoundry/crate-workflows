@@ -27,8 +27,10 @@ reports Skipped on the group, because the plan, the shards and the verdict are g
 `pull_request`. The architect hold passes on an entry too, because a group carries no pull request
 to read, and #262 tracks both. The refold dispatch (`release-weekly.yml` with `refold: v<N>`) cuts a
 release's changelog pull request again from `main` as our app, and is no longer needed to bring a
-branch up to date. Never update a branch from the GitHub page: that adds a person's commit, and the
-pull request is disarmed.
+branch up to date. A dispatch also opens the fold when the newest release has none; a release whose
+fold did not appear dispatches that refold itself once the marker catches up, and a dispatch that
+says the marker has not caught up is dispatched again later. Never update a branch from the GitHub
+page: that adds a person's commit, and the pull request is disarmed.
 
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
