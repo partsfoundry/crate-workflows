@@ -84,9 +84,9 @@ jobs:
     name: gate (checks and proofs green on this commit)
     runs-on: ubuntu-latest
     # The gate waits for the mutation run it dispatches, so its timeout is that wait plus a margin:
-    # MUTATION_WAIT_MINUTES below (80), this 95, and the budget of 90 that its last step states and
-    # .github/ci-job-budgets carries move together. helpers/job_budget.py refuses a timeout over its
-    # budget plus five, and fails a job that ran past the budget.
+    # MUTATION_WAIT_MINUTES below (80), this 95, and the 90-minute default in helpers/job_budget.py
+    # move together. A timeout over the budget plus five is refused, and a job that ran past its
+    # budget fails.
     timeout-minutes: 95
     # actions: write is the dispatch of mutation.yml a commit with no run needs; reading the runs
     # takes contents: read only. The caller's release job grants it, and a caller on an older pin
@@ -175,10 +175,7 @@ jobs:
           MUTATION_WAIT_MINUTES: 80
       - name: budget
         if: always()
-        # 90 is the floor this job states, because its length is the wait it bounds rather than work
-        # it does: a caller that never adopted the scaffold's `gate` line still passes a long wait,
-        # and one that raised the line further still gets its larger budget.
-        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT" 90
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
   tag:
     name: tag
@@ -253,10 +250,7 @@ jobs:
           TAG: ${{ needs.gate.outputs.tag }}
       - name: budget
         if: always()
-        # 90 is the floor this job states, because its length is the wait it bounds rather than work
-        # it does: a caller that never adopted the scaffold's `gate` line still passes a long wait,
-        # and one that raised the line further still gets its larger budget.
-        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT" 90
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
   # A rehearsal: runs in no environment and holds no secret, so nothing waits for approval and
   # nothing can publish. A crate that carries publish = false (a soak) is packaged with cargo
