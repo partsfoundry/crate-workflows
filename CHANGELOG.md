@@ -99,6 +99,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   `scaffold/caller-workflows/hold.yml`, `helpers/held-on-rerun.sh` and `helpers/job_budget.py`. No
   helper's behavior changes.
 
+- `refold: v<N>` (provisional name) on a dispatch opens the newest release's changelog fold when it
+  has none and `main` does not yet carry it, as the app. A release whose fold did not appear
+  dispatches that refold itself on its own token once `releases/latest` names it. The helper that
+  decides is `helpers/changelog-pull-request.sh refold-check`, and it skips, naming the marker,
+  while the marker still names an older release (#244).
+
 - `helpers/orphan_modules.py` judges the crate root's own `.rs` files and every `.rs` file under
   `src/`, `tests/`, `benches/` and `examples/`. A directory under one of those three that carries
   its own `Cargo.toml` is judged as a crate of its own, at any depth, with its own `tests/`,
