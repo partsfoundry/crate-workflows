@@ -2,6 +2,11 @@ name: architect hold
 on:
   pull_request:
     types: [opened, reopened, synchronize, edited, labeled, unlabeled]
+  # The hold is a required check, so a queued entry waits for it as well. It holds the entry rather
+  # than running anything again, so no type is named. A merge group carries no pull request, and
+  # the hold reads none there: a pull request whose hold was red never entered the queue, and a
+  # label added while an entry waits is seen at that pull request's next run.
+  merge_group:
   # A crate repository has no merge queue, so nothing else reruns the check once a `Held on`
   # target merges; the reusable workflow's rerun job does, every 15 minutes.
   schedule:
