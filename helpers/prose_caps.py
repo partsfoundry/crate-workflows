@@ -16,7 +16,14 @@ fenced blocks, code spans and table rows, because a bold cell label is how a tab
 not emphasis; the cap stays bold spans per 1,000 of the document's sentence words.
 
 A document over a cap fails, with its numbers, so the fix is a sentence-level decision and not a
-mood. Name: provisional, from milestone 887's lane.
+mood. A document within 10 per cent of its word cap fails too, and the fix it names is structural:
+whole sections move into standalone documents under `docs/`, which the document links to. Cutting a
+sentence at a time to stay under a cap is a trade against prose someone else wrote, and no way to
+live; the split leaves a document that room fits into. `--words 0` leaves the word cap off for a
+document that has none, and its words then go unjudged.
+
+Name: provisional, from milestone 887's lane. The near-cap rule: ruled 2026-12-15 (UTC) by calef,
+issue 266.
 """
 
 import re
@@ -74,8 +81,14 @@ def check(path, limits):
     counts = prose(text)
     words = sum(counts)
     found = []
-    if words > limits['words']:
-        found.append(f'{words} words over the {limits["words"]} cap')
+    cap = limits['words']
+    # A cap of 0 is no cap: a document the repository does not hold to a word limit is not judged.
+    if cap and words > cap:
+        found.append(f'{words} words over the {cap} cap')
+    elif cap and words * 10 >= cap * 9:
+        found.append(f'{words} of {cap} words, within 10 per cent of the cap: '
+                     'move whole sections into standalone documents under docs/ and link them '
+                     'from this one')
     if counts:
         median = statistics.median(counts)
         longest = max(counts)
@@ -111,6 +124,25 @@ def selftest():
         p.write_text('One. ' * 3200 + '\n')
         _, found = check(p, DEFAULTS)
         expect('word cap', any('word' in f for f in found), True)
+        # The near-cap edge sits at 90 per cent: 89 per cent is no finding, exactly 90 per cent is
+        # the near-cap finding whose fix is the split, and over the cap keeps the error it had.
+        p.write_text('word. ' * 2670)
+        _, found = check(p, DEFAULTS)
+        expect('89 per cent of the cap', found, [])
+        p.write_text('word. ' * 2700)
+        _, found = check(p, DEFAULTS)
+        expect('90 per cent is one finding', len(found), 1)
+        expect('90 per cent names the numbers',
+               (found[0] if found else '').startswith('2700 of 3000 words, within 10 per cent of the cap'), True)
+        expect('90 per cent names the split',
+               'standalone documents under docs/' in (found[0] if found else ''), True)
+        p.write_text('word. ' * 3200)
+        _, found = check(p, DEFAULTS)
+        expect('over the cap keeps its message', found, ['3200 words over the 3000 cap'])
+        # A document the repository holds to no word cap is judged on nothing it has no cap for.
+        p.write_text('word. ' * 4000)
+        _, found = check(p, dict(DEFAULTS, words=0))
+        expect('no cap configured', found, [])
         p.write_text(' '.join(['word'] * 45) + '.\n')
         _, found = check(p, DEFAULTS)
         expect('longest cap', any('longest' in f for f in found), True)
