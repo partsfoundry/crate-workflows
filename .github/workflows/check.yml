@@ -528,7 +528,8 @@ jobs:
       - name: orphan modules
         run: |
           python3 .crate-workflows/helpers/orphan_modules.py \
-            --exemptions "$GITHUB_WORKSPACE/.github/orphan-modules-exemptions" "$(dirname "$MANIFEST")"
+            --root "$(dirname "$MANIFEST")" \
+            --exemptions "$GITHUB_WORKSPACE/.github/orphan-modules-exemptions"
       - name: markdown links resolve
         run: |
           # shellcheck disable=SC2046  # one file per argument is the point
@@ -566,6 +567,18 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
+      # A draft is a claim that a named thing has not happened yet, and a claim with no name in it
+      # is a hedge that auto-merge cannot see and a reviewer cannot judge. The step reads the body
+      # and the draft state the event carries, never the API (helpers/draft_blocked_on.py states
+      # the form). A pull request that is not a draft always passes, and off a pull request there
+      # is no draft state to judge, so the step is a no-op. It runs before the job's own work so a
+      # draft that says nothing fails in seconds, whatever else the job would find.
+      - name: a draft says what it is blocked on
+        if: github.event_name == 'pull_request'
+        env:
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s' "$PR_BODY" | python3 .crate-workflows/helpers/draft_blocked_on.py --draft "$PR_DRAFT"
       # The caller's own workflow files: a `uses:` carries a full 40-hex SHA and, in a trailing
       # comment, the release that SHA is (`@<SHA> # v3`). Local `./` actions are in this tree and
       # exempt. Dependabot bumps the SHA and the comment together.
@@ -616,7 +629,12 @@ jobs:
         run: |
           suffix=$(.crate-workflows/helpers/crate-slug.sh "$MANIFEST")
           [ -z "$suffix" ] || echo "CODEQL_CATEGORY=/crate:${suffix#-}" >> "$GITHUB_ENV"
+      # A merge group build names no pull request, and the CodeQL action resolves its ref through
+      # the REST API, which does not serve refs/heads/gh-readonly-queue/..., while the same content
+      # was scanned on each entry's own pull request run. cargo deny and cargo machete still run on
+      # the group, so the required check still judges dependency policy on the batch head.
       - name: CodeQL (Rust, build-mode none)
+        if: github.event_name != 'merge_group'
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           languages: rust
@@ -624,6 +642,7 @@ jobs:
       # The analyze action uploads its own SARIF; nife's split-job retry exists for its four-language
       # matrix, and one language in one job does not need it.
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        if: github.event_name != 'merge_group'
         with:
           category: ${{ env.CODEQL_CATEGORY }}
       - name: budget

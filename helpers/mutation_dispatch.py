@@ -23,9 +23,10 @@ duplicate. A red run is fixed in the code, a deferred or repeat run tested nothi
 person's dispatch, and a run still in flight is waited for only when this gate started it.
 
 THE WAIT. Bounded by --wait-minutes (80). The release workflow's gate job pairs it with its
-95-minute timeout and the `gate` line in .github/ci-job-budgets. The poll is every 20 seconds, and
-the run is judged after it completes, never before: a gate that waits on a run that may yet fail
-has decided nothing, which is why the refusal for a run the gate did not start stays a refusal.
+95-minute timeout and the 90-minute `gate` default in helpers/job_budget.py. The poll is every 20
+seconds, and the run is judged after it completes, never before: a gate that waits on a run that
+may yet fail has decided nothing, which is why the refusal for a run the gate did not start stays a
+refusal.
 """
 
 import argparse

@@ -27,8 +27,21 @@ reports Skipped on the group, because the plan, the shards and the verdict are g
 `pull_request`. The architect hold passes on an entry too, because a group carries no pull request
 to read, and #262 tracks both. The refold dispatch (`release-weekly.yml` with `refold: v<N>`) cuts a
 release's changelog pull request again from `main` as our app, and is no longer needed to bring a
-branch up to date. Never update a branch from the GitHub page: that adds a person's commit, and the
-pull request is disarmed.
+branch up to date. A dispatch also opens the fold when the newest release has none; a release whose
+fold did not appear dispatches that refold itself once the marker catches up, and a dispatch that
+says the marker has not caught up is dispatched again later. Never update a branch from the GitHub
+page: that adds a person's commit, and the pull request is disarmed.
+
+Two states are read, and they are named apart. Armed is auto-merge set. Queued is an entry in the
+base branch's merge queue, at a position. GitHub clears auto-merge when it enqueues a pull request,
+so a read of `auto_merge` alone calls every queued pull request unarmed, and a sweep that trusts it
+arms what the queue already holds: arming a queued pull request takes it out of the queue first.
+`arm.yml` asks for `mergeQueueEntry { position state }` beside the pull request, `decide` judges
+both, and `helpers/bot_pull_request.py state` answers `armed`, `queued` or `unarmed` for the jobs
+that act, with the position. A queued pull request is never armed again, whatever the verdict. A
+disarm names the state it found, and a queued entry leaves the queue through `dequeuePullRequest`;
+`--disable-auto` has nothing to turn off there. The review comment says what the pull request was
+when it was judged for the same reason.
 
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
@@ -39,8 +52,12 @@ without it a review fails naming the label.
 
 ## BUGS
 
-- `arm.yml` arms only when the repository allows exactly one merge method. A branch that requires
-  a merge queue takes no method, and nothing here handles one yet.
+- `arm.yml` arms only when the repository allows exactly one merge method. On a branch that requires
+  a merge queue the method is the queue's: GitHub ignores the one the command carries and adds the
+  pull request to the queue once its required checks pass, so the arm works there (measured on #284:
+  auto-merge enabled at 04:08 UTC, added to the queue at 04:37, merged at 04:55). A repository that
+  allowed several methods and required a queue would stop at the method check although the queue
+  would take the pull request; every repository here allows `merge` alone.
 - An arm outlives a push by anyone with write access. Between that push and the arm run that judges
   it, the pull request stays armed, and the required checks, which run again on every push, hold
   the merge.

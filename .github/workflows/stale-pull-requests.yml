@@ -147,7 +147,8 @@ jobs:
           operations-per-run: ${{ inputs.operations-per-run }}
           debug-only: ${{ inputs.dry-run }}
       # One fetch serves both rules below. GraphQL is what carries `mergeStateStatus`,
-      # `autoMergeRequest` and the check conclusions, which the REST list does not, and it reads
+      # `autoMergeRequest`, `mergeQueueEntry` and the check conclusions, which the REST list does
+      # not, and it reads
       # with the same GITHUB_TOKEN: `contents: read`, `issues: write` and `pull-requests: write`
       # still cover every call this job makes. `--paginate` walks the pages of first:100 open pull
       # requests, and `--slurp` keeps the pages as an array, which the helper flattens.
@@ -172,6 +173,7 @@ jobs:
                   mergeable
                   mergeStateStatus
                   autoMergeRequest { enabledAt }
+                  mergeQueueEntry { position state }
                   labels(first: 50) { nodes { name } }
                   updatedAt
                   commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 50) {

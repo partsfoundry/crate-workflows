@@ -2,7 +2,8 @@
 """Read one bot pull request and say whether it is ours to arm (name provisional).
 
     python3 helpers/bot_pull_request.py classify --repository OWNER/REPO --pull-request N [--bot-paths TEXT] [--github-output PATH]
-    python3 helpers/bot_pull_request.py decide --verdict WORD --head SHA --pull-request-json PATH [--event-head SHA] [--sender LOGIN] [--github-output PATH]
+    python3 helpers/bot_pull_request.py decide --verdict WORD --head SHA --pull-request-json PATH [--merge-queue-json PATH] [--event-head SHA] [--sender LOGIN] [--github-output PATH]
+    python3 helpers/bot_pull_request.py state --repository OWNER/REPO --pull-request N [--github-output PATH]
     python3 helpers/bot_pull_request.py --selftest
 
 `classify` needs GH_TOKEN in the environment (any token that reads the repository). `--bot-paths` is
@@ -49,7 +50,9 @@ not be armed):
 `decide` reads no token. `--verdict` is `arm`, `review` or `leave`; `--head` is the `head_sha` that
 `classify` printed. `--pull-request-json` is a file holding the answer of `GET
 /repos/<owner>/<repo>/pulls/<n>`, of which `decide` reads `user.login`, `labels[].name` and
-`auto_merge` (armed when it is not null). `--event-head` and `--sender` are the event's
+`auto_merge`. `--merge-queue-json` is a file holding the answer of the GraphQL query below, which
+carries `mergeQueueEntry { position state }`; a missing file means the caller asked nothing, so the
+pull request is judged on `auto_merge` alone. `--event-head` and `--sender` are the event's
 `pull_request.head.sha` and `sender.login`; the workflow leaves both out on a dry run of another
 pull request. The workflow passes `--sender` on `synchronize`, where `sender.login` is whoever
 pushed, and on `reopened` unless the author is Dependabot, since our apps never reopen a pull
@@ -57,6 +60,19 @@ request; it passes none on `opened`. Standard output is `action: <word>` (`arm`,
 or `none`), then `reason: <text>`; with `--github-output PATH`, `action=<word>` and `reason=<text>`
 are also appended to PATH. The exit code is 0 whatever the action, 1 when the JSON file cannot be
 read or lacks a field or the reason would hold a newline, 2 for bad usage.
+
+Two states are read, and they are named apart. `armed` is auto-merge set, `auto_merge` not null.
+`queued` is an entry in the base branch's merge queue, at a position. GitHub clears auto-merge when
+it enqueues a pull request, so `auto_merge` is null for every queued pull request and a reader that
+asks only that field calls a queued pull request unarmed: `--selftest` holds both states, and a
+pull request that is neither. `decide` treats either state as one that must not be armed again, and
+its reason names which one holds.
+
+`state` reads both over the network and prints `state: armed`, `state: queued` or `state: unarmed`,
+then, queued, `queue: position <n>, state <state>`. With `--github-output PATH` it appends
+`state=<word>` and `queue_position=<n>`, the position empty when the pull request is not queued, so
+that a shell can act on the state without reading prose. It needs GH_TOKEN, exits 1 when the pull
+request or its queue entry cannot be read, and 2 for bad usage.
 """
 
 import collections
@@ -90,6 +106,15 @@ DEPENDABOT_PATHS = ('Cargo.toml', 'Cargo.lock', '*/Cargo.toml', '*/Cargo.lock', 
 REVIEW_LABEL = 'dependency-review'
 GITHUB_API = 'https://api.github.com'  # the root every GitHub path is taken from
 CRATES_IO_API = 'https://crates.io/api/v1'  # the root every crates.io path is taken from
+# The queue entry is the second state: GitHub clears auto-merge when it enqueues a pull request, so
+# `auto_merge` alone reads every queued pull request as unarmed.
+MERGE_QUEUE_QUERY = '''query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      mergeQueueEntry { position state }
+    }
+  }
+}'''
 AGENT = 'partsfoundry-crate-workflows bot-pull-request (https://github.com/partsfoundry/crate-workflows)'  # crates.io asks for a contact
 
 
@@ -123,6 +148,20 @@ class HttpReader:
         url = CRATES_IO_API + path
         return self._parse(url, self._get(url, {'User-Agent': AGENT}))
 
+    def graphql(self, key, query, variables):
+        """The answer to QUERY, read at KEY when the selftest replaces this reader."""
+        headers = {
+            'Authorization': f'Bearer {self.token}',
+            'User-Agent': AGENT,
+            'Content-Type': 'application/json',
+        }
+        url = GITHUB_API + '/graphql'
+        body = json.dumps({'query': query, 'variables': variables}).encode('utf-8')
+        answer = self._parse(url, self._post(url, headers, body))
+        if answer.get('errors'):
+            raise ReadError(f'{key}: {answer["errors"]}')
+        return answer
+
     @staticmethod
     def _parse(url, body):
         try:
@@ -131,8 +170,15 @@ class HttpReader:
             raise ReadError(f'{url}: not JSON: {e}') from None
 
     @staticmethod
+    def _post(url, headers, body):
+        return HttpReader._read(urllib.request.Request(url, data=body, headers=headers), url)
+
+    @staticmethod
     def _get(url, headers):
-        request = urllib.request.Request(url, headers=headers)
+        return HttpReader._read(urllib.request.Request(url, headers=headers), url)
+
+    @staticmethod
+    def _read(request, url):
         reason = ''
         for attempt in (1, 2):
             try:
@@ -530,8 +576,28 @@ def classify(reader, repository, pull_request, bot_paths, owners):
     return 'leave', [('author', f'{author} is not a bot of ours')]
 
 
-def decide(verdict, head, author, labels, armed, event_head='', sender=''):
-    """(action, reason): what the arm workflow does with a verdict; the first rule that matches wins."""
+def state_word(armed, queue_position=None):
+    """`armed`, `queued` or `unarmed`, the one word a caller acts on."""
+    if queue_position is not None:
+        return 'queued'
+    return 'armed' if armed else 'unarmed'
+
+
+def state_phrase(armed, queue_position=None):
+    """The words for a state, the two named apart: `armed`, `queued at position N`, `not armed`."""
+    if queue_position is not None:
+        return f'queued at position {queue_position}'
+    return 'armed' if armed else 'not armed'
+
+
+def decide(verdict, head, author, labels, armed, event_head='', sender='', queue_position=None):
+    """(action, reason): what the arm workflow does with a verdict; the first rule that matches wins.
+
+    ARMED is auto-merge set. QUEUE_POSITION is the pull request's place in the merge queue, or None.
+    Either one means the pull request is already on its way to a merge, so neither is armed again.
+    """
+    state = state_phrase(armed, queue_position)
+    holds = armed or queue_position is not None
     if event_head and event_head != head:
         return 'none', f"the head is {head}, not this push's {event_head}; the run for that push decides"
     if author != DEPENDABOT and author not in OWN_APPS:
@@ -541,18 +607,22 @@ def decide(verdict, head, author, labels, armed, event_head='', sender=''):
         verdict = 'review' if author == DEPENDABOT else 'leave'
         why = f'the push was sent by {sender}, not {author}'
     if verdict == 'arm' and REVIEW_LABEL in labels:
-        if armed:
+        if holds:
             return 'disarm', why or (
-                f'{REVIEW_LABEL} is on: an armed pull request waits for the dependency review')
+                f'{REVIEW_LABEL} is on: a pull request that is {state} waits for the dependency '
+                f'review')
         return 'none', why or (
             f'{REVIEW_LABEL} is on: the dependency review arms it, or a person does')
+    if verdict == 'arm' and queue_position is not None:
+        return 'none', why or (f'the pull request is {state}, and the queue carries it; arming it '
+                              f'again would take it out of the queue')
     if verdict == 'arm':
         return 'arm', why or 'every change is ours'
     if verdict == 'review':
         return 'review', why or 'a change needs a dependency review'
-    if armed:
-        return 'disarm', why or 'this head is not ours to arm'
-    return 'none', why or 'this head is not ours to arm, and it is not armed'
+    if holds:
+        return 'disarm', why or f'this head is not ours to arm, and it is {state}'
+    return 'none', why or f'this head is not ours to arm, and it is {state}'
 
 
 def parse_bot_paths(text):
@@ -566,8 +636,45 @@ def write_outputs(path, verdict, head_sha):
         f.write(f'verdict={verdict}\nhead_sha={head_sha}\n')
 
 
-def read_decision_input(path):
-    """(author, labels, armed) from the file at path, the answer of the pull request endpoint."""
+def queue_entry_in(answer):
+    """The `mergeQueueEntry` of a GraphQL answer, with or without its `data` wrapper, or None."""
+    node = answer
+    for key in ('data', 'repository', 'pullRequest'):
+        if not isinstance(node, dict) or key not in node:
+            break
+        node = node[key]
+    if not isinstance(node, dict):
+        raise ValueError('the merge queue answer holds no pull request')
+    entry = node.get('mergeQueueEntry')
+    if entry is None:
+        return None
+    if not isinstance(entry, dict) or 'position' not in entry:
+        raise ValueError('the merge queue entry has no position')
+    try:
+        int(entry['position'])
+    except (TypeError, ValueError):
+        raise ValueError('the merge queue entry has a position that is not a number') from None
+    return entry
+
+
+def read_queue_file(path):
+    """The queue entry in the GraphQL answer at PATH, or None; a file that is absent reads as None."""
+    if not path:
+        return None
+    try:
+        with open(path) as f:
+            return queue_entry_in(json.load(f))
+    except (OSError, ValueError) as e:
+        raise ReadError(f'{path}: {e!r}')
+
+
+def read_decision_input(path, queue_path=''):
+    """(author, labels, armed, queue position) from the pull request answer, and the queue answer.
+
+    ARMED is auto-merge set. The queue position is the pull request's place in the merge queue, or
+    None: GitHub clears auto-merge when it enqueues one, so the second read is what keeps a queued
+    pull request from reading as unarmed.
+    """
     try:
         with open(path) as f:
             answer = json.load(f)
@@ -576,14 +683,15 @@ def read_decision_input(path):
         armed = answer['auto_merge'] is not None
     except (OSError, ValueError, KeyError, TypeError) as e:
         raise ReadError(f'{path}: {e!r}')
-    return author, labels, armed
+    entry = read_queue_file(queue_path)
+    return author, labels, armed, None if entry is None else int(entry['position'])
 
 
 def main_decide(argv):
     options = {}
     rest = argv[2:]
-    names = ('--verdict', '--head', '--pull-request-json', '--event-head', '--sender',
-             '--github-output')
+    names = ('--verdict', '--head', '--pull-request-json', '--merge-queue-json', '--event-head',
+             '--sender', '--github-output')
     while rest:
         if len(rest) < 2 or rest[0] not in names or rest[0] in options:
             print(__doc__, file=sys.stderr)
@@ -595,12 +703,14 @@ def main_decide(argv):
         print(__doc__, file=sys.stderr)
         return 2
     try:
-        author, labels, armed = read_decision_input(options['--pull-request-json'])
+        author, labels, armed, queue_position = read_decision_input(
+            options['--pull-request-json'], options.get('--merge-queue-json', ''))
     except ReadError as e:
         print(f'bot_pull_request: {e}', file=sys.stderr)
         return 1
     action, reason = decide(options['--verdict'], options['--head'], author, labels, armed,
-                            options.get('--event-head', ''), options.get('--sender', ''))
+                            options.get('--event-head', ''), options.get('--sender', ''),
+                            queue_position)
     if '\n' in reason:
         print('bot_pull_request: the reason holds a newline', file=sys.stderr)
         return 1
@@ -612,12 +722,80 @@ def main_decide(argv):
     return 0
 
 
+def merge_queue_key(repository, number):
+    """The key a replaced reader answers a queue read at; one answer per pull request."""
+    return f'/graphql/{repository}/{number}'
+
+
+def read_queue_entry(reader, repository, number):
+    """(position, state) of the pull request's merge queue entry, or None when it has none."""
+    owner, _, name = repository.partition('/')
+    key = merge_queue_key(repository, number)
+    answer = reader.graphql(key, MERGE_QUEUE_QUERY,
+                            {'owner': owner, 'name': name, 'number': int(number)})
+    try:
+        entry = queue_entry_in(answer)
+    except ValueError as e:
+        raise ReadError(f'{repository}#{number}: {e}') from None
+    return None if entry is None else (int(entry['position']), str(entry.get('state') or ''))
+
+
+def read_state(reader, repository, number):
+    """(armed, queue entry or None): auto-merge set, or the pull request's place in the queue."""
+    pull = reader.github(f'/repos/{repository}/pulls/{number}')
+    try:
+        armed = pull['auto_merge'] is not None
+    except (KeyError, TypeError):
+        raise ReadError(f'{repository}#{number}: the pull request has no auto_merge field') \
+            from None
+    return armed, read_queue_entry(reader, repository, number)
+
+
+def main_state(argv, environ=None):
+    environ = os.environ if environ is None else environ
+    options = {}
+    rest = argv[2:]
+    names = ('--repository', '--pull-request', '--github-output')
+    while rest:
+        if len(rest) < 2 or rest[0] not in names or rest[0] in options:
+            print(__doc__, file=sys.stderr)
+            return 2
+        options[rest[0]] = rest[1]
+        rest = rest[2:]
+    repository = options.get('--repository', '')
+    number = options.get('--pull-request', '')
+    if '/' not in repository or not number.isdigit():
+        print(__doc__, file=sys.stderr)
+        return 2
+    token = environ.get('GH_TOKEN', '')
+    if not token:
+        print('GH_TOKEN is empty: state reads the pull request through the GitHub API',
+              file=sys.stderr)
+        return 2
+    try:
+        armed, entry = read_state(HttpReader(token), repository, int(number))
+    except ReadError as e:
+        print(f'bot_pull_request: {e}', file=sys.stderr)
+        return 1
+    position = None if entry is None else entry[0]
+    print(f'state: {state_word(armed, position)}')
+    if entry is not None:
+        print(f'queue: position {entry[0]}, state {entry[1]}')
+    if '--github-output' in options:
+        with open(options['--github-output'], 'a') as f:
+            f.write(f'state={state_word(armed, position)}\n')
+            f.write(f'queue_position={"" if position is None else position}\n')
+    return 0
+
+
 def main(argv, environ=None):
     environ = os.environ if environ is None else environ
     if argv[1:] == ['--selftest']:
         return selftest()
     if len(argv) >= 2 and argv[1] == 'decide':
         return main_decide(argv)
+    if len(argv) >= 2 and argv[1] == 'state':
+        return main_state(argv, environ)
     if len(argv) < 2 or argv[1] != 'classify':
         print(__doc__, file=sys.stderr)
         return 2
@@ -686,6 +864,10 @@ class FixtureReader:
 
     def github(self, path, raw=False):
         return self._answer(self.github_answers, path)
+
+    def graphql(self, key, query, variables):
+        """A GraphQL answer, keyed like a path: one per pull request the selftest reads."""
+        return self._answer(self.github_answers, key)
 
     def crates_io(self, path):
         return self._answer(self.crates_io_answers, path)
@@ -1037,11 +1219,53 @@ def selftest():
         ('decide, leave, not armed', ('leave', H, OURS, [], False, H, OURS), 'none',
          'and it is not armed'),
         ('decide, a dry run', ('arm', H, OURS, [], False), 'arm', 'every change is ours'),
+        # The second state: a queued pull request is not armed again, and a disarm names it.
+        ('decide, queued, every change is ours',
+         ('arm', H, OURS, [], False, H, OURS, 3), 'none', 'queued at position 3'),
+        ('decide, queued, the review label on',
+         ('arm', H, DEP, [REVIEW_LABEL], False, H, DEP, 2), 'disarm', 'queued at position 2'),
+        ('decide, queued, leave', ('leave', H, OURS, [], False, H, OURS, 4), 'disarm',
+         'and it is queued at position 4'),
+        ('decide, queued, review', ('review', H, DEP, [], False, H, DEP, 5), 'review',
+         'a change needs a dependency review'),
     ]
     for label, arguments, action, text in decide_cases:
         got_action, got_reason = decide(*arguments)
         if got_action != action or text not in got_reason:
             fail(label, f'expected {action} with {text!r}, got {got_action}: {got_reason}')
+        checked += 1
+    # The armedness read, three ways: auto-merge set with no queue entry, auto-merge null with a
+    # queue entry, and neither. GitHub clears auto-merge on enqueue, so the middle case is the one
+    # that a read of `auto_merge` alone calls unarmed.
+    pull_path = '/repos/o/r/pulls/1'
+    queue_path_key = merge_queue_key('o/r', 1)
+    unarmed_pull = {'user': {'login': DEP}, 'labels': [], 'auto_merge': None}
+    armed_pull = dict(unarmed_pull, auto_merge={'enabled_at': '2026-12-15T04:00:00Z'})
+    queued_answer = {'data': {'repository': {'pullRequest': {
+        'mergeQueueEntry': {'position': 2, 'state': 'QUEUED'}}}}}
+    no_entry_answer = {'data': {'repository': {'pullRequest': {'mergeQueueEntry': None}}}}
+    for label, pull, queue_answer, word, position in (
+            ('state, auto_merge set and no queue entry', armed_pull, no_entry_answer, 'armed',
+             None),
+            ('state, auto_merge null and a queue entry', unarmed_pull, queued_answer, 'queued', 2),
+            ('state, neither', unarmed_pull, no_entry_answer, 'unarmed', None)):
+        reader = FixtureReader({pull_path: pull, queue_path_key: queue_answer}, {})
+        try:
+            got_armed, entry = read_state(reader, 'o/r', 1)
+        except ReadError as e:
+            fail(label, f'unexpected ReadError: {e}')
+        got_word = state_word(got_armed, None if entry is None else entry[0])
+        if got_word != word:
+            fail(label, f'expected {word}, got {got_word}')
+        if (None if entry is None else entry[0]) != position:
+            fail(label, f'expected queue position {position}, got {entry}')
+        checked += 1
+    for label, got, want in (
+            ('state phrase, armed', state_phrase(True), 'armed'),
+            ('state phrase, queued', state_phrase(False, 2), 'queued at position 2'),
+            ('state phrase, unarmed', state_phrase(False), 'not armed')):
+        if got != want:
+            fail(label, f'expected {want!r}, got {got!r}')
         checked += 1
     with tempfile.TemporaryDirectory() as d:
         pull_json = os.path.join(d, 'pull.json')
@@ -1081,6 +1305,35 @@ def selftest():
                 or os.path.exists(out2)):
             fail('decide, a reason with a newline',
                  f'expected exit 1, the newline error and no output file, got {code}')
+        checked += 1
+        # The workflow's own shape: the pull request answer says auto_merge null, and the queue
+        # answer says there is an entry at position 2.
+        queue_json = os.path.join(d, 'queue.json')
+        out3 = os.path.join(d, 'output3')
+        with open(queue_json, 'w') as f:
+            json.dump(queued_answer, f)
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
+                         '--pull-request-json', pull2_json, '--merge-queue-json', queue_json,
+                         '--github-output', out3])
+        with open(out3) as f:
+            got = f.read()
+        if code != 0 or got != ('action=none\nreason=the pull request is queued at position 2, '
+                                'and the queue carries it; arming it again would take it out of '
+                                'the queue\n'):
+            fail('decide, a queued pull request on the command line',
+                 f'exit {code}, output {got!r}')
+        checked += 1
+        with open(queue_json, 'w') as f:
+            f.write('{"data": {"repository": {"pullRequest": {"mergeQueueEntry": {"state": '
+                    '"QUEUED"}}}}}')
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+                io.StringIO()) as err:
+            code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
+                         '--pull-request-json', pull2_json, '--merge-queue-json', queue_json])
+        if code != 1 or 'has no position' not in err.getvalue():
+            fail('decide, a queue entry without a position',
+                 f'expected exit 1 naming the position, got {code}: {err.getvalue()!r}')
         checked += 1
     print(f'bot_pull_request selftest: {checked} cases passed')
     return 0

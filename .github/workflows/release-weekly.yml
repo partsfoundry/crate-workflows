@@ -14,10 +14,17 @@
 #
 # A dispatch naming `refold` tags nothing. It cuts the open changelog pull request of that release,
 # which must be the newest, again from the newest main as the app, and force-pushes it;
-# arm-this-repository.yml judges the push and arms it again. The merge queue builds an entry on the
+# arm-this-repository.yml judges the push and arms it again. It also opens the fold when the newest
+# release has none: `refold-check` answers `open-fold` when main carries no `## v<N>` heading and
+# the released entries would change it. The merge queue builds an entry on the
 # current main, so a behind pull request no longer needs this to merge; the dispatch rewrites the
 # pull request as the app's own commit, which arm-this-repository.yml trusts, and a person's update
 # from the GitHub page still adds a commit that is not the app's, which arm.yml disarms.
+#
+# A release whose fold did not appear, because `releases/latest` still named the older release
+# after the open step's retry, waits a second minute for the marker in `wait for the missing fold`;
+# when `refold-check` then answers `open-fold`, the release job dispatches this workflow with
+# `refold: v<N>` on its own token, and that run opens the fold.
 
 name: release weekly
 
@@ -28,7 +35,7 @@ on:
   workflow_dispatch:
     inputs:
       refold:
-        description: 'Tag nothing; cut the changelog pull request of this release (v<N>, the newest) again from main'
+        description: 'Tag nothing; cut the changelog pull request of this release (v<N>, the newest) again from main, or open it when the release has no fold'
         type: string
         required: false
         default: ''
@@ -53,6 +60,8 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      pull-requests: read
+      actions: write
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -123,12 +132,26 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$SHA"
           echo "created refs/tags/$TAG at $SHA"
           gh api "repos/$GITHUB_REPOSITORY/contents/CHANGELOG.md?ref=$SHA" -H 'Accept: application/vnd.github.raw' > released-changelog.md
+          # The fragments this release ships, read at the released commit: the job holds main's
+          # checkout, and a fragment merged after $SHA must not appear in this release's notes. A
+          # commit whose tree has no changelog.d/ answers 404, and the notes are the Unreleased
+          # entries alone, as they were before fragments existed.
+          mkdir -p released-fragments
+          if names="$(gh api "repos/$GITHUB_REPOSITORY/contents/changelog.d?ref=$SHA" \
+            --jq '.[] | select(.type == "file") | .name' 2>/dev/null)"; then
+            for name in $names; do
+              case "$name" in
+              *.md) gh api "repos/$GITHUB_REPOSITORY/contents/changelog.d/$name?ref=$SHA" \
+                      -H 'Accept: application/vnd.github.raw' > "released-fragments/$name" ;;
+              esac
+            done
+          fi
           {
             echo "The weekly release: the newest main commit with a green selftest since $PREVIOUS, $SHA."
             echo
-            echo "What changed since $PREVIOUS (the \`## Unreleased\` section of \`CHANGELOG.md\` at this commit; a pull request folds it under the \`## $TAG\` heading):"
+            echo "What changed since $PREVIOUS (the \`changelog.d/\` fragments and the \`## Unreleased\` section of \`CHANGELOG.md\` at this commit; a pull request folds them under the \`## $TAG\` heading):"
             echo
-            python3 helpers/changelog_fold.py notes released-changelog.md
+            python3 helpers/changelog_fold.py notes released-changelog.md --released-fragments released-fragments
             echo
             echo "Dependabot opens each crate's bump once a week, and the lag check allows that week: bump the pin with the Dependabot pull request. Supersedes $PREVIOUS."
           } > notes.md
@@ -143,6 +166,7 @@ jobs:
       # is still open is stale, since this fold carries what it moved, so the new one replaces it:
       # each is closed with a comment naming this tag, and its branch is deleted.
       - name: open the changelog pull request
+        id: open
         if: steps.choose.outputs.tag != ''
         run: |
           for try in 1 2 3 4 5 6; do
@@ -153,17 +177,51 @@ jobs:
               *) exit 0 ;;
             esac
           done
-          echo "::error::releases/latest still names an older release a minute after $TAG was created; no changelog pull request was opened, and a refold dispatch cannot open one (#244)."
+          echo "::error::releases/latest still names an older release a minute after $TAG was created; no changelog pull request was opened. The next step waits a second minute and dispatches a refold if the marker catches up (#244)."
           exit 1
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          TAG: ${{ steps.choose.outputs.tag }}
+      - name: wait for the missing fold
+        id: fold
+        if: failure() && steps.open.outcome == 'failure'
+        run: |
+          set -e
+          for try in 1 2 3 4 5 6; do
+            out="$(sh helpers/changelog-pull-request.sh refold-check "$TAG")"
+            printf '%s\n' "$out"
+            case "$out" in
+              open-fold)
+                echo "missing_fold=1" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              'skip: releases/latest still names '*)
+                [ "$try" = 6 ] || sleep 10
+                ;;
+              *)
+                exit 0
+                ;;
+            esac
+          done
+          echo "::warning::releases/latest still does not name $TAG; no refold was dispatched"
+          exit 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.choose.outputs.tag }}
+      - name: dispatch the refold
+        if: failure() && steps.fold.outputs.missing_fold != ''
+        run: |
+          gh workflow run release-weekly.yml --ref main -f "refold=$TAG"
+          echo "The dispatched refold run prints the fold it opened, or the marker it skipped on, in its own output." >> "$GITHUB_STEP_SUMMARY"
+        env:
+          GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.choose.outputs.tag }}
       - name: budget
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
   refold:
-    name: cut the changelog pull request again from main
+    name: cut or open the changelog pull request from main
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: ${{ github.ref == 'refs/heads/main' && inputs.refold != '' }}
@@ -186,14 +244,24 @@ jobs:
           out="$(sh helpers/changelog-pull-request.sh refold-check "$REFOLD")"
           echo "$out"
           case "$out" in
-            refold\ *) echo "number=${out#refold }" >> "$GITHUB_OUTPUT" ;;
-            *) echo "number=" >> "$GITHUB_OUTPUT" ;;
+            refold\ *)
+              echo "number=${out#refold }" >> "$GITHUB_OUTPUT"
+              echo "missing_fold=" >> "$GITHUB_OUTPUT"
+              ;;
+            open-fold)
+              echo "number=" >> "$GITHUB_OUTPUT"
+              echo "missing_fold=1" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "number=" >> "$GITHUB_OUTPUT"
+              echo "missing_fold=" >> "$GITHUB_OUTPUT"
+              ;;
           esac
         env:
           GH_TOKEN: ${{ github.token }}
           REFOLD: ${{ inputs.refold }}
       - name: the app credentials exist
-        if: steps.check.outputs.number != ''
+        if: steps.check.outputs.number != '' || steps.check.outputs.missing_fold != ''
         run: |
           missing=""
           [ -n "$APP_ID" ] || missing="$missing NIFE_SMELTER_APP_ID"
@@ -208,7 +276,7 @@ jobs:
           APP_ID: ${{ secrets.NIFE_SMELTER_APP_ID }}
           APP_KEY: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
       - name: mint the release app's installation token
-        if: steps.check.outputs.number != ''
+        if: steps.check.outputs.number != '' || steps.check.outputs.missing_fold != ''
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -216,8 +284,8 @@ jobs:
           private-key: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - name: cut the pull request again from main
-        if: steps.check.outputs.number != ''
+      - name: cut or open the pull request from main
+        if: steps.check.outputs.number != '' || steps.check.outputs.missing_fold != ''
         run: sh helpers/changelog-pull-request.sh open "$REFOLD"
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
