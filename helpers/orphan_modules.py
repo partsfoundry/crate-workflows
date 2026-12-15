@@ -1,53 +1,99 @@
 #!/usr/bin/env python3
-"""Every Rust file of a crate sits in a module tree (nife's orphan-file rule).
+"""Every Rust file git tracks under a root sits in a module tree (nife's orphan-file rule).
 
-    python3 orphan_modules.py [--exemptions FILE] [--src DIR]...
+    python3 orphan_modules.py [--root DIR] [--exemptions FILE] [--selftest]
 
-Roots are `lib.rs`, `main.rs`, `src/bin/*.rs`, `src/bin/*/main.rs`, `build.rs`, `*.rs` and
-`*/main.rs` under `tests/`, `benches/` and `examples/`, the `path` of `[lib]` and of every `[[bin]]`,
-`[[test]]`, `[[example]]` and `[[bench]]` in `Cargo.toml`, and every `#[path = "..."]` a module
-declaration names. `mod foo;` resolves the way rustc resolves it: to `foo.rs` or `foo/mod.rs` beside
-a crate root or a `mod.rs`, and inside a directory named for the declaring file
-otherwise (`a.rs` declares `a/b.rs`). An `include!`, `include_str!` or
-`include_bytes!` whose argument is a `.rs` file reaches that file, resolved from the directory of
-the file that writes it. Comments and string literals name no module, apart from that include
-argument. A `.rs` file that nothing reaches is reported: dead on arrival, a second binary pretending
-to be a module, a test helper no test declares, or a file nothing includes, and each reading
-deserves a pull request comment.
+The judged set is the list git gives: `--root DIR` (default `.`) names the directory whose tracked
+`.rs` files are judged, and it is the directory git is read from, so `git ls-files` there lists that
+subtree and no other. Each file is judged against the nearest `Cargo.toml` above it that declares a
+`[package]`, at any depth, so a fuzz target under `fuzz/` is judged on `fuzz/Cargo.toml` and a tool
+crate under `tools/widget/` on `tools/widget/Cargo.toml`. A file under no such manifest is out of
+scope: it is not a failure, and the run prints one notice for it and says the count in its success
+line. A manifest with no `[package]` is a virtual workspace manifest, so it scopes nothing and roots
+nothing.
 
-Every `.rs` file at the crate root, under `src/`, and under `tests/`, `benches/` and `examples/` is
-judged, so the root-level files a `mod` in `build.rs` declares sit in the same tree. A directory
-under `tests/`, `benches/` or `examples/` that carries its own `Cargo.toml` is a crate of its own,
-at any depth, and this run judges it as one: its files are judged against its own roots, its own
-`tests/`, `benches/` and `examples/` root the way the outer crate's do, and the `path` of a Cargo
-target in any manifest is a root wherever it names a file. A file is reached when any of those
-roots reaches it and is reported once.
+Roots keep the form #247 established: `src/lib.rs`, `src/main.rs`, `build.rs`, `src/bin/*.rs`,
+`src/bin/*/main.rs`, `*.rs` and `*/main.rs` under `tests/`, `benches/` and `examples/`, the `path`
+of `[lib]`, `[[bin]]`, `[[test]]`, `[[example]]` and `[[bench]]`, `#[path = "..."]` a module
+declaration names, and `include!`, `include_str!` or `include_bytes!` of a `.rs` file. `mod foo;`
+resolves the way rustc resolves it: to `foo.rs` or `foo/mod.rs` beside a crate root or a `mod.rs`,
+and inside a directory named for the declaring file otherwise (`a.rs` declares `a/b.rs`). Roots and
+every edge target are held to the tracked set, so an untracked file is never judged and never makes
+another file live. Roots are gathered from every package manifest in scope, so an outer `[[test]]`
+path or `#[path]` that names a file inside a nested package still roots it, and a file is named once
+however many roots reach it.
 
 A repository that carries code another project owns, such as a vendored allocator, keeps that code
 as written so its fixes go upstream, and lists each orphan in `--exemptions FILE`, one
-`<path> <reason>` per line with the path from the repository root (`exemptions_file.py` reads it).
-An entry that matches no orphan in the run fails, so the list can only shrink; a missing file
-exempts nothing, and a broken entry exits 2. Code the repository owns has no such way out.
+`<path> <reason>` per line (`exemptions_file.py` reads it). The path is written from the working
+directory, which is also the base the run writes every finding and every out-of-scope notice from,
+so the two ends of the comparison agree: an entry for a crate in a subdirectory reads
+`first_crate/src/x.rs`, and an entry for a repository-root crate keeps `src/x.rs`. An entry that
+answers no finding fails, so the list can only shrink; a missing file exempts nothing, and a broken
+entry exits 2. Code the repository owns has no such way out.
 
 The parser reads declarations and literal include arguments only, so it has blind spots. A `mod` a
 macro expansion declares reaches nothing here, and a file that only such a declaration names reads
-as an orphan. A `.rs` file outside the crate root, `src/`, `tests/`, `benches/` and `examples/`
-stays unjudged (partsfoundry/crate-workflows#249), and a file no `Cargo.toml` encloses, such as one
-a bare `rustc` compiles, is out of scope. An `include!`, `include_str!` or `include_bytes!` whose
-argument is built at compile time rather than written as a string literal names no target, so a file
-it reaches reads as an orphan.
+as an orphan. A file outside the tracked set is never judged: an untracked file, a generated file
+and a file on disk that git does not track all sit outside the verdict. An `include!`,
+`include_str!` or `include_bytes!` whose argument is built at compile time rather than written as a
+string literal names no target, so a file it reaches reads as an orphan. A tracked file that is
+missing from disk is skipped, as nife's helper skips it.
 """
 
+import contextlib
+import io
 import os
+import posixpath
+import subprocess
 import sys
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import exemptions_file  # noqa: E402
 import rust_names  # noqa: E402
+
+USAGE = "pass --root <the directory holding the crate's Cargo.toml>"
+
+
+class ManifestError(Exception):
+    """A tracked `Cargo.toml` that does not parse; a fault, not a finding."""
+
+    def __init__(self, path):
+        super().__init__(path)
+        self.path = path
+
+
+def norm(path):
+    """A path as the run compares it: posix separators, `./` and doubled slashes dropped."""
+    return exemptions_file.normal_path(posixpath.normpath(str(path)))
+
+
+def report_path(path):
+    """`path` as the run writes it: relative to the working directory, normalized."""
+    return exemptions_file.normal_path(os.path.relpath(os.path.abspath(str(path))))
+
+
+def git(*args):
+    return subprocess.run(('git',) + args, capture_output=True, text=True)
+
+
+def inside_work_tree(root):
+    """Whether `root` sits inside a git work tree; a bare repository answers false."""
+    done = git('-C', str(root), 'rev-parse', '--is-inside-work-tree')
+    return done.returncode == 0 and done.stdout.strip() == 'true'
+
+
+def tracked(root):
+    """The paths git tracks under `root`, relative to it. The index is enough, so a shallow
+    checkout is enough and no history is read."""
+    done = git('-C', str(root), 'ls-files', '-z')
+    if done.returncode != 0:
+        return []
+    return [name for name in done.stdout.split('\0') if name]
 
 
 def module_declarations(text):
@@ -123,166 +169,195 @@ def children_dir(f, is_root):
     return f.parent / f.stem
 
 
-def packages(root):
-    """`root` and every directory under its tests/, benches/ or examples/ that carries its own
-    Cargo.toml, at any depth. Cargo builds each of those as a package of its own, so each is a
-    crate this run judges in its own right, its sources included and its subdirectories walked for
-    a deeper one. A directory with no Cargo.toml stays part of the crate above it, `*/main.rs`
-    included."""
-    found = [root.resolve()]
-    for sub in ('tests', 'benches', 'examples'):
-        d = root / sub
-        if not d.is_dir():
-            continue
-        for dirpath, _, filenames in os.walk(d):
-            if 'Cargo.toml' in filenames:
-                found.append(Path(dirpath).resolve())
-    return found
+def survey(root):
+    """`({manifest directory: manifest data}, {tracked .rs path: its Path})` for the files git
+    tracks under `root`. A manifest is every tracked path whose basename is `Cargo.toml`, at any
+    depth; one that declares no `[package]` is a virtual workspace manifest and scopes nothing. A
+    manifest that does not parse raises `ManifestError`. Every key is written from the working
+    directory, which is the one base the finding line, the out-of-scope notice and the exemption
+    key share."""
+    manifests, files = {}, {}
+    for name in tracked(root):
+        source = Path(root) / name
+        if PurePosixPath(name).name == 'Cargo.toml':
+            try:
+                data = tomllib.loads(source.read_text(encoding='utf-8'))
+            except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+                raise ManifestError(report_path(source))
+            if isinstance(data.get('package'), dict):
+                manifests[report_path(source.parent)] = data
+        elif name.endswith('.rs'):
+            files[report_path(source)] = source
+    return manifests, files
 
 
-def roots(root):
-    """The roots of one crate: lib.rs, main.rs, build.rs, src/bin/*.rs, src/bin/*/main.rs, `*.rs`
-    and `*/main.rs` under tests/, benches/ and examples/, and the `path` of every Cargo target that
-    names a file. `root` may be a nested package, so its own tests, benches and examples root the
-    same way. A target path is kept even when it names a file inside a nested package: it is a root
-    of the crate whose manifest names it, and the file is judged once in this run either way."""
-    found = []
-    for name in ('lib.rs', 'main.rs'):
-        p = root / 'src' / name
-        if p.is_file():
-            found.append(p)
-    if (root / 'build.rs').is_file():
-        found.append(root / 'build.rs')
-    bindir = root / 'src' / 'bin'
-    if bindir.is_dir():
-        found.extend(sorted(bindir.glob('*.rs')))
-        found.extend(sorted(bindir.glob('*/main.rs')))
-    for sub in ('tests', 'benches', 'examples'):
-        d = root / sub
-        if d.is_dir():
-            found.extend(sorted(d.glob('*.rs')))
-            found.extend(sorted(d.glob('*/main.rs')))
-    manifest = root / 'Cargo.toml'
-    if manifest.is_file():
-        data = tomllib.loads(manifest.read_text(encoding='utf-8'))
-        targets = [data.get('lib') or {}]
-        for kind in ('bin', 'test', 'example', 'bench'):
-            targets.extend(data.get(kind) or [])
-        found.extend(root / t['path'] for t in targets if isinstance(t, dict) and t.get('path'))
-    return [p.resolve() for p in found if p.is_file()]
+def nearest(path, manifest_dirs):
+    """The manifest directory that encloses `path` with the longest prefix, or None when no
+    manifest does. The nearest manifest is the one a file is judged against, so a nested package
+    keeps its own verdict."""
+    parts = PurePosixPath(path).parts
+    best = None
+    for directory in manifest_dirs:
+        dparts = PurePosixPath(directory).parts
+        if parts[:len(dparts)] == dparts and (best is None or len(dparts) > len(best[1])):
+            best = (directory, dparts)
+    return best[0] if best else None
 
 
-def judged(root):
-    """Every .rs file the check reports on: the crate root's own .rs files (build.rs and the helpers
-    its `mod` declarations name live there), and everything under src/, tests/, benches/ and
-    examples/, a nested package's files included, since this run judges that package as a crate in
-    its own right. Each file appears once, however many crates reach it."""
-    found = sorted(root.glob('*.rs'))
-    for sub in ('src', 'tests', 'benches', 'examples'):
-        d = root / sub
-        if d.is_dir():
-            found.extend(sorted(d.rglob('*.rs')))
-    return [p for p in found if p.is_file()]
+def roots(directory, manifest, files):
+    """The roots of one package, held to the tracked set: `src/lib.rs`, `src/main.rs`, `build.rs`,
+    `src/bin/*.rs`, `src/bin/*/main.rs`, `*.rs` and `*/main.rs` under tests/, benches/ and
+    examples/, and the `path` of every Cargo target in the manifest. A target path is kept even
+    when it names a file inside a nested package: it is a root of the manifest that names it, and
+    the file is judged once in this run either way."""
+    base = PurePosixPath(directory)
+    found = [norm(base / name) for name in ('src/lib.rs', 'src/main.rs', 'build.rs')]
+    for path in files:
+        p = PurePosixPath(path)
+        for name in ('src/bin', 'tests', 'benches', 'examples'):
+            sub = base / name
+            if p.parent == sub:
+                found.append(path)
+            elif p.parent.parent == sub and p.name == 'main.rs':
+                found.append(path)
+    targets = [manifest.get('lib') or {}]
+    for kind in ('bin', 'test', 'example', 'bench'):
+        targets.extend(manifest.get(kind) or [])
+    for item in targets:
+        if isinstance(item, dict) and item.get('path'):
+            found.append(norm(base / item['path']))
+    return [path for path in found if path in files]
 
 
-def declared(root):
-    """The set of .rs files reachable from the roots of every crate in the run: `root` itself and
-    each nested package under its tests/, benches/ or examples/, at any depth."""
+def declared(root, files, rootset):
+    """The tracked `.rs` files the roots reach: every root, every `mod` declaration and every
+    include of a `.rs` file, resolved the way rustc resolves them. An edge to a path outside the
+    tracked set reaches nothing, so an untracked file cannot root anything and cannot make another
+    file live."""
     seen = set()
-    top = set()
-    for package in packages(root):
-        top |= set(roots(package))
-    crate_roots = set(top)
-    queue = list(top)
+    queue = list(rootset)
+    crate_roots = set(rootset)
     while queue:
-        f = queue.pop()
-        if f in seen or not f.is_file():
+        name = queue.pop()
+        if name in seen or name not in files:
             continue
-        seen.add(f)
-        base = children_dir(f, f in crate_roots)
-        text = f.read_text(encoding='utf-8', errors='replace')
+        seen.add(name)
+        f = PurePosixPath(name)
+        text = files[name].read_text(encoding='utf-8', errors='replace')
         for target in include_targets(text):
-            included = (f.parent / target).resolve()
+            included = norm(f.parent / target)
             crate_roots.add(included)
             queue.append(included)
-        for name, path, inline in module_declarations(text):
+        base = children_dir(f, name in crate_roots)
+        for mod_name, path, inline in module_declarations(text):
             if path:
-                queue.append((f.parent.joinpath(*inline, path)).resolve())
+                queue.append(norm(f.parent.joinpath(*inline, path)))
                 continue
             here = base.joinpath(*inline)
-            plain = here / (name + '.rs')
-            queue.append((plain if plain.is_file() else here / name / 'mod.rs').resolve())
+            plain = norm(here / (mod_name + '.rs'))
+            queue.append(plain if plain in files else norm(here / mod_name / 'mod.rs'))
     return seen
 
 
-def orphans(root):
-    """The .rs files under `judged(root)` that no root reaches, in path order."""
-    reach = declared(root)
-    return [p for p in judged(root) if p.resolve() not in reach]
+def refusal(token):
+    """The refusal of an argument that is not `--root` or `--exemptions`. `--src` judges whatever
+    is on disk, which is the rule this check replaced, so it names its replacement rather than
+    keeping two file-set rules alive."""
+    if token == '--src':
+        return f'orphan_modules: --src is gone; {USAGE} (#249)'
+    return f'orphan_modules: {token} is not an argument; {USAGE} (#249)'
 
 
 def main(argv):
-    srcs = []
+    root = Path('.')
     exemptions = None
     args = argv[1:]
     i = 0
     while i < len(args):
-        if args[i] == '--selftest':
+        arg = args[i]
+        if arg == '--selftest':
             return selftest()
-        if args[i] == '--src':
-            srcs.append(Path(args[i + 1])); i += 2
-        elif args[i] == '--exemptions':
-            exemptions = args[i + 1]; i += 2
-        else:
-            srcs.append(Path(args[i])); i += 1
-    if not srcs:
-        srcs = [Path('.')]
+        if arg in ('--root', '--exemptions'):
+            if i + 1 >= len(args):
+                print(f'orphan_modules: {arg} wants a value; {USAGE} (#249)', file=sys.stderr)
+                return 2
+            if arg == '--root':
+                root = Path(args[i + 1])
+            else:
+                exemptions = args[i + 1]
+            i += 2
+            continue
+        print(refusal(arg), file=sys.stderr)
+        return 2
+
+    if not inside_work_tree(root):
+        print(f'orphan_modules: {root} is not inside a git work tree; this check judges the files '
+              'git tracks (#249)', file=sys.stderr)
+        return 2
+    try:
+        manifests, files = survey(root)
+    except ManifestError as bad:
+        print(f'orphan_modules: {bad.path} does not parse as a manifest; a repository whose '
+              'Cargo.toml does not parse is a fault (#249)', file=sys.stderr)
+        return 2
+
     entries, errors = exemptions_file.load(exemptions, ('path',))
-    for e in errors:
-        print(f'orphan_modules: {e}', file=sys.stderr)
+    for error in errors:
+        print(f'orphan_modules: {error}', file=sys.stderr)
     if errors:
         return 2
+
     name = Path(exemptions).name if exemptions else 'orphan-modules-exemptions'
+    dirs = sorted(manifests)
+    outside = [path for path in sorted(files) if nearest(path, dirs) is None]
+    present = {path for path, source in files.items() if source.is_file()}
+    judged = [path for path in sorted(present) if nearest(path, dirs) is not None]
+    rootset = set()
+    for directory, manifest in manifests.items():
+        rootset |= set(roots(directory, manifest, files))
+    reach = declared(root, files, rootset)
+
     bad = False
-    findings = []
-    judged_paths = set()
-    for root in srcs:
-        if not (root / 'Cargo.toml').is_file():
-            print(f'orphan_modules: no Cargo.toml in {root}', file=sys.stderr)
-            bad = True
-            continue
-        judged_paths.update(exemptions_file.normal_path(str(p)) for p in judged(root))
-        findings.extend(orphans(root))
+    for path in outside:
+        print(f'==> orphan modules: {path} is under no Cargo.toml that declares a package '
+              '(out of scope)')
     used = set()
-    for p in findings:
-        key = (exemptions_file.normal_path(str(p)),)
+    for path in judged:
+        if path in reach:
+            continue
+        key = (path,)
         if key in entries:
             used.add(key)
-            print(f'==> orphan modules: {key[0]} is exempt ({name}:{entries[key]["line"]})')
+            print(f'==> orphan modules: {path} is exempt ({name}:{entries[key]["line"]})')
         else:
-            print(f'orphan_modules: {p} is in no module tree', file=sys.stderr)
+            print(f'orphan_modules: {path} is in no module tree', file=sys.stderr)
             bad = True
     for key, entry in entries.items():
-        if key not in used:
-            # Say why the entry found nothing: a file this run judges and a root reaches is in a
-            # module tree; a file it does not judge is outside the directories the rule reads, and a
-            # nested package's own files are judged, so they land in the first two cases.
-            if key[0] in judged_paths:
-                why = 'is in a module tree'
-            elif Path(key[0]).is_file():
-                why = ('is outside the crate root, src/, tests/, benches/ and examples/, so this '
-                       'run does not judge it')
-            else:
-                why = 'does not exist in this run'
-            print(f'orphan_modules: {name}:{entry["line"]}: {key[0]} {why}; drop the entry',
-                  file=sys.stderr)
-            bad = True
+        if key in used:
+            continue
+        # Say why the entry found nothing: a file a root reaches is in a module tree, a file under
+        # no package manifest is outside the verdict by the ruling, and any other path is not in
+        # the set git gave this run.
+        if key[0] in reach:
+            why = 'is in a module tree'
+        elif key[0] in outside:
+            why = 'is under no Cargo.toml that declares a package, so this run does not judge it'
+        else:
+            why = f'is not among the files git tracks under {norm(root)}'
+        print(f'orphan_modules: {name}:{entry["line"]}: {key[0]} {why}; drop the entry',
+              file=sys.stderr)
+        bad = True
     if not bad:
-        print('==> orphan modules: every Rust file is declared')
+        print(f'==> orphan modules: every Rust file is declared ({len(files)} tracked .rs files '
+              f'in {len(manifests)} package manifests; {len(outside)} out of scope)')
     return 1 if bad else 0
 
 
 def selftest():
+    """The cases that hold the rule: the tracked set, the nearest manifest at any depth, the
+    out-of-scope notice, the refusal of `--src`, and the one base the exemptions file shares with
+    the finding. Each fixture is a git repository of its own (`git init -q`, then `git add -f .`),
+    and each case is driven through `main()`."""
     import tempfile
     ok = True
 
@@ -292,199 +367,253 @@ def selftest():
             ok = False
             print(f'FAIL {label}: got {got!r} want {want!r}', file=sys.stderr)
 
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / 'src').mkdir(parents=True)
-        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n')
-        (root / 'src' / 'lib.rs').write_text('mod a;\npub mod b;\n#[path = "renamed.rs"]\nmod c;\n')
-        (root / 'src' / 'a.rs').write_text('//! a\n')
-        (root / 'src' / 'b.rs').write_text('//! b\n')
-        (root / 'src' / 'renamed.rs').write_text('//! c\n')
-        (root / 'src' / 'orphan.rs').write_text('//! nobody declares me\n')
-        reach = declared(root)
-        expect('three declared', len(reach), 4)
-        found = sorted(p.name for p in (root / 'src').rglob('*.rs') if p.resolve() not in reach)
-        expect('one orphan', found, ['orphan.rs'])
-        (root / 'tests').mkdir()
-        (root / 'tests' / 'it.rs').write_text('//! an integration test is its own root\n')
-        expect('integration test is a root', 'it.rs' in [p.name for p in declared(root)], True)
+    def repo(root, tree):
+        """Write `tree` ({path: text}) into `root`, then track all of it."""
+        for name, body in tree.items():
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body)
+        subprocess.run(['git', 'init', '-q'], cwd=str(root), check=True, capture_output=True)
+        stage(root)
+        return root
 
-    # False orphans: files rustc does reach.
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        src = root / 'src'
-        for d in ('a/b', 'bin/tool', 'm', 'inline'):
-            (src / d).mkdir(parents=True)
-        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n')
-        files = {
-            # A child of a non-mod.rs file lives in a directory named for the parent.
-            'lib.rs': 'mod a;\nmod m;\nmod one; mod two;\nmod model;\n#[path = "p.rs"] mod p;\n'
-                      '#[path = "q.rs"]\n#[cfg(test)]\nmod q;\n/* mod ghost; */\n'
-                      'const URL: &str = "http://example.test/*"; mod after;\n'
-                      'mod inline { mod deep; }\n',
-            'a.rs': 'pub mod b;\n',
-            'a/b.rs': 'pub(crate) mod c;\n',
-            'a/b/c.rs': '//! grandchild\n',
-            'm/mod.rs': 'mod n;\n',
-            'm/n.rs': '//! beside mod.rs\n',
-            'one.rs': '', 'two.rs': '', 'p.rs': '', 'q.rs': '', 'model.rs': '',
-            'bin/tool/main.rs': 'mod helper;\n',
-            'bin/tool/helper.rs': '//! a bin directory target\n',
-            'bin/flat.rs': 'mod flat_child;\n',
-            'bin/flat_child.rs': '//! beside a crate root, not under bin/flat/\n',
-            'after.rs': '', 'inline/deep.rs': '',
-            'ghost.rs': '//! only a block comment names me\n',
-        }
-        for name, body in files.items():
-            (src / name).write_text(body)
-        reach = declared(root)
-        found = sorted(str(p.relative_to(src)) for p in src.rglob('*.rs') if p.resolve() not in reach)
-        expect('only the commented-out module is an orphan', found, ['ghost.rs'])
+    def stage(root):
+        subprocess.run(['git', 'add', '-f', '.'], cwd=str(root), check=True, capture_output=True)
 
-    # Cargo target paths are roots, and their children resolve beside them.
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        src = root / 'src'
-        (src / 'tool').mkdir(parents=True)
-        (root / 'Cargo.toml').write_text(
-            '[package]\nname = "x"\n[lib]\npath = "src/library.rs"\n'
-            '[[bin]]\nname = "tool"\npath = "src/tool/main.rs"\n'
-            '[[bin]]\nname = "other"\npath = "src/other.rs"\n')
-        (src / 'tool' / 'main.rs').write_text('mod helper;\n')
-        (src / 'tool' / 'helper.rs').write_text('//! beside the [[bin]] path root\n')
-        (src / 'library.rs').write_text('mod child;\n')
-        (src / 'child.rs').write_text('//! beside the [lib] path root\n')
-        (src / 'other.rs').write_text('#[path = "elsewhere.rs"]\nmod e;\n')
-        (src / 'elsewhere.rs').write_text('//! a #[path] module of a [[bin]] path root\n')
-        reach = declared(root)
-        found = sorted(str(p.relative_to(src)) for p in src.rglob('*.rs') if p.resolve() not in reach)
-        expect('Cargo target paths are roots', found, [])
-
-    # Every root kind is judged: tests/, benches/, examples/, build.rs and an include of a .rs file.
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        for d in ('src/gen', 'tests/support', 'benches/support', 'examples/shared'):
-            (root / d).mkdir(parents=True)
-        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n')
-        (root / 'build.rs').write_text('mod build_helper;\n')
-        (root / 'build_helper.rs').write_text('//! a helper beside build.rs\n')
-        (root / 'stray.rs').write_text('//! at the crate root, declared by nothing\n')
-        (root / 'src' / 'lib.rs').write_text(
-            'include!("gen/spliced.rs");\n'
-            'const EMBEDDED: &str = include_str!("gen/embedded.rs");\n'
-            '// include!("gen/commented.rs");\n')
-        (root / 'src' / 'gen' / 'spliced.rs').write_text('mod spliced_child;\n')
-        (root / 'src' / 'gen' / 'spliced_child.rs').write_text('//! beside its including file\n')
-        (root / 'src' / 'gen' / 'embedded.rs').write_text('')
-        (root / 'src' / 'gen' / 'commented.rs').write_text('//! only a comment includes me\n')
-        (root / 'tests' / 'it.rs').write_text('mod support;\n')
-        (root / 'tests' / 'support' / 'mod.rs').write_text('')
-        (root / 'tests' / 'support' / 'unused.rs').write_text('//! a helper no test declares\n')
-        (root / 'benches' / 'speed.rs').write_text('#[path = "support/timed.rs"]\nmod timed;\n')
-        (root / 'benches' / 'support' / 'timed.rs').write_text('')
-        (root / 'benches' / 'support' / 'unused.rs').write_text('//! no bench declares me\n')
-        (root / 'examples' / 'demo.rs').write_text('')
-        (root / 'examples' / 'shared' / 'util.rs').write_text('//! no example declares me\n')
-        expect('every root kind is judged, in tests, benches, examples and an include',
-               sorted(str(p.relative_to(root)) for p in orphans(root)),
-               ['benches/support/unused.rs', 'examples/shared/util.rs', 'src/gen/commented.rs',
-                'stray.rs', 'tests/support/unused.rs'])
-
-    # A file reached only through `include_bytes!` is reached, and one that only an unreachable file
-    # names by `include_bytes!` stays a finding.
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / 'src' / 'gen').mkdir(parents=True)
-        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n')
-        (root / 'src' / 'lib.rs').write_text(
-            '//! include_bytes! names the embedded file, and no mod does\n'
-            'const EMBEDDED: &[u8] = include_bytes!("gen/bytes_only.rs");\n')
-        (root / 'src' / 'gen' / 'bytes_only.rs').write_text('//! embedded, declared by no mod\n')
-        (root / 'src' / 'dead.rs').write_text(
-            'const DEAD: &[u8] = include_bytes!("named_by_dead.rs");\n')
-        (root / 'src' / 'named_by_dead.rs').write_text('//! named only by an unreachable file\n')
-        expect('an include_bytes! file is reached, and one an unreachable file names is not',
-               sorted(str(p.relative_to(root)) for p in orphans(root)),
-               ['src/dead.rs', 'src/named_by_dead.rs'])
-        expect('an include_bytes! target sits in the module tree',
-               'bytes_only.rs' in [p.name for p in declared(root)], True)
-
-    # A nested package under tests/ is a crate of its own, judged in this same run: its undeclared
-    # file fails and is named once, a deeper package under it is judged too, and a file the outer
-    # manifest names as a [[test]] path is a root even though it sits inside the nested package.
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / 'src').mkdir()
-        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n'
-                                         '[[test]]\nname = "deep"\npath = "tests/nested/harness.rs"\n')
-        (root / 'src' / 'lib.rs').write_text('')
-        pkg = root / 'tests' / 'nested'
-        (pkg / 'src').mkdir(parents=True)
-        (pkg / 'Cargo.toml').write_text('[package]\nname = "nested"\n')
-        (pkg / 'src' / 'main.rs').write_text('mod declared;\n')
-        (pkg / 'src' / 'declared.rs').write_text('')
-        (pkg / 'harness.rs').write_text('//! named only by the outer [[test]] path\n')
-        (pkg / 'src' / 'undeclared.rs').write_text('//! nobody declares me\n')
-        deeper = pkg / 'tests' / 'deeper'
-        (deeper / 'src').mkdir(parents=True)
-        (deeper / 'Cargo.toml').write_text('[package]\nname = "deeper"\n')
-        (deeper / 'src' / 'lib.rs').write_text('')
-        (deeper / 'src' / 'lost.rs').write_text('//! nobody declares me either\n')
-        expect('a nested package is judged, at any depth, each orphan named once',
-               # Both sides in one path form: on macOS the temporary directory is a symlink.
-               sorted(str(p.resolve().relative_to(root.resolve())) for p in orphans(root)),
-               ['tests/nested/src/undeclared.rs', 'tests/nested/tests/deeper/src/lost.rs'])
-        expect('a file inside a nested package named by an outer [[test]] path is a root',
-               (pkg / 'harness.rs').resolve() in declared(root), True)
-
-    # An entry in the exemptions file that names a file inside a nested package passes: this run
-    # judges that file, so the entry answers a finding.
-    with tempfile.TemporaryDirectory() as tmp:
-        root = Path(tmp)
-        (root / 'src').mkdir()
-        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n')
-        (root / 'src' / 'lib.rs').write_text('')
-        pkg = root / 'tests' / 'nested'
-        (pkg / 'src').mkdir(parents=True)
-        (pkg / 'Cargo.toml').write_text('[package]\nname = "nested"\n')
-        (pkg / 'src' / 'main.rs').write_text('')
-        (pkg / 'src' / 'vendored.rs').write_text('')
-        ex = root / 'orphan-modules-exemptions'
-        ex.write_text('tests/nested/src/vendored.rs owned by another project\n')
+    def run(root, *args, where=None):
+        out, err = io.StringIO(), io.StringIO()
         before = os.getcwd()
-        os.chdir(root)
+        os.chdir(str(where or root))
         try:
-            expect('an entry for a file in a nested package exempts it',
-                   main(['orphan_modules.py', '--exemptions', str(ex), '--src', '.']), 0)
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(['orphan_modules.py', *args])
         finally:
             os.chdir(before)
+        return code, out.getvalue(), err.getvalue()
 
-    # An exemptions file passes an orphan, and refuses a stale entry or a broken one.
+    def success(files, manifests, outside):
+        return (f'==> orphan modules: every Rust file is declared ({files} tracked .rs files in '
+                f'{manifests} package manifests; {outside} out of scope)\n')
+
+    def notice(path):
+        return f'==> orphan modules: {path} is under no Cargo.toml that declares a package (out of scope)\n'
+
+    def finding(path):
+        return f'orphan_modules: {path} is in no module tree\n'
+
+    package = '[package]\nname = "x"\n'
+
+    # 1. An untracked file is not judged: the file list is git's, never a walk of the filesystem.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {'Cargo.toml': package, 'src/lib.rs': ''})
+        (root / 'src' / 'untracked.rs').write_text('//! written after git add\n')
+        expect('an untracked file is not judged', run(root, '--root', '.'),
+               (0, success(1, 1, 0), ''))
+
+    # 2. A tool crate is judged on its own manifest, and its orphan is named once.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': '',
+            'tools/widget/Cargo.toml':
+                '[package]\nname = "widget"\n[[bin]]\nname = "widget"\npath = "src/main.rs"\n',
+            'tools/widget/src/main.rs': 'mod helper;\n',
+            'tools/widget/src/helper.rs': '',
+        })
+        expect('a tool crate is judged', run(root, '--root', '.'),
+               (0, success(3, 2, 0), ''))
+        (root / 'tools' / 'widget' / 'src' / 'main.rs').write_text('')
+        expect('a tool crate orphan is named once', run(root, '--root', '.'),
+               (1, '', finding('tools/widget/src/helper.rs')))
+
+    # 3. A fuzz package is judged on the `[[bin]]` path its own manifest gives it.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': '',
+            'fuzz/Cargo.toml':
+                '[package]\nname = "t"\n[[bin]]\nname = "t"\npath = "fuzz_targets/t.rs"\n',
+            'fuzz/fuzz_targets/t.rs': '',
+        })
+        expect('a fuzz package is judged', run(root, '--root', '.'),
+               (0, success(2, 2, 0), ''))
+        (root / 'fuzz' / 'fuzz_targets' / 'u.rs').write_text('//! no [[bin]] entry\n')
+        stage(root)
+        expect('a fuzz target with no target entry fails', run(root, '--root', '.'),
+               (1, '', finding('fuzz/fuzz_targets/u.rs')))
+
+    # 4. A file under no manifest is out of scope: one notice, then the counts, and no finding.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {'crates/a/Cargo.toml': package, 'scripts/generate.rs': ''})
+        expect('a file under no manifest is out of scope', run(root, '--root', '.'),
+               (0, notice('scripts/generate.rs') + success(1, 1, 1), ''))
+
+    # 5. A virtual workspace manifest scopes nothing and roots nothing.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': '[workspace]\nmembers = ["a"]\n',
+            'a/Cargo.toml': package,
+            'a/src/lib.rs': '',
+            'loose.rs': '//! no package encloses me\n',
+        })
+        expect('a virtual workspace manifest scopes nothing', run(root, '--root', '.'),
+               (0, notice('loose.rs') + success(2, 1, 1), ''))
+
+    # 6. The nearest manifest wins: an outer root does not reach into a nearer package.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': 'mod helper;\n',
+            'tools/t/Cargo.toml': package,
+            'tools/t/src/helper.rs': '',
+        })
+        expect('the nearest manifest wins', run(root, '--root', '.'),
+               (1, '', finding('tools/t/src/helper.rs')))
+
+    # 7. A nearer package's tests/ roots its own files, with no `mod` anywhere.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': '',
+            'tools/t/Cargo.toml': package,
+            'tools/t/tests/it.rs': '',
+        })
+        expect("a nearer package's tests roots its own files", run(root, '--root', '.'),
+               (0, success(2, 2, 0), ''))
+
+    # 8. `--src` and a positional path are refused, and the refusal names `--root`.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {'Cargo.toml': package, 'src/lib.rs': ''})
+        expect('--src is refused',
+               run(root, '--src', '.'),
+               (2, '', 'orphan_modules: --src is gone; pass --root <the directory holding the '
+                       "crate's Cargo.toml> (#249)\n"))
+        expect('a positional path is refused', run(root, '.'),
+               (2, '', "orphan_modules: . is not an argument; pass --root <the directory holding "
+                       "the crate's Cargo.toml> (#249)\n"))
+
+    # 9. A directory outside git is refused: the check reads git, so it needs a work tree.
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
         (root / 'src').mkdir()
-        (root / 'Cargo.toml').write_text('[package]\nname = "x"\n')
-        (root / 'src' / 'lib.rs').write_text('mod a;\n')
-        (root / 'src' / 'a.rs').write_text('')
-        (root / 'src' / 'vendored.rs').write_text('')
+        (root / 'Cargo.toml').write_text(package)
+        expect('a directory outside git is refused', run(root, '--root', str(root)),
+               (2, '', f'orphan_modules: {root} is not inside a git work tree; this check judges '
+                       'the files git tracks (#249)\n'))
+
+    # 10. A tracked manifest that does not parse is a fault, and the refusal names it.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {'Cargo.toml': '[package\n', 'src/lib.rs': ''})
+        expect('a manifest that does not parse is refused', run(root, '--root', '.'),
+               (2, '', 'orphan_modules: Cargo.toml does not parse as a manifest; a repository '
+                       'whose Cargo.toml does not parse is a fault (#249)\n'))
+
+    def nested(root):
+        """The case 11 fixture: a package under tests/, and a deeper one under its tests/."""
+        return repo(root, {
+            'Cargo.toml': package,
+            'src/lib.rs': '',
+            'tests/nested/Cargo.toml': package,
+            'tests/nested/src/main.rs': 'mod declared;\n',
+            'tests/nested/src/declared.rs': '',
+            'tests/nested/src/undeclared.rs': '//! nobody declares me\n',
+            'tests/nested/tests/deeper/Cargo.toml': package,
+            'tests/nested/tests/deeper/src/lib.rs': '',
+            'tests/nested/tests/deeper/src/lost.rs': '//! nobody declares me either\n',
+        })
+
+    # 11. A nested package is judged at any depth, and each orphan is named once.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = nested(Path(tmp))
+        expect('a nested package is judged at any depth, each orphan named once',
+               run(root, '--root', '.'),
+               (1, '', finding('tests/nested/src/undeclared.rs')
+                       + finding('tests/nested/tests/deeper/src/lost.rs')))
+
+    # 12. A file inside a nested package that an outer `[[test]]` path names is a root: it is
+    # gathered from the manifest that names it, so no third line appears.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = nested(Path(tmp))
+        (root / 'Cargo.toml').write_text(
+            package + '[[test]]\nname = "deep"\npath = "tests/nested/harness.rs"\n')
+        (root / 'tests' / 'nested' / 'harness.rs').write_text('//! named by the outer [[test]]\n')
+        stage(root)
+        expect('a file an outer [[test]] path names is a root', run(root, '--root', '.'),
+               (1, '', finding('tests/nested/src/undeclared.rs')
+                       + finding('tests/nested/tests/deeper/src/lost.rs')))
+
+    # 13. An entry that names a file inside a nested package exempts it, and the run states its
+    # counts.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': '',
+            'tests/nested/Cargo.toml': package,
+            'tests/nested/src/main.rs': '',
+            'tests/nested/src/vendored.rs': '',
+            'orphan-modules-exemptions': 'tests/nested/src/vendored.rs owned by another project\n',
+        })
+        expect('an entry for a file in a nested package exempts it',
+               run(root, '--root', '.', '--exemptions', str(root / 'orphan-modules-exemptions')),
+               (0, '==> orphan modules: tests/nested/src/vendored.rs is exempt '
+                   '(orphan-modules-exemptions:1)\n' + success(3, 2, 0), ''))
+
+    # 14. The exemption file keeps its rules: an orphan passes, a declared file and a broken entry
+    # are refused, and a file with no entry leaves the finding.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': 'mod a;\n',
+            'src/a.rs': '',
+            'src/vendored.rs': '',
+        })
         ex = root / 'orphan-modules-exemptions'
 
-        def run(text):
+        def exempted(text):
             ex.write_text(text)
-            before = os.getcwd()
-            os.chdir(root)  # entries name a path from the repository root
-            try:
-                return main(['orphan_modules.py', '--exemptions', str(ex), '--src', '.'])
-            finally:
-                os.chdir(before)
+            return run(root, '--root', '.', '--exemptions', str(ex))
 
         here = 'src/vendored.rs'
-        expect('exempted orphan passes', run(f'{here} owned by another project\n'), 0)
-        expect('entry for a declared file fails',
-               run(f'{here} owned by another project\n'
-                   'src/a.rs wrong\n'), 1)
-        expect('entry with no reason exits 2', run(f'{here}\n'), 2)
-        expect('no entry leaves the orphan', run('# nothing\n'), 1)
+        expect('an exempted orphan passes',
+               exempted(f'{here} owned by another project\n'),
+               (0, f'==> orphan modules: {here} is exempt (orphan-modules-exemptions:1)\n'
+                   + success(3, 1, 0), ''))
+        expect('an entry for a declared file fails',
+               exempted(f'{here} owned by another project\nsrc/a.rs wrong\n')[0], 1)
+        expect('an entry with no reason exits 2', exempted(f'{here}\n')[0], 2)
+        expect('no entry leaves the orphan', exempted('# nothing\n'),
+               (1, '', finding(here)))
+
+    # 15. An entry and a finding share one base, the working directory, and an absolute root is
+    # rewritten from it too.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'crates/a/Cargo.toml': package,
+            'crates/a/src/lib.rs': '',
+            'crates/a/src/vendored.rs': '',
+        })
+        ex = root / 'orphan-modules-exemptions'
+        counted = success(2, 1, 0)
+        ex.write_text('crates/a/src/vendored.rs owned by another project\n')
+        expect('an entry and a finding share one base, the working directory',
+               run(root, '--root', 'crates/a', '--exemptions', str(ex)),
+               (0, '==> orphan modules: crates/a/src/vendored.rs is exempt '
+                   '(orphan-modules-exemptions:1)\n' + counted, ''))
+        ex.write_text('src/vendored.rs owned by another project\n')
+        # The body quotes the stale-entry line alone. The orphan is also unexempted, and the rule
+        # prints an unexempted orphan as a finding, so both lines stand and the quoted line is the
+        # one the wrong base produces.
+        expect('the key is written from the working directory, not from the root',
+               run(root, '--root', 'crates/a', '--exemptions', str(ex)),
+               (1, '', finding('crates/a/src/vendored.rs')
+                       + 'orphan_modules: orphan-modules-exemptions:1: src/vendored.rs is not '
+                         'among the files git tracks under crates/a; drop the entry\n'))
+        ex.write_text('crates/a/src/vendored.rs owned by another project\n')
+        expect('an absolute root is rewritten from the working directory',
+               run(root, '--root', str(root / 'crates' / 'a'), '--exemptions', str(ex)),
+               (0, '==> orphan modules: crates/a/src/vendored.rs is exempt '
+                   '(orphan-modules-exemptions:1)\n' + counted, ''))
+
     print('orphan_modules selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
