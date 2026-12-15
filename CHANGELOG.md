@@ -9,6 +9,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `register_names` loses its `opcode-names` exemption: an integer constant that is an operation
+  code and reads as a size now takes the spelled-out name, with the source's spelling in
+  `#[doc(alias)]`, like every other integer constant (#276, ruled 2026-12-15 UTC). The `--exempts`
+  option, its parser and `fixtures/register-names-opcode/good` go with it; the bad fixture keeps
+  proving that a bare `SIZE` fails, and nife's vendor pin follows in its own pull request.
+
 - `script/apply-settings` sends `security.dependabot_alerts` through
   `PUT repos/{repo}/vulnerability-alerts` and `DELETE repos/{repo}/vulnerability-alerts` instead of
   in the `security_and_analysis` PATCH, which accepts that key with a 200 and then ignores it.
