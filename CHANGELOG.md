@@ -9,6 +9,15 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- A falsification patch is anchored on its content, not its line numbers. Each hunk of a recorded
+  patch carries `Region: <hunk> <path> <item> sha256:<digest>`, a digest of the text it replaces,
+  written by the new `helpers/falsify.py --record` mode from the source. The check finds the region
+  inside the item the line names, and accepts it when that text is intact wherever it sits. It
+  refuses it when that text changed, which is the edit a line number cannot see. A patch with no
+  `Region:` line is checked exactly as before and warns, so no caller changes anything to take this
+  up. `require-falsification-regions` makes the line required when a crate has recorded all of its
+  patches (#258).
+
 - `canary-adopt.yml` also runs every 30 minutes, because the adoption pull request it opens falls
   behind when the canary's main moves. A run with no tag derives the tag from the canary's open
   `adopt-v<N>` pull request whose merge state is `BEHIND` (#242). The rule is
