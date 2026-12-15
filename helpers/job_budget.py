@@ -39,9 +39,9 @@ budget does not depend on anyone remembering to give the next job one.
 
 # BUGS
 
-- A crate repository has no merge-group medians to tune against, so the 20-minute default and the
-  85% warning line arrive by adoption from nife, not by measurement. `.github/ci-job-budgets` in
-  the caller is where a measured correction lands.
+- The 20-minute default and the 85% warning line arrive by adoption from nife, not by measurement.
+  A crate repository's own runs, its merge queue's included, are what a measured correction reads;
+  `.github/ci-job-budgets` in the caller is where that correction lands.
 - The clock starts at the job's first step, so runner provisioning and image setup before it are not
   counted. That is seconds, not minutes, on hosted runners.
 - A job that hits `timeout-minutes` is killed before its last step runs, so it reports the timeout
