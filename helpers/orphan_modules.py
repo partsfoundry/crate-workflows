@@ -357,12 +357,15 @@ def main(argv):
         if key in used:
             continue
         # Say why the entry found nothing: a file a root reaches is in a module tree, a file under
-        # no package manifest is outside the verdict by the ruling, and any other path is not in
-        # the set git gave this run.
+        # no package manifest is outside the verdict by the ruling, a file git tracks that the
+        # working tree no longer holds is not judged in this run, and any other path is not in the
+        # set git gave this run.
         if key[0] in reach:
             why = 'is in a module tree'
         elif key[0] in outside:
             why = 'is under no Cargo.toml that declares a package, so this run does not judge it'
+        elif key[0] in files and key[0] not in present:
+            why = 'is tracked but is not in the working tree, so this run does not judge it'
         else:
             why = f'is not among the files git tracks under {norm(root)}'
         print(f'orphan_modules: {name}:{entry["line"]}: {key[0]} {why}; drop the entry',
