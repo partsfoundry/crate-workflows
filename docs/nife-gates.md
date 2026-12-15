@@ -41,7 +41,7 @@
 | a swallowed failure says where it goes | the template's own `script/lint`; callers inherit the workflows' behavior | template selftest |
 | shellcheck, `sh -n` | over the caller's `script/` and the template's helpers | `check / standalone` |
 | tracked-but-ignored files | same check | `check / standalone` |
-| job budgets | a budgets file and a warn-at-85%, fail-over check on the heavy jobs | `.github/ci-job-budgets` in the caller, `helpers/job_budget.py` |
+| job budgets | a budgets file and a warn-at-85%, fail-over check on the heavy jobs | `helpers/job_budget.py` and its `BUDGET_DEFAULTS` table, the home of the defaults; the caller's `.github/ci-job-budgets` holds only a measured exception |
 | CodeQL | same job, advanced setup, `build-mode: none` | `check / supply-chain` |
 | `Co-Authored-By` commit hook | documented in the scaffold's `.githooks`; a crate repository copies nife's hook file | scaffold |
 | lane owner hooks | the same files as nife's `.githooks`, refusing a commit or push under another lane owner (nifeos/agent_workflow#22) | scaffold |
