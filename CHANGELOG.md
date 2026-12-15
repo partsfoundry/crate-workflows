@@ -15,6 +15,16 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   no author caused. Six `grep -q` pipelines in the workflows read their input through a here-string
   instead of a pipe, removing the race ShellCheck 0.12.0 reports (#283).
 
+- `check / mutation-diff` runs on a merge group, and `hold / architect hold` reads the entry's pull
+  request there. A group is not a pull request, so `mutation-diff-plan`, the shards and the verdict
+  were gated to `pull_request` and reported Skipped on the entry, which a required check counts as
+  passed. The base and head now come from `github.event.merge_group` through
+  `helpers/mutation-diff-base.sh`, which refuses a checkout that is not the group's merge, so the
+  plan and every shard read the tree the queue would land. The hold reads the pull request number
+  out of the queue's ref (`gh-readonly-queue/<base>/pr-<N>-<sha>`,
+  `helpers/queue-pull-request.sh`) and judges that pull request's labels and body on the group, so
+  a `needs-architect` label added while an entry waits holds it (#262).
+
 - `compared_crates check` refuses a `docs/compared-crates.toml` that names no `[[crate]]` and no
   `[[project]]`. An empty list passed, so a section whose honest answer is that no crate peer
   exists left its claim undated, and `weekly / compared crates` had nothing to follow. That section
@@ -41,9 +51,9 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   ruleset carries the merge queue reports its eleven required checks on the entry's merge group,
   so a queued pull request merges instead of waiting for checks that never start. The two check
   workflows name `types: [checks_requested]`; the hold names no type, because it holds the entry
-  and reads no pull request there. Nothing else changes: the scheduled and release workflows gain
-  no trigger, `label.yml` keeps its pull request triggers because no ruleset requires it, and a
-  workflow that reports nothing required gains none.
+  and reads the entry's pull request from the group's ref. Nothing else changes: the scheduled and
+  release workflows gain no trigger, `label.yml` keeps its pull request triggers because no
+  ruleset requires it, and a workflow that reports nothing required gains none.
 
 - The release gate produces the mutation run it requires. `mutation.yml` runs on a schedule and a
   dispatch, and no event a merge produces starts it, so a release cut from a merge commit found no

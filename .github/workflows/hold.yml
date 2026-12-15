@@ -4,6 +4,11 @@
 # (nifeos/record:notes/held-on-line.md). Its scheduled job is what turns that red green once the
 # target merges; the merge queue runs only after every required check passes, so nothing else
 # reruns the hold.
+#
+# A merge group carries no pull request in its event, and the queue's ref names the one it was
+# built from (gh-readonly-queue/<base>/pr-<N>-<sha>), so the hold reads that pull request's labels
+# and body on the group too: a label added while an entry waited holds the entry, rather than
+# being seen only at that pull request's next run.
 
 # The architect ruled to keep the needs-architect hold on the crates: a semver-breaking API change,
 # or a new dependency, waits for an architect, and a hold nobody can trigger holds nothing, so the label workflow is what puts the label on.
@@ -24,10 +29,28 @@ jobs:
     permissions:
       pull-requests: read
     steps:
+      # The helpers are checked out first: the pull request number a merge group carries is in its
+      # ref, and helpers/queue-pull-request.sh is what reads it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: helpers
+          persist-credentials: false
+      # A pull request event names its number. A merge group names none anywhere else: its ref is
+      # refs/heads/gh-readonly-queue/<base>/pr-<N>-<sha>, so a label added while an entry waits is
+      # read here, on the group, rather than at that pull request's next run.
+      - name: the pull request this event names
+        id: pr
+        run: |
+          set -e
+          number="$(.crate-workflows/helpers/queue-pull-request.sh "$GITHUB_EVENT_NAME" "${{ github.event.pull_request.number }}" "$GITHUB_REF")"
+          echo "number=$number" >>"$GITHUB_OUTPUT"
       - name: read the labels and decide
         run: |
           set -e
-          pr="${{ github.event.pull_request.number }}"
+          pr="${{ steps.pr.outputs.number }}"
           if [ -z "$pr" ]; then
             echo "no pull request context; a hold without a pull request holds nothing"
             exit 0
@@ -48,19 +71,11 @@ jobs:
           echo "no hold label is on"
         env:
           GH_TOKEN: ${{ github.token }}
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: always() && github.event.pull_request.number
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .crate-workflows
-          sparse-checkout: helpers
-          persist-credentials: false
       - name: read the Held on lines and check each target merged
         # always(): a hold label already failed the job, and the failure still names every target.
-        if: always() && github.event.pull_request.number
+        if: always() && steps.pr.outputs.number
         # The body is read live, not from the event, so a rerun sees the body as it is now.
-        run: .crate-workflows/helpers/held-on-check.sh "$GITHUB_REPOSITORY" "${{ github.event.pull_request.number }}"
+        run: .crate-workflows/helpers/held-on-check.sh "$GITHUB_REPOSITORY" "${{ steps.pr.outputs.number }}"
         env:
           GH_TOKEN: ${{ github.token }}
 
