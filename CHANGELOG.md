@@ -9,6 +9,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `register_names` loses its `opcode-names` exemption: an integer constant that is an operation
+  code and reads as a size now takes the spelled-out name, with the source's spelling in
+  `#[doc(alias)]`, like every other integer constant (#276, ruled 2026-12-15 UTC). The `--exempts`
+  option, its parser and `fixtures/register-names-opcode/good` go with it; the bad fixture keeps
+  proving that a bare `SIZE` fails, and nife's vendor pin follows in its own pull request.
+
 - `merge_group` is now a trigger on every workflow that reports a required check: `selftest.yml`
   here, and `scaffold/caller-workflows/ci.yml`, `proofs.yml` and `hold.yml` (#260). A caller whose
   ruleset carries the merge queue reports its eleven required checks on the entry's merge group,
