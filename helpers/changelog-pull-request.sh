@@ -13,11 +13,14 @@
 # `changelog-<tag>` was opened by one of our apps, otherwise `skip: <why>`. It exits 1 when what it
 # needs could not be read.
 #
-# `open` cuts `changelog-<tag>` from the newest `main`, folds the released entries under the
+# `open` cuts `changelog-<tag>` from the newest `main`, folds the entries the release ships under the
 # release's heading, force-pushes the branch and closes every other open changelog pull request.
-# It prints the pull request it created or updated, or the `skip:` line when the tag is not the
-# newest release or nothing under Unreleased shipped. It exits 1 when what it needs could not be
-# read. Exit 2 is bad usage, for both.
+# The entries are the `changelog.d/` fragments the tag's tree holds, read by git at the tag, then the
+# released `## Unreleased` bullets; the fragments it shipped are deleted from the branch, and a tag
+# whose tree has no `changelog.d/` folds exactly as it did before fragments existed.
+# It prints the pull request it created or updated, the `done:` line when the tag already has a
+# heading (writing nothing), or the `skip:` line when the tag is not the newest release or nothing
+# shipped. It exits 1 when what it needs could not be read. Exit 2 is bad usage, for both.
 #
 # Environment:
 # - `GITHUB_REPOSITORY` (required): `owner/repo`.
@@ -125,16 +128,52 @@ open)
 	esac
 	git fetch origin main --depth 1
 	git checkout -q -B "changelog-$tag" origin/main
-	python3 "$here/changelog_fold.py" fold CHANGELOG.md "$work/released-changelog.md" "$tag" \
-		"$release_date" >"$work/folded.md"
-	if cmp -s "$work/folded.md" CHANGELOG.md; then
+	# The fragments are read at the tag, never from the worktree: the worktree is the newest main,
+	# which may hold a fragment merged after the tag, and a release publishes the tree it tagged. A
+	# tag cut before changelog.d/ existed has no directory, and `git ls-tree` prints nothing for it.
+	released_fragments="$work/released-fragments"
+	mkdir -p "$released_fragments"
+	if ! git fetch -q --depth 1 origin tag "$tag"; then
+		echo "changelog-pull-request: could not read the tag $tag" >&2
+		exit 1
+	fi
+	for path in $(git ls-tree --name-only "$tag" changelog.d/); do
+		name="${path#changelog.d/}"
+		# A subdirectory is no fragment, and the reader globs the directory's top for `*.md`.
+		case "$name" in */*) continue ;; esac
+		case "$name" in *.md) ;; *) continue ;; esac
+		if ! git show "$tag:$path" >"$released_fragments/$name"; then
+			echo "changelog-pull-request: could not read $path at $tag" >&2
+			exit 1
+		fi
+	done
+	# `apply` is the one writer: it folds, trims, checks the prose caps on a copy, writes the
+	# changelog and deletes the fragments it shipped. A tag that already has a heading prints
+	# `done:` and writes nothing, which is not the release marker lagging behind.
+	if ! folded="$(python3 "$here/changelog_fold.py" apply CHANGELOG.md \
+		"$work/released-changelog.md" "$tag" "$release_date" \
+		--released-fragments "$released_fragments")"; then
+		echo "changelog-pull-request: the fold refused $tag" >&2
+		exit 1
+	fi
+	case "$folded" in
+	done:*)
+		printf '%s\n' "$folded"
+		exit 0
+		;;
+	esac
+	git config user.name 'nife-smelter[bot]'
+	git config user.email 'nife-smelter[bot]@users.noreply.github.com'
+	git add -- CHANGELOG.md
+	if [ -d changelog.d ]; then
+		git add -- changelog.d
+	fi
+	# A release that ships only fragments deletes files and may leave the changelog's text as it
+	# was, so the staged diff, never a comparison of two texts, says whether anything shipped.
+	if git diff --cached --quiet; then
 		echo "nothing under Unreleased shipped in $tag; no changelog pull request. An open pull request from changelog-$tag, if any, is left for a person to close."
 		exit 0
 	fi
-	mv "$work/folded.md" CHANGELOG.md
-	git config user.name 'nife-smelter[bot]'
-	git config user.email 'nife-smelter[bot]@users.noreply.github.com'
-	git add CHANGELOG.md
 	git commit -q -m "Fold the entries shipped in $tag under its heading"
 	git remote set-url origin "${CHANGELOG_PULL_REQUEST_PUSH_URL:-https://x-access-token:${GH_TOKEN}@github.com/${repository}.git}"
 	git push --force origin "changelog-$tag"
