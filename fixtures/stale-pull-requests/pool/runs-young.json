@@ -1,0 +1,7 @@
+[
+{"total_count": 3, "workflow_runs": [
+{"id": 9021, "name": "check", "status": "queued", "created_at": "2026-12-15T02:51:00Z", "html_url": "https://github.com/o/r/actions/runs/9021"},
+{"id": 9022, "name": "proofs", "status": "queued", "created_at": "2026-12-15T03:06:00Z", "html_url": "https://github.com/o/r/actions/runs/9022"},
+{"id": 9023, "name": "weekly", "status": "completed", "conclusion": "success", "created_at": "2026-12-15T02:00:00Z", "html_url": "https://github.com/o/r/actions/runs/9023"}
+]}
+]

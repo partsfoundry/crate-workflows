@@ -19,6 +19,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   `helpers/queue-pull-request.sh`) and judges that pull request's labels and body on the group, so
   a `needs-architect` label added while an entry waits holds it (#262).
 
+- `compared_crates check` refuses a `docs/compared-crates.toml` that names no `[[crate]]` and no
+  `[[project]]`. An empty list passed, so a section whose honest answer is that no crate peer
+  exists left its claim undated, and `weekly / compared crates` had nothing to follow. That section
+  records the kernel or project it read as a `[[project]]`, at its revision and read date, which
+  dates the claim; `helpers/compared_crates.py` states the rule (#264).
+
 - `register_names` loses its `opcode-names` exemption: an integer constant that is an operation
   code and reads as a size now takes the spelled-out name, with the source's spelling in
   `#[doc(alias)]`, like every other integer constant (#276, ruled 2026-12-15 UTC). The `--exempts`

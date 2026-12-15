@@ -1,0 +1,10 @@
+[
+{"total_count": 5, "workflow_runs": [
+{"id": 9006, "name": "selftest", "status": "in_progress", "created_at": "2026-12-15T02:20:00Z", "html_url": "https://github.com/o/r/actions/runs/9006"},
+{"id": 9003, "name": "check", "status": "queued", "created_at": "2026-12-15T02:58:00Z", "html_url": "https://github.com/o/r/actions/runs/9003"},
+{"id": 9002, "name": "proofs", "status": "queued", "created_at": "2026-12-15T02:45:00Z", "html_url": "https://github.com/o/r/actions/runs/9002"},
+{"id": 9001, "name": "mutation", "status": "queued", "created_at": "2026-12-15T02:39:00Z", "html_url": "https://github.com/o/r/actions/runs/9001"},
+{"id": 9000, "name": "weekly", "status": "completed", "conclusion": "success", "created_at": "2026-12-15T01:00:00Z", "html_url": "https://github.com/o/r/actions/runs/9000"}
+]},
+{"total_count": 5, "workflow_runs": []}
+]
