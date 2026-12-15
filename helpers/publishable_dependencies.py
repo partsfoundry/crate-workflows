@@ -114,7 +114,7 @@ def findings(package, manifest):
                         f'with no version and is held until this crate is publishable; '
                         f'cargo publish refuses it.')
         elif dep.get('path') and not source and not versioned and kind != 'dev':
-            path = os.path.relpath(dep['path'], base)
+            path = os.path.relpath(os.path.realpath(dep['path']), base)
             text = (f'{manifest}: the {label} dependency {named}{where} is a path ({path}) '
                     f'with no version, and cargo publish refuses it. '
                     f'Publish {name} first and give it a version beside the path.')
@@ -254,6 +254,20 @@ def selftest():
         m = crate(d, 'normal_path_unversioned', '[dependencies]\nsibling = { path = "../sibling" }\n')
         code, out, err = run('refuse', m)
         check('normal_path_unversioned', code == 1 and 'is a path (../sibling)' in out, (code, out, err))
+
+        # The temporary root reaches the tree through a symlink on a host whose TMPDIR lies under
+        # one (macOS: TMPDIR is /var/folders/.../T and /var links to /private/var), so the path
+        # printed for a path dependency must be resolved against the package, not walked around
+        # the link.
+        linked = os.path.join(d, 'linked')
+        os.makedirs(linked)
+        crate(linked, 'sibling')
+        os.symlink(linked, os.path.join(d, 'linked_alias'))
+        m = crate(os.path.join(d, 'linked_alias'), 'normal_path_through_link',
+                  '[dependencies]\nsibling = { path = "../sibling" }\n')
+        code, out, err = run('refuse', m)
+        check('normal_path_unversioned through a symlinked root',
+              code == 1 and 'is a path (../sibling)' in out, (code, out, err))
 
         m = crate(d, 'dev_git_versioned', f'[dev-dependencies]\nremote = {{ version = "0.1.0", {GIT} }}\n')
         code, out, err = run('refuse', m)
