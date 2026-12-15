@@ -12,6 +12,11 @@ This is nife's falsification sweep reduced to what a standalone crate carries. K
 only: a crate has no kernel tests or swish checks, and a host-test harness cites its patch the way
 its nife original does when one exists.
 
+It is written for a Linux host. The process listing, the session kill and the `patch` check read
+Linux `ps`, Linux signals and GNU patch, and a non-Linux host runs it in the container that the
+`Dockerfile` at the repository root builds, which `helpers/requires_linux.sh` names when it refuses
+one.
+
 A record is in the `///` run above `#[kani::proof]`, and may follow doc prose: the reader steps
 up over attribute lines (`#[...]`), then over the run, and the record is the first line of the run
 that starts `Falsification:` and every line after it, joined with one space. A run with no such
@@ -213,8 +218,8 @@ def exact_findings(root, patch_rel):
 
     `patch --dry-run --fuzz=0` prints `Hunk #N succeeded at L (offset M lines)` for a hunk found
     away from its recorded line, and fails a hunk whose context differs at all. A missing `patch`
-    is one finding, never a pass. Apple's patch on macOS (2.0-12u11) prints that line only under
-    `--verbose`; GNU patch prints it either way. The call needs GNU or Apple patch.
+    is one finding, never a pass. This is GNU patch, as a Linux host has it, and `--verbose` is
+    passed so the offset line is printed whatever a version prints by default.
     """
     try:
         r = subprocess.run(['patch', '-p1', '--dry-run', '--fuzz=0', '--verbose',
@@ -1105,9 +1110,9 @@ def live_group_processes(process_group_id):
 def live_session_processes(session_id):
     """The pids of the processes in session `session_id` that have not exited, sorted.
 
-    macOS `ps` cannot print a session id, so `ps` lists every process and `os.getsid` reads each
-    one's session; both work on Linux and macOS. A process that exits between the two is skipped,
-    and a zombie is not counted, as in `live_group_processes`.
+    `ps` lists every process and `os.getsid` reads each one's session, which is how a Linux host
+    answers the question. A process that exits between the two is skipped, and a zombie is not
+    counted, as in `live_group_processes`.
     """
     r = subprocess.run(['ps', '-e', '-o', 'pid=,stat='], capture_output=True, text=True)
     if r.returncode != 0:

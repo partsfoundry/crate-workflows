@@ -1,0 +1,79 @@
+# A push to main re-cuts an armed app pull request that fell behind its base (name provisional).
+# The judgment is helpers/recut_pull_requests.py's `plan`: it lists the open pull requests from a
+# branch this repository knows how to cut again, keeps the ones our app armed and that are behind
+# their base, and prints one dispatch per kept pull request. This file only carries them out.
+#
+# A pull request that a person armed, or disarmed, is left alone, so a person's commit on it is
+# never overwritten. A dispatch sent with github.token still starts a run, so the job needs
+# actions: write and no new app permission.
+#
+# Why: the main ruleset requires a branch up to date with main, auto-merge does not update one, and
+# GitHub's update-branch adds a commit that is not the app's, which arm.yml disarms. Only our app
+# may bring its own pull request up to date, by cutting it again from main.
+#
+# Provisional name, for calef's naming pass, like the rest of this repository.
+
+name: recut
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  recut:
+    name: re-cut the armed app pull requests behind main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # One run at a time for the branch; a newer push waits rather than cancels, so every push is
+    # judged against the main it landed on.
+    concurrency:
+      group: recut-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: write
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: what to re-cut
+        id: plan
+        run: |
+          set -e
+          out="$(python3 helpers/recut_pull_requests.py plan --repository "$GITHUB_REPOSITORY")"
+          printf '%s\n' "$out"
+          {
+            echo "lines<<RECUT_EOF"
+            printf '%s\n' "$out"
+            echo "RECUT_EOF"
+          } >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: dispatch the job that cut each pull request
+        if: steps.plan.outputs.lines != '' && steps.plan.outputs.lines != 'nothing to re-cut'
+        run: |
+          set -e
+          while IFS=' ' read -r word number branch workflow assignment behind; do
+            if [ "$word" != recut ]; then
+              continue
+            fi
+            echo "dispatching $workflow with $assignment for #$number ($branch, $behind)"
+            gh workflow run "$workflow" --ref main -f "$assignment"
+          done <<< "$LINES"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINES: ${{ steps.plan.outputs.lines }}
+      - name: budget
+        if: always()
+        run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

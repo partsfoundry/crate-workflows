@@ -255,10 +255,9 @@ def selftest():
         code, out, err = run('refuse', m)
         check('normal_path_unversioned', code == 1 and 'is a path (../sibling)' in out, (code, out, err))
 
-        # The temporary root reaches the tree through a symlink on a host whose TMPDIR lies under
-        # one (macOS: TMPDIR is /var/folders/.../T and /var links to /private/var), so the path
-        # printed for a path dependency must be resolved against the package, not walked around
-        # the link.
+        # The temporary root reaches the tree through a symlink when TMPDIR lies under one, as a
+        # host may set it, so the path printed for a path dependency must be resolved against the
+        # package, not walked around the link.
         linked = os.path.join(d, 'linked')
         os.makedirs(linked)
         crate(linked, 'sibling')
