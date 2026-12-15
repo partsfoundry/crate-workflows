@@ -603,7 +603,10 @@ def selftest():
                (0, f'==> orphan modules: {here} is exempt (orphan-modules-exemptions:1)\n'
                    + success(3, 1, 0), ''))
         expect('an entry for a declared file fails',
-               exempted(f'{here} owned by another project\nsrc/a.rs wrong\n')[0], 1)
+               exempted(f'{here} owned by another project\nsrc/a.rs wrong\n'),
+               (1, f'==> orphan modules: {here} is exempt (orphan-modules-exemptions:1)\n',
+                'orphan_modules: orphan-modules-exemptions:2: src/a.rs is in a module tree; '
+                'drop the entry\n'))
         expect('an entry with no reason exits 2', exempted(f'{here}\n')[0], 2)
         expect('no entry leaves the orphan', exempted('# nothing\n'),
                (1, '', finding(here)))
@@ -677,6 +680,23 @@ def selftest():
         expect('an index git cannot read is refused', run(root, '--root', '.'),
                (2, '', 'orphan_modules: . has an index git cannot read; this check judges the '
                        f'files git tracks, and git said {line} (#249)\n'))
+
+    # 18. An entry for a file git tracks that the working tree no longer holds gets a reason that
+    # is true for that path, not the one for a file git does not track.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': '',
+            'src/vendored.rs': '//! deleted from disk before the run\n',
+        })
+        (root / 'src' / 'vendored.rs').unlink()
+        ex = root / 'orphan-modules-exemptions'
+        ex.write_text('src/vendored.rs owned by another project\n')
+        expect('an entry for a file gone from disk says so',
+               run(root, '--root', '.', '--exemptions', str(ex)),
+               (1, '', 'orphan_modules: orphan-modules-exemptions:1: src/vendored.rs is tracked '
+                       'but is not in the working tree, so this run does not judge it; drop the '
+                       'entry\n'))
 
     print('orphan_modules selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
