@@ -25,10 +25,14 @@ What each check is, and where it came from:
   `missing_docs` themselves, which is the workspace-lints row of nife's table inlined where a
   standalone crate must carry it.
 - vocabulary: the citations nife's `crate-standalone` refuses, read in the crate's own text files.
-  A standalone crate cites issues in its own repository, not another tree's milestones, sections,
-  or provenance blocks. The path regex (`design/`, `notes/`, `script/`, `helpers/`, `briefs/`) can
-  false-positive on a crate that keeps its own `scripts/` and writes prose about it; that is a
-  reviewable finding, not a silent pass.
+  A standalone crate cites issues in its own repository, not another tree's milestones or sections.
+  A `Name:` block is the exception, and only the paragraph it sits in: a crate carries blocks at its
+  names (ruled in `AGENTS.md`), and the block is where the ruling and the name of whoever made it
+  are written, so the `provenance block` and architect's-name checks skip that one paragraph and
+  read every other paragraph of the file. The grammar is `helpers/name_block.py`'s, imported rather
+  than restated, so the two helpers cannot drift. The path regex (`design/`, `notes/`, `script/`,
+  `helpers/`, `briefs/`) can false-positive on a crate that keeps its own `scripts/` and writes
+  prose about it; that is a reviewable finding, not a silent pass.
 - rustfmt: stable channel only, so `unstable_features`, `group_imports` and
   `imports_granularity` (nife's two unstable options plus the switch that enables them) are
   refused in `rustfmt.toml`.
@@ -73,6 +77,11 @@ import tomllib
 import urllib.request
 from pathlib import Path, PurePosixPath
 
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import name_block  # noqa: E402  - the one reader of the block's grammar
+
 LICENSE = 'MIT OR Apache-2.0'
 NOTICE_LICENSES = ('BSD-2-Clause', 'BSD-3-Clause', 'ISC')
 LICENSE_FILES = ('LICENSE-MIT', 'LICENSE-APACHE')
@@ -86,6 +95,13 @@ CITATIONS = [
     ("architect's name", re.compile(r'\bcalef\b')),
     ('nife target_os', re.compile(r'target_os\s*=\s*"nife"')),
 ]
+# The two findings a `Name:` block is allowed to raise, and only in the paragraph it sits in: the
+# block is the record of the ruling, so it holds the state and the name of whoever made it.
+BLOCK_LABELS = ('provenance block', "architect's name")
+# The comment prefixes a crate's docs are written in; the grammar, and so the header shape, is
+# `name_block`'s (`COMMENT_MARKERS`), read here rather than restated.
+BLOCK_PREFIXES = ('//!', '///')
+
 INCLUDE = re.compile(r'include_(?:bytes|str)!\(\s*"([^"]+)"')
 RUSTFMT_UNSTABLE = ('unstable_features', 'group_imports', 'imports_granularity')
 REQUIRED_LINTS = ('unsafe_op_in_unsafe_fn', 'missing_docs')
@@ -286,11 +302,41 @@ def manifest_findings(manifest, allow_unpublished, fork=False):
     return found
 
 
+# A line that ends a paragraph: a blank line, and an empty comment line, which is how a doc comment
+# writes the break between two paragraphs.
+PARAGRAPH_BREAK = re.compile(r'^\s*(?://[/!]?|\*+|#)?\s*$')
+
+
+def block_paragraphs(text):
+    """`[(first, last)]` line spans, 1-based and inclusive, of each paragraph holding a `Name:` block.
+
+    A paragraph runs from a line with text to the break after it, and a block's own paragraph is the
+    only span the block findings skip. The header shape is `name_block.header_lines`, so the set of
+    lines treated as a block is the reader's, not a second reading of the grammar.
+    """
+    headers = {number for prefix in BLOCK_PREFIXES
+               for number, _line in name_block.header_lines(text, prefix)}
+    if not headers:
+        return []
+    spans, start = [], None
+    for number, line in enumerate(text.split('\n') + [''], 1):
+        if not PARAGRAPH_BREAK.match(line) and start is None:
+            start = number
+        elif PARAGRAPH_BREAK.match(line) and start is not None:
+            spans.append((start, number - 1))
+            start = None
+    return [span for span in spans if any(span[0] <= header <= span[1] for header in headers)]
+
+
 def citation_findings(files):
     sites = {}
     for path, text in sorted(files.items()):
+        in_block = {number for first, last in block_paragraphs(text)
+                    for number in range(first, last + 1)}
         for n, line in enumerate(text.split('\n'), 1):
             for label, rx in CITATIONS:
+                if label in BLOCK_LABELS and n in in_block:
+                    continue
                 if rx.search(line):
                     sites.setdefault(label, []).append(f'{path}:{n}')
         here = path.split('/')[:-1]
@@ -485,6 +531,27 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
         (root / 'src' / 'lib.rs').write_text('//! See milestones 813. And calef.\n')
         got = citation_findings(text_files(root))
         expect('two citation kinds', len(got), 2)
+
+        # A crate carries a `Name:` block at its name, so the block's own paragraph is skipped by
+        # the two findings that read the block's text: the ruling, and whoever made it. Every
+        # other check still reads that paragraph, which is what the second case holds.
+        (root / 'src' / 'lib.rs').write_text(
+            '//! A crate.\n'
+            '//!\n'
+            '//! Name: ratified 2026-12-15 (calef, universal_serial_bus_host#95).\n'
+            '//!\n'
+            '//! Provenance is `design/naming/provenance.md`, read by a person.\n')
+        expect('a block paragraph passes, and its neighbours do not',
+               citation_findings(text_files(root)),
+               ['1 path into the nife tree line(s), first src/lib.rs:5'])
+        (root / 'src' / 'lib.rs').write_text(
+            '//! Name: ratified 2026-12-15 (calef, universal_serial_bus_host#95).\n'
+            '//!\n'
+            "//! A copy of calef's tool, which carries `Name: ratified` on its own items.\n")
+        expect('a block skips its paragraph and no other',
+               citation_findings(text_files(root)),
+               ['1 provenance block line(s), first src/lib.rs:3',
+                "1 architect's name line(s), first src/lib.rs:3"])
 
         (root / 'src' / 'lib.rs').write_text('//! A crate.\n')
         (root / 'rustfmt.toml').write_text('unstable_features = true\n')
