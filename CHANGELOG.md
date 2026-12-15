@@ -9,6 +9,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `proofs.yml`'s `exact-falsification-patches` defaults to true, so a crate takes the exact check
+  from the template revision it pins rather than opting in. A crate whose records have already
+  drifted turns red at the revision that reaches it, which is the point: the gate catches the
+  drift, not a reviewer weeks later. Such a crate adds the one-line exemption
+  `exact-falsification-patches: false` to its caller's `with:` block, and deletes that line once
+  its records are regenerated with `git diff` (#314).
 - `script/lint` pins `ShellCheck` beside `actionlint`. `helpers/install_shellcheck.sh` holds the
   version and checksum, the selftest installs it, and actionlint runs it through `-shellcheck`.
   A host or runner image with a newer ShellCheck then no longer turns the gate red with a finding
