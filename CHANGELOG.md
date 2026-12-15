@@ -82,6 +82,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   form to write (#222). Each caller takes the comment in its pull request for #223; from then on
   Dependabot moves each SHA and its comment together.
 
+- The scaffold's pull request template opens with an empty `<!-- Blocked on: -->` line and one
+  sentence saying when to fill it in. The draft check requires that line, and the template asked
+  for nothing of the kind, so a draft author meets the rule where they write the body instead of
+  in a document they may never open. Both comments are hidden, so a ready pull request renders
+  neither of them.
+
 ## v25 (2026-12-14)
 
 - `helpers/falsify.py --check --exact-patches` run on macOS now reports a shifted hunk, because
