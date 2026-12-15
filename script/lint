@@ -212,7 +212,7 @@ echo "==> the Held on line's form, and only a merge releases a target"
 sh helpers/held-on-selftest.sh
 echo "ok"
 
-echo "==> a refold cuts only our app's pull request of the newest release, from main"
+echo "==> a refold cuts our app's pull request of the newest release again, or opens a missing fold"
 # Runs helpers/changelog-pull-request.sh against a stand-in gh and a local bare repository: no network.
 sh helpers/changelog-pull-request-selftest.sh
 echo "ok"
