@@ -18,6 +18,22 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   no trigger, `label.yml` keeps its pull request triggers because no ruleset requires it, and a
   workflow that reports nothing required gains none.
 
+- `stale-pull-requests.yml` labels a pull request `blocked` beside `stalled`. The blocked shapes are
+  the ones that stall a merge candidate while it looks healthy: `mergeable` `CONFLICTING`, `BEHIND`
+  while armed, an armed branch with a failing required check, and a draft whose body names no
+  blocker. The label comes off at the next run when none holds. `mergeStateStatus`,
+  `autoMergeRequest` and the check conclusions come from one GraphQL query over the open pull
+  requests. The same `GITHUB_TOKEN` reads it with `contents: read`, `issues: write` and
+  `pull-requests: write`, and the one answer serves both labels, so a run makes no second API pass.
+  The idle window is now `idle-hours`, one hour by default, because an hour is the working
+  definition of a stall. `idle-days` stays an alias at 24 hours a day, so `7` is still 168 hours and
+  no caller changes. `blocked-minutes` defaults to 60, the same hour, and `blocked-label` and
+  `blocked-dry-run` turn the second sweep off or hold it read-only. The correction step also labels
+  and comments on a pull request that `actions/stale` misses. The rules are
+  `helpers/stale_pull_requests.py`'s, and `script/lint` runs its selftest over
+  `fixtures/stale-pull-requests/`, which gains a case per shape, a case for the label coming off,
+  and an idle of 59 minutes beside one of 61.
+
 - A falsification patch is anchored on its content, not its line numbers. Each hunk of a recorded
   patch carries `Region: <hunk> <path> <item> sha256:<digest>`, a digest of the text it replaces,
   written by the new `helpers/falsify.py --record` mode from the source. The check finds the region
