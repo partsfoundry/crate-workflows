@@ -1,0 +1,641 @@
+#!/usr/bin/env python3
+"""A change writes one fragment under `changelog.d/`; the release folds the fragments into a section.
+
+    python3 helpers/changelog_fragments.py order <dir>
+    python3 helpers/changelog_fragments.py text  <dir>
+    python3 helpers/changelog_fragments.py --selftest
+
+A fragment is `changelog.d/<issue>-<slug>.md`, where `<issue>` is one to six digits with no leading
+zero and `<slug>` is one to forty characters of `a-z`, `0-9` and single hyphens with no leading or
+trailing one; a change that answers no issue is `changelog.d/+<slug>.md`. One name holds one entry,
+in the form the released section gives it: a `- ` bullet with two-space continuations, or
+`### <title>`, one blank line, then adjacent bullets. UTF-8, LF line endings, one trailing newline,
+no tab, and no other blank line.
+
+`read` returns `(name, text)` pairs in the order `order` gives, and refuses a name or a body outside
+the grammar with the file and the fix. The order is a function of the names alone: a fragment whose
+name carries an issue comes before a `+` fragment, numbered fragments compare as integers in
+descending order, and a tie comes in ascending file name compared as bytes.
+
+`fold` is pure: it returns the new changelog text, with the shipped fragments and the released
+`## Unreleased` bullets under the tag's heading, and the shipped names. `apply` is its only writer:
+it folds, trims, checks the prose caps on a temporary copy, writes the changelog, and deletes the
+shipped fragments. `shipped_left` names a fragment still in the directory.
+
+`changelog.d` is a provisional name, as `AGENTS.md` asks beside a minted name, and its manual is
+`changelog.d/README.md`, the one `*.md` file there that is not a fragment.
+"""
+
+import os
+import re
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from changelog_fold import SPLIT_SHAPES, split  # noqa: E402
+from changelog_sections import check as sections_check  # noqa: E402
+from changelog_sections import keep  # noqa: E402
+import prose_caps  # noqa: E402
+
+UNRELEASED = '## Unreleased'
+EMPTY = 'Nothing yet.'
+POINTER = 'Changes for the next release are in changelog.d/.'
+DIRECTORY = 'changelog.d'
+MANUAL = 'README.md'
+SLUG_MAX = 40
+NUMBERED = re.compile(r'^([1-9]\d{0,5})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$')
+PLUS = re.compile(r'^\+([a-z0-9]+(?:-[a-z0-9]+)*)\.md$')
+
+
+class FragmentsError(Exception):
+    """A name or a body outside the fragment grammar, with the file and the fix in the message."""
+
+
+def parse_name(name):
+    """The issue number a fragment's name carries, or None for a `+` fragment.
+
+    A name outside `changelog.d/<issue>-<slug>.md` and `changelog.d/+<slug>.md` raises
+    FragmentsError, so a name with no place in the order stops the read beside the file's name.
+    """
+    match = NUMBERED.match(name)
+    if match:
+        number, slug = int(match.group(1)), match.group(2)
+    else:
+        match = PLUS.match(name)
+        if not match:
+            raise FragmentsError(
+                f'{name}: a fragment is named <issue>-<slug>.md or +<slug>.md, where <issue> is '
+                f'one to six digits with no leading zero and <slug> is 1 to {SLUG_MAX} characters '
+                f'of a-z, 0-9 and single hyphens')
+        number, slug = None, match.group(1)
+    if len(slug) > SLUG_MAX:
+        raise FragmentsError(
+            f'{name}: the slug is {len(slug)} characters and a fragment takes at most {SLUG_MAX}; '
+            f'shorten it')
+    return number
+
+
+def order(names):
+    """The section order: numbered before `+`, descending issue number, then name as bytes.
+
+    `README.md` is the directory's manual and no fragment, so it is dropped here and never placed.
+    """
+    rows = []
+    for name in names:
+        if name == MANUAL:
+            continue
+        number = parse_name(name)
+        rows.append(((1, 0, name.encode()) if number is None else (0, -number, name.encode()), name))
+    return [name for _, name in sorted(rows)]
+
+
+def check_body(name, text):
+    """Refuse a body outside the grammar, naming the file and the fix.
+
+    The checks run in this order, and a fault raises once, because the message a line yields is
+    part of the contract a caller reads: the opening line, the one-entry count, every later line,
+    then the empty body and the heading's one blank line.
+    """
+    if text.strip() == '':
+        raise FragmentsError(f'{name}: an entry is not empty; write the one entry the fragment holds')
+    lines = text.split('\n')
+    first = lines[0]
+    heading = first.startswith('### ')
+    if first.startswith('#') and not heading:
+        raise FragmentsError(f'{name}: a heading entry is ###; a fragment holds no ## heading')
+    if not heading and not first.startswith('- '):
+        raise FragmentsError(
+            f'{name}: a first line has no - ; open a bullet with "- " or a heading with "### "')
+    if not heading and any(line.startswith('- ') for line in lines[1:]):
+        raise FragmentsError(
+            f'{name}: a fragment holds one entry; a second "- " line is a change of its own and '
+            f'takes its own name')
+    for index, line in enumerate(lines[1:], start=1):
+        if line.startswith('  ') or (heading and line.startswith('- ')):
+            continue
+        if heading and index == 1 and line == '':
+            continue
+        raise FragmentsError(
+            f'{name}: a continuation begins with two spaces; indent every later line by two spaces')
+    if heading and (len(lines) < 2 or lines[1] != ''):
+        raise FragmentsError(
+            f'{name}: a heading entry has one blank line; put it after the ### title')
+    if heading and len(lines) < 3:
+        raise FragmentsError(f'{name}: a heading entry holds bullets; write at least one below the '
+                             f'blank line')
+    if '\r' in text:
+        raise FragmentsError(f'{name}: a fragment uses LF line endings; convert the file')
+    if '\t' in text:
+        raise FragmentsError(f'{name}: a fragment holds no tab; use spaces')
+
+
+def read(dir):
+    """[(name, text)] for each fragment in `dir`, in the order `order` gives.
+
+    `text` is the file's text with its single trailing newline removed and nothing else changed. An
+    absent directory is no fragment and returns an empty list.
+    """
+    directory = Path(dir)
+    if not directory.is_dir():
+        return []
+    pairs = []
+    for name in order([entry.name for entry in directory.glob('*.md')]):
+        path = directory / name
+        if not path.is_file():
+            raise FragmentsError(f'{name}: a fragment is a file, and this entry in {DIRECTORY} is '
+                                 f'not one')
+        entry = path.read_text(encoding='utf-8')
+        if entry.endswith('\n'):
+            entry = entry[:-1]
+        check_body(name, entry)
+        pairs.append((name, entry))
+    return pairs
+
+
+def text(dir):
+    """The entries the fold will emit, joined by a blank line."""
+    return '\n\n'.join(entry for _, entry in read(dir))
+
+
+def shipped_left(dir, names):
+    """The names in `names` still present in `dir`, in the order given."""
+    directory = Path(dir)
+    if not directory.is_dir():
+        return []
+    present = {entry.name for entry in directory.iterdir()}
+    return [name for name in names if name in present]
+
+
+def fold(changelog, released_changelog, released_fragments, current_fragments, tag, date,
+         trim_to=2):
+    """(text, names): the changelog with the release's fragments and bullets under a new heading.
+
+    `released_fragments` is the `(name, text)` pairs `read` returned at the tag, and every emitted
+    fragment entry is that text, never a reread of the working tree. The fragments come first, in
+    their order, then the bullets that were under the released `## Unreleased`, in file order: those
+    bullets are the pre-migration remainder, and keeping them below leaves the ordered run
+    unbroken. `names` is the shipped names, the newest `trim_to` released sections stay, and a
+    changelog with nothing to ship comes back unchanged, byte for byte.
+    """
+    names = [name for name, _ in released_fragments]
+    shipped = [entry for _, entry in released_fragments]
+    before, entries, after = split(changelog)
+    migrated = split(released_changelog)[1]
+    moved = [entry for entry in entries if entry in migrated]
+    kept = [entry for entry in entries if entry not in migrated]
+    if not shipped and not moved:
+        return changelog, names
+    if kept:
+        unreleased = '\n'.join(kept)
+    else:
+        # The line is a function of the names, held before the write: the shipped names are removed
+        # from the current set, and the directory is read again only to delete.
+        remaining = [name for name, _ in current_fragments if name not in names]
+        unreleased = POINTER if remaining else EMPTY
+    # A fragment is an entry of its own, so one blank line separates it from the next, the layout
+    # `text <dir>` prints. The migration bullets keep the layout of the released Unreleased block,
+    # which puts adjacent bullets on adjacent lines.
+    body = '\n\n'.join(shipped)
+    if moved:
+        body = (body + '\n\n' if body else '') + '\n'.join(moved)
+    block = [UNRELEASED, '', unreleased, '', f'## {tag} ({date})', '', body, '']
+    return keep('\n'.join(before + block + after), trim_to), names
+
+
+def apply(changelog_path, released_changelog_path, released_fragments, current_fragments, tag,
+          date, trim_to=2):
+    """0 with the changelog written, or 1 with one line naming what refused.
+
+    The steps run in this order, and the first three write nothing. A changelog that already
+    carries `## <tag> ` runs `shipped_left` first, so a run reports finished only with no shipped
+    name left; with none left it prints `done:` and returns 0. A released name absent from
+    `current_fragments` returns 1 naming it, because a hand deletion or a conflict resolution has
+    removed a whole entry. A name in both whose bytes differ returns 1 naming it, because shipping
+    it would release new text under the old entry and deleting it would drop the change. `fold` and
+    `keep` build the text, a temporary copy beside the changelog is judged by `prose_caps.check`,
+    the changelog is written, the shipped names are deleted, and `shipped_left` is read again.
+    """
+    current_path = Path(changelog_path)
+    changelog = current_path.read_text(encoding='utf-8')
+    released = Path(released_changelog_path).read_text(encoding='utf-8')
+    directory = current_path.parent / DIRECTORY
+    names = [name for name, _ in released_fragments]
+    if f'## {tag} ' in changelog:
+        left = shipped_left(directory, names)
+        if left:
+            print(f'{left[0]}: {tag} already has a heading and this fragment is still in '
+                  f'{DIRECTORY}; delete it', file=sys.stderr)
+            return 1
+        print(f'done: {tag} already has a heading in {changelog_path}')
+        return 0
+    current = {name: entry for name, entry in current_fragments}
+    for name, _ in released_fragments:
+        if name not in current:
+            print(f'{name}: the released fragment is gone from {DIRECTORY}; restore it or take the '
+                  f'release again', file=sys.stderr)
+            return 1
+    for name, entry in released_fragments:
+        if current[name] != entry:
+            print(f'{name}: the fragment changed after the tag, and {tag} releases the text it held '
+                  f'then; take a new slug for the change', file=sys.stderr)
+            return 1
+    new_text, names = fold(changelog, released, released_fragments, current_fragments, tag, date,
+                           trim_to)
+    new_text = keep(new_text, trim_to)
+    with tempfile.NamedTemporaryFile('w', dir=str(current_path.parent), delete=False,
+                                     encoding='utf-8', suffix='.md') as probe:
+        probe.write(new_text)
+        probe_path = probe.name
+    try:
+        _, found = prose_caps.check(probe_path, prose_caps.DEFAULTS)
+    finally:
+        os.unlink(probe_path)
+    if found:
+        for finding in found:
+            print(f'{changelog_path}: {finding}', file=sys.stderr)
+        return 1
+    current_path.write_text(new_text, encoding='utf-8')
+    for name in names:
+        try:
+            (directory / name).unlink()
+        except OSError:
+            pass
+    left = shipped_left(directory, names)
+    if left:
+        print(f'{left[0]}: the deletion failed and this fragment is still in {DIRECTORY}',
+              file=sys.stderr)
+        return 1
+    return 0
+
+
+def selftest():
+    import contextlib
+    import io
+
+    ok = True
+
+    def expect(label, got, want):
+        nonlocal ok
+        if got != want:
+            ok = False
+            print(f'FAIL {label}: got {got!r} want {want!r}', file=sys.stderr)
+
+    def write(directory, name, body):
+        (Path(directory) / name).write_text(body + '\n', encoding='utf-8')
+
+    def fails(call):
+        try:
+            call()
+        except FragmentsError as error:
+            return str(error)
+        return ''
+
+    def captured(call, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = call(*args)
+        return code, out.getvalue() + err.getvalue()
+
+    def changelog_sections_check(path, count):
+        return sections_check(path, {'released': count})[1]
+
+    def tree(root, name):
+        path = Path(root) / name
+        path.mkdir(parents=True)
+        (path / DIRECTORY).mkdir()
+        return path, path / 'CHANGELOG.md', path / DIRECTORY
+
+    def changelog(path, body):
+        path.write_text(body, encoding='utf-8')
+        return path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+
+        # 1. A good set: five fragments, one in the heading form, read in order and joined.
+        one = root / 'one'
+        one.mkdir()
+        for name, body in (('272-alpha.md', '- first\n  more'),
+                           ('260-beta.md', '### Fixed\n\n- one\n- two'),
+                           ('181-old.md', '- third'),
+                           ('+delta.md', '- fourth'),
+                           ('+gamma.md', '- fifth')):
+            write(one, name, body)
+        pairs = read(str(one))
+        expect('1 read returns the five in order', [name for name, _ in pairs],
+               ['272-alpha.md', '260-beta.md', '181-old.md', '+delta.md', '+gamma.md'])
+        expect('1 read keeps each text', [entry for _, entry in pairs],
+               ['- first\n  more', '### Fixed\n\n- one\n- two', '- third', '- fourth', '- fifth'])
+        expect('1 text joins the entries with a blank line', text(str(one)),
+               '- first\n  more\n\n### Fixed\n\n- one\n- two\n\n- third\n\n- fourth\n\n- fifth')
+
+        # 2. The compare: 1999 beside 2000 proves the integer compare, 1000 beside 1000 the byte
+        # compare, and the + pair its own byte order. Both input orders answer the same list.
+        six = ['1999-old.md', '2000-new.md', '1000-alpha.md', '1000-beta.md', '+alpha.md', '+beta.md']
+        want = ['2000-new.md', '1999-old.md', '1000-alpha.md', '1000-beta.md', '+alpha.md', '+beta.md']
+        for order_name, names in (('one', six), ('reverse', list(reversed(six)))):
+            two = root / ('two-' + order_name)
+            two.mkdir()
+            for name in names:
+                write(two, name, '- x')
+            expect(f'2 six names written in {order_name} order', [n for n, _ in read(str(two))],
+                   want)
+        expect('2 order on the reverse input', order(list(reversed(six))), want)
+
+        # 3. A name outside the grammar stops order and read with its name; the manual is no entry.
+        for bad in ('Notes.md', '272_underscore.md', '272-alpha-.md'):
+            directory = root / ('bad-' + bad.replace('.', '_'))
+            directory.mkdir()
+            write(directory, bad, '- one')
+            expect(f'3 read stops on {bad}', bad in fails(lambda d=str(directory): read(d)), True)
+            expect(f'3 order stops on {bad}', bad in fails(lambda n=bad: order([n])), True)
+        manual = root / 'manual'
+        manual.mkdir()
+        write(manual, MANUAL, '# The directory manual')
+        expect('3 the manual is no fragment', read(str(manual)), [])
+        expect('3 the manual is never placed', order([MANUAL]), [])
+
+        # 4. One body fault each, in the order the checks run, so each prints its one message.
+        faults = (('a first line with no - ', 'a line with no marker\n  continuation',
+                   'a first line has no - '),
+                  ('a second - line', '- one\n- two', 'a fragment holds one entry'),
+                  ('a continuation with no indent', '- one\nnot indented',
+                   'a continuation begins with two spaces'),
+                  ('an empty body', '', 'an entry is not empty'),
+                  ('a first line of ## Fixed', '## Fixed\n\n- one', 'a heading entry is ###'),
+                  ('a heading with no blank line', '### Fixed\n  - one',
+                   'a heading entry has one blank line'))
+        for index, (label, body, message) in enumerate(faults):
+            directory = root / 'body' / str(index)
+            directory.mkdir(parents=True)
+            (directory / '272-alpha.md').write_text(body + '\n', encoding='utf-8')
+            got = fails(lambda d=str(directory): read(d))
+            expect(f'4 {label} prints its message', (message in got, '272-alpha.md' in got),
+                   (True, True))
+
+        # 5. The unit shapes, the one list changelog_fold.py owns, through this import.
+        for label, shape, units in SPLIT_SHAPES:
+            expect(f'5 {label}', split(shape)[1], units)
+            expect(f'5 {label} drops no marker into an entry',
+                   any('Nothing yet.' in unit for unit in split(shape)[1]), False)
+
+        # 6. A fold with fragments: both released entries land in order, the unshipped two stay
+        # untouched, the pointer line names the directory, and each entry's text is unchanged.
+        six_path, six_changelog, six_dir = tree(root, 'six')
+        for name in ('272-alpha.md', '260-beta.md', '181-old.md', '+delta.md'):
+            write(six_dir, name, '- entry of ' + name)
+        six_pairs = read(str(six_dir))
+        changelog(six_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n')
+        code = apply(str(six_changelog), str(six_changelog), six_pairs[:2], six_pairs, 'v26',
+                     '2026-12-15')
+        folded = six_changelog.read_text(encoding='utf-8')
+        expect('6 apply writes', code, 0)
+        expect('6 both entries under v26 in order',
+               f'## v26 (2026-12-15)\n\n{six_pairs[0][1]}\n\n{six_pairs[1][1]}\n\n## v25' in folded,
+               True)
+        expect('6 the shipped files are gone',
+               [name for name in ('272-alpha.md', '260-beta.md') if (six_dir / name).exists()], [])
+        expect('6 the unshipped files stay',
+               sorted(entry.name for entry in six_dir.iterdir()), ['+delta.md', '181-old.md'])
+        expect('6 the unshipped bytes are unchanged',
+               (six_dir / '181-old.md').read_text(encoding='utf-8'), '- entry of 181-old.md\n')
+        expect('6 Unreleased reads the pointer line',
+               '## Unreleased\n\nChanges for the next release are in changelog.d/.\n\n## v26'
+               in folded, True)
+
+        # 7. A heading entry lands whole: one heading with its two bullets, one unit when re-read.
+        seven_path, seven_changelog, seven_dir = tree(root, 'seven')
+        write(seven_dir, '272-alpha.md', '### Fixed\n\n- one\n- two')
+        seven_pairs = read(str(seven_dir))
+        changelog(seven_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n')
+        code = apply(str(seven_changelog), str(seven_changelog), seven_pairs, seven_pairs, 'v26',
+                     '2026-12-15')
+        folded = seven_changelog.read_text(encoding='utf-8')
+        expect('7 the heading lands whole',
+               '## v26 (2026-12-15)\n\n### Fixed\n\n- one\n- two\n\n## v25' in folded, True)
+        section = folded.split('## v26 (2026-12-15)\n\n', 1)[1].split('\n\n## v25', 1)[0]
+        expect('7 the heading is one unit when re-split',
+               split('## Unreleased\n\n' + section + '\n\n## v1\n')[1],
+               ['### Fixed\n\n- one\n- two'])
+        expect('7 apply writes', code, 0)
+
+        # 8. The release that ships every fragment: `Nothing yet.` is chosen from the names left,
+        # not from the directory before the deletion, and the second fold is the same text.
+        eight_path, eight_changelog, eight_dir = tree(root, 'eight')
+        write(eight_dir, MANUAL, '# The directory manual')
+        for name in ('272-alpha.md', '260-beta.md', '181-old.md', '+delta.md'):
+            write(eight_dir, name, '- entry of ' + name)
+        eight_pairs = read(str(eight_dir))
+        changelog(eight_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n')
+        code = apply(str(eight_changelog), str(eight_changelog), eight_pairs, eight_pairs, 'v26',
+                     '2026-12-15')
+        folded = eight_changelog.read_text(encoding='utf-8')
+        expect('8 apply writes', code, 0)
+        expect('8 Unreleased reads Nothing yet.',
+               '## Unreleased\n\nNothing yet.\n\n## v26' in folded, True)
+        expect('8 the directory holds the manual only',
+               sorted(entry.name for entry in eight_dir.iterdir()), [MANUAL])
+        expect('8 the second fold is the same text',
+               fold(folded, folded, [], [], 'v26', '2026-12-15'), (folded, []))
+
+        # 9. fold deletes nothing; then a fragment directory with a subdirectory named like the
+        # fragment makes the deletion fail under any user, and apply names it.
+        nine_path, nine_changelog, nine_dir = tree(root, 'nine')
+        write(nine_dir, '272-alpha.md', '- entry')
+        nine_pairs = read(str(nine_dir))
+        body = '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n'
+        changelog(nine_changelog, body)
+        _, names = fold(body, body, nine_pairs, nine_pairs, 'v26', '2026-12-15')
+        expect('9 fold names the shipped fragment', names, ['272-alpha.md'])
+        expect('9 fold deletes nothing', (nine_dir / '272-alpha.md').exists(), True)
+        expect('9 shipped_left names it', shipped_left(str(nine_dir), names), ['272-alpha.md'])
+        blocked_path, blocked_changelog, blocked_dir = tree(root, 'nine-blocked')
+        (blocked_dir / '272-alpha.md').mkdir()
+        changelog(blocked_changelog, body)
+        pair = [('272-alpha.md', '- entry')]
+        code, printed = captured(apply, str(blocked_changelog), str(blocked_changelog), pair, pair,
+                                 'v26', '2026-12-15')
+        expect('9 a deleted name that did not delete is reported',
+               (code, '272-alpha.md' in printed), (1, True))
+
+        # 10. `done:` runs the deletion check first: a leftover refuses, and only a clean directory
+        # reaches `done:`.
+        ten_path, ten_changelog, ten_dir = tree(root, 'ten')
+        write(ten_dir, '272-alpha.md', '- entry')
+        ten_pairs = read(str(ten_dir))
+        changelog(ten_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v26 (2026-12-15)\n\n- entry\n\n'
+                  '## v25 (2026-12-14)\n\n- old\n')
+        code, printed = captured(apply, str(ten_changelog), str(ten_changelog), ten_pairs, ten_pairs,
+                                 'v26', '2026-12-15')
+        expect('10 a leftover refuses done', (code, '272-alpha.md' in printed), (1, True))
+        (ten_dir / '272-alpha.md').unlink()
+        code, printed = captured(apply, str(ten_changelog), str(ten_changelog), ten_pairs, ten_pairs,
+                                 'v26', '2026-12-15')
+        expect('10 done: once the directory is clean',
+               (code, 'done: v26 already has a heading' in printed), (0, True))
+
+        # 11. A released name whose bytes changed: refused and nothing written, and the same name
+        # with the released text is shipped and deleted.
+        eleven_path, eleven_changelog, eleven_dir = tree(root, 'eleven')
+        write(eleven_dir, '272-alpha.md', '- released text')
+        eleven_pairs = read(str(eleven_dir))
+        write(eleven_dir, '272-alpha.md', '- changed text')
+        changed_pairs = read(str(eleven_dir))
+        changelog(eleven_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n')
+        before = eleven_changelog.read_text(encoding='utf-8')
+        code, printed = captured(apply, str(eleven_changelog), str(eleven_changelog), eleven_pairs,
+                                 changed_pairs, 'v26', '2026-12-15')
+        expect('11 changed bytes stop apply', (code, '272-alpha.md' in printed), (1, True))
+        expect('11 changed bytes write nothing', eleven_changelog.read_text(encoding='utf-8'), before)
+        write(eleven_dir, '272-alpha.md', '- released text')
+        code, _ = captured(apply, str(eleven_changelog), str(eleven_changelog), eleven_pairs,
+                           read(str(eleven_dir)), 'v26', '2026-12-15')
+        expect('11 the released bytes ship and delete', (code, (eleven_dir / '272-alpha.md').exists()),
+               (0, False))
+
+        # 12. A released set that is not the current set: a fragment added after the tag carries the
+        # released entry's text under a name of its own, so a match on text would ship it and a
+        # match on names leaves it.
+        twelve_path, twelve_changelog, twelve_dir = tree(root, 'twelve')
+        write(twelve_dir, '272-alpha.md', '- one')
+        write(twelve_dir, '273-alpha.md', '- one')
+        released = [('272-alpha.md', '- one')]
+        changelog(twelve_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n')
+        code = apply(str(twelve_changelog), str(twelve_changelog), released,
+                     read(str(twelve_dir)), 'v26', '2026-12-15')
+        folded = twelve_changelog.read_text(encoding='utf-8')
+        expect('12 apply writes', code, 0)
+        expect('12 the new name stays', (twelve_dir / '273-alpha.md').exists(), True)
+        expect('12 the new name is in no section', ('273-alpha' in folded, folded.count('- one')),
+               (False, 1))
+
+        # 13. The migration release: the fragment first, then the released bullets in file order; a
+        # current bullet that missed the tag stays, and a fragment added since stays in the
+        # directory and in no section.
+        thirteen_path, thirteen_changelog, thirteen_dir = tree(root, 'thirteen')
+        write(thirteen_dir, '272-alpha.md', '- fragment entry')
+        released_pairs = read(str(thirteen_dir))
+        released_text = ('# C\n\n## Unreleased\n\n- first bullet\n  more of it\n- second bullet\n\n'
+                         '## v25 (2026-12-14)\n\n- old\n')
+        (thirteen_path / 'released.md').write_text(released_text, encoding='utf-8')
+        write(thirteen_dir, '273-alpha.md', '- third fragment')
+        changelog(thirteen_changelog, released_text.replace('## Unreleased\n\n',
+                                                            '## Unreleased\n\n- third bullet\n'))
+        code = apply(str(thirteen_changelog), str(thirteen_path / 'released.md'), released_pairs,
+                     read(str(thirteen_dir)), 'v26', '2026-12-15')
+        folded = thirteen_changelog.read_text(encoding='utf-8')
+        expect('13 apply writes', code, 0)
+        expect('13 the fragment comes before the bullets',
+               '## v26 (2026-12-15)\n\n- fragment entry\n\n- first bullet\n  more of it\n'
+               '- second bullet\n\n## v25' in folded, True)
+        expect('13 the missed bullet stays under Unreleased',
+               '## Unreleased\n\n- third bullet\n\n## v26' in folded, True)
+        expect('13 the later fragment stays', (thirteen_dir / '273-alpha.md').exists(), True)
+        expect('13 the later fragment is in no section', 'third fragment' in folded, False)
+
+        # 14. The trim: at the default the third released section goes and the file passes the gate
+        # at 2; at 3 all three stay, the gate passes at 3 and fails at 2.
+        fourteen_path, fourteen_changelog, fourteen_dir = tree(root, 'fourteen')
+        write(fourteen_dir, '272-alpha.md', '- new entry')
+        fourteen_pairs = read(str(fourteen_dir))
+        three_releases = ('# C\n\n## Unreleased\n\nNothing yet.\n\n'
+                          '## v25 (2026-12-14)\n\n- five\n\n## v24 (2026-12-14)\n\n- four\n\n'
+                          '## BUGS\n\n- bug\n')
+        changelog(fourteen_changelog, three_releases)
+        code = apply(str(fourteen_changelog), str(fourteen_changelog), fourteen_pairs,
+                     fourteen_pairs, 'v26', '2026-12-15')
+        folded = fourteen_changelog.read_text(encoding='utf-8')
+        expect('14 apply writes', code, 0)
+        expect('14 the oldest section is gone', ('## v24' in folded, '- four' in folded),
+               (False, False))
+        expect('14 the file passes the gate at 2',
+               changelog_sections_check(fourteen_changelog, 2), [])
+        kept_three, _ = fold(three_releases, three_releases, fourteen_pairs, fourteen_pairs, 'v26',
+                             '2026-12-15', trim_to=3)
+        expect('14 trim_to 3 keeps v24', '## v24' in kept_three, True)
+        (fourteen_path / 'trim3.md').write_text(kept_three, encoding='utf-8')
+        expect('14 trim_to 3 passes the gate at 3',
+               changelog_sections_check(fourteen_path / 'trim3.md', 3), [])
+        expect('14 trim_to 3 fails the gate at 2',
+               len(changelog_sections_check(fourteen_path / 'trim3.md', 2)), 1)
+
+        # 15. No fragments and nothing new: the file comes back byte for byte, so a caller's
+        # `git diff --cached --quiet` skips.
+        fifteen = root / 'fifteen'
+        fifteen.mkdir()
+        five_changelog = changelog(fifteen / 'CHANGELOG.md',
+                                   '# C\n\n## Unreleased\n\nNothing yet.\n\n'
+                                   '## v25 (2026-12-14)\n\n- old\n')
+        before = five_changelog.read_text(encoding='utf-8')
+        code = apply(str(five_changelog), str(five_changelog), [], [], 'v26', '2026-12-15')
+        expect('15 apply writes', code, 0)
+        expect('15 the file is unchanged byte for byte', five_changelog.read_text(encoding='utf-8'),
+               before)
+
+        # 16. An already-folded tag prints `done:` and writes nothing.
+        sixteen_path, sixteen_changelog, sixteen_dir = tree(root, 'sixteen')
+        changelog(sixteen_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v26 (2026-12-15)\n\n- entry\n\n'
+                  '## v25 (2026-12-14)\n\n- old\n')
+        before = sixteen_changelog.read_text(encoding='utf-8')
+        code, printed = captured(apply, str(sixteen_changelog), str(sixteen_changelog), [], [],
+                                 'v26', '2026-12-15')
+        expect('16 done: and exit 0', (code, 'done: v26 already has a heading' in printed),
+               (0, True))
+        expect('16 nothing is written', sixteen_changelog.read_text(encoding='utf-8'), before)
+
+        # 17. The directory's own file survives: the released set is the fragments, never every
+        # `*.md`.
+        seventeen_path, seventeen_changelog, seventeen_dir = tree(root, 'seventeen')
+        write(seventeen_dir, MANUAL, '# The directory manual')
+        write(seventeen_dir, '272-alpha.md', '- entry')
+        seventeen_pairs = read(str(seventeen_dir))
+        changelog(seventeen_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n')
+        code = apply(str(seventeen_changelog), str(seventeen_changelog), seventeen_pairs,
+                     seventeen_pairs, 'v26', '2026-12-15')
+        expect('17 the manual survives', (code, (seventeen_dir / MANUAL).exists()), (0, True))
+        expect('17 the fragment is gone', (seventeen_dir / '272-alpha.md').exists(), False)
+
+        # 18. A released name gone from the directory: refused before the write, so a conflict
+        # resolution that dropped a file cannot release a section missing its entry.
+        eighteen_path, eighteen_changelog, eighteen_dir = tree(root, 'eighteen')
+        changelog(eighteen_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n')
+        before = eighteen_changelog.read_text(encoding='utf-8')
+        code, printed = captured(apply, str(eighteen_changelog), str(eighteen_changelog),
+                                 [('272-alpha.md', '- entry')], [], 'v26', '2026-12-15')
+        expect('18 a missing released name stops apply', (code, '272-alpha.md' in printed),
+               (1, True))
+        expect('18 nothing is written', eighteen_changelog.read_text(encoding='utf-8'), before)
+
+    print('changelog_fragments selftest: %s' % ('ok' if ok else 'FAILED'))
+    return 0 if ok else 1
+
+
+def main(argv):
+    try:
+        if argv == ['--selftest']:
+            return selftest()
+        if len(argv) == 2 and argv[0] == 'order':
+            print('\n'.join(order([entry.name for entry in Path(argv[1]).glob('*.md')])))
+            return 0
+        if len(argv) == 2 and argv[0] == 'text':
+            print(text(argv[1]))
+            return 0
+    except FragmentsError as error:
+        print(f'changelog_fragments: {error}', file=sys.stderr)
+        return 1
+    print(__doc__, file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
