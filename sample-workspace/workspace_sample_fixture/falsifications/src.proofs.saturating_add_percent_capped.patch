@@ -1,3 +1,5 @@
+Region: 1 src/lib.rs saturating_add_percent sha256:44efb09794268f04c541beaa299e5cb6228a834607c2405d84a7f55c231ea165
+
 diff --git a/src/lib.rs b/src/lib.rs
 index de68769..4561547 100644
 --- a/src/lib.rs
