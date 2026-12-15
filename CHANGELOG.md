@@ -37,6 +37,13 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   option, its parser and `fixtures/register-names-opcode/good` go with it; the bad fixture keeps
   proving that a bare `SIZE` fails, and nife's vendor pin follows in its own pull request.
 
+- `arm.yml` arms a pull request on a branch that requires a merge queue. There GitHub ignores the
+  merge method the command carries, and adds the pull request to the queue once its required checks
+  pass. The one-method check is therefore not the obstacle the BUGS entry named. #284 was armed at
+  04:08 UTC, queued at 04:37 and merged at 04:55. The check still stops a repository that allows
+  several methods, and every repository here allows `merge` alone.
+  `docs/arming-bot-pull-requests.md` states both (#205).
+
 - `script/apply-settings` sends `security.dependabot_alerts` through
   `PUT repos/{repo}/vulnerability-alerts` and `DELETE repos/{repo}/vulnerability-alerts` instead of
   in the `security_and_analysis` PATCH, which accepts that key with a 200 and then ignores it.
@@ -67,11 +74,18 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   it dispatched, a red one included, in place of "no run found". The gate job takes
   `actions: write` for the dispatch, which the caller's release job grants
   (`scaffold/caller-workflows/release.yml`, `scaffold-workspace/release.yml`), so a caller adopts
-  both together. Its timeout is 95 minutes, and its last step states a 90-minute budget floor, so a
-  caller that never took the scaffold's `gate` line still passes a long wait. That line ships to
-  callers too. A caller with more mutants than an 80-minute
-  wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release when the
-  run finishes.
+  both together. Its timeout is 95 minutes, and the gate takes its 90-minute budget from the
+  default table in `helpers/job_budget.py`, so the 80-minute wait it bounds fits with no budget
+  line in any caller's file. A caller raises a job above its default in its own
+  `.github/ci-job-budgets`, one line with its reason. A caller with more mutants than an
+  80-minute wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release
+  when the run finishes.
+
+- `check / supply-chain` now fails a draft pull request whose body carries no `Blocked on:` line
+  naming something. A draft says what has not happened yet; a ready pull request needs no line,
+  and a quoted example in a code block does not count. `helpers/draft_blocked_on.py` (provisional
+  name) reads the body and the draft state the event carries, never the API, and its selftest
+  needs no token ([docs/draft-pull-requests.md](docs/draft-pull-requests.md)).
 
 - `stale-pull-requests.yml` labels a pull request `blocked` beside `stalled`. The blocked shapes are
   the ones that stall a merge candidate while it looks healthy: `mergeable` `CONFLICTING`, `BEHIND`

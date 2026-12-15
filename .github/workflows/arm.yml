@@ -134,7 +134,21 @@ jobs:
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" >"$RUNNER_TEMP/pull-request.json"
-          arguments=(decide --verdict "$VERDICT" --head "$HEAD_SHA" --pull-request-json "$RUNNER_TEMP/pull-request.json" --github-output "$GITHUB_OUTPUT")
+          # The second state: GitHub clears auto_merge when it enqueues a pull request, so the
+          # pull request alone calls every queued pull request unarmed. The queue entry is read
+          # beside it, and `decide` judges the two together.
+          query=$(cat <<'EOF'
+          query($owner: String!, $name: String!, $number: Int!) {
+            repository(owner: $owner, name: $name) {
+              pullRequest(number: $number) { mergeQueueEntry { position state } }
+            }
+          }
+          EOF
+          )
+          gh api graphql -f query="$query" -f owner="${GITHUB_REPOSITORY%%/*}" \
+            -f name="${GITHUB_REPOSITORY#*/}" -F number="$NUMBER" \
+            >"$RUNNER_TEMP/merge-queue.json"
+          arguments=(decide --verdict "$VERDICT" --head "$HEAD_SHA" --pull-request-json "$RUNNER_TEMP/pull-request.json" --merge-queue-json "$RUNNER_TEMP/merge-queue.json" --github-output "$GITHUB_OUTPUT")
           if [ -n "$EVENT_HEAD" ]; then
             arguments+=(--event-head "$EVENT_HEAD")
           fi
@@ -181,6 +195,23 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: helpers
+          persist-credentials: false
+          token: ${{ steps.app.outputs.token }}
+      - name: the state the pull request is in
+        id: state
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NUMBER: ${{ needs.judge.outputs.number }}
+        run: |
+          set -euo pipefail
+          python3 .crate-workflows/helpers/bot_pull_request.py state \
+            --repository "$GITHUB_REPOSITORY" --pull-request "$NUMBER" --github-output "$GITHUB_OUTPUT"
       - name: act
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -190,6 +221,8 @@ jobs:
           HEAD_SHA: ${{ needs.judge.outputs.head_sha }}
           REASON: ${{ needs.judge.outputs.reason }}
           FINDINGS: ${{ needs.judge.outputs.findings }}
+          STATE: ${{ steps.state.outputs.state }}
+          QUEUE_POSITION: ${{ steps.state.outputs.queue_position }}
         run: |
           set -euo pipefail
           r="$GITHUB_REPOSITORY"
@@ -197,14 +230,43 @@ jobs:
             echo "the judgment's outputs are malformed: number \"$NUMBER\", head \"$HEAD_SHA\", action \"$ACTION\""
             exit 1
           fi
-          armed="$(gh api "repos/$r/pulls/$NUMBER" --jq '.auto_merge != null')"
+          case "$STATE" in
+            queued) state_text="queued at position $QUEUE_POSITION" ;;
+            *) state_text="$STATE" ;;
+          esac
+          # A queued pull request leaves the queue with dequeuePullRequest; auto-merge is already
+          # off, so --disable-auto has nothing to turn off and fails.
+          disarm() {
+            case "$STATE" in
+              queued)
+                pr_id="$(gh pr view "$NUMBER" -R "$r" --json id -q .id)"
+                # shellcheck disable=SC2016 # $id is the mutation's variable, not a shell one
+                gh api graphql -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { pullRequest { number } } }' -f id="$pr_id" >/dev/null
+                echo "dequeued; it was $state_text"
+                ;;
+              armed)
+                gh pr merge "$NUMBER" -R "$r" --disable-auto
+                echo "disarmed; it was armed"
+                ;;
+              *)
+                echo "not armed; nothing to disarm"
+                ;;
+            esac
+          }
           if [ "$ACTION" = "arm" ]; then
+            # The judged state can differ from the one decide read: a pull request can join the
+            # queue between the two reads. Arming it again would take it out of the queue, which
+            # is the churn this guard exists to stop.
+            if [ "$STATE" = "queued" ]; then
+              echo "queued at $QUEUE_POSITION; the queue carries it, so there is nothing to arm"
+              exit 0
+            fi
             methods="$(gh api "repos/$r" --jq '[if .allow_merge_commit then "merge" else empty end, if .allow_squash_merge then "squash" else empty end, if .allow_rebase_merge then "rebase" else empty end] | join(" ")')"
             if ! [[ "$methods" =~ ^[a-z]+$ ]]; then
               echo "the repository allows \"$methods\"; arm.yml arms only with the one merge method a repository allows"
               exit 1
             fi
-            if [ "$armed" = "true" ]; then
+            if [ "$STATE" = "armed" ]; then
               gh pr merge "$NUMBER" -R "$r" --disable-auto
             fi
             if ! gh pr merge "$NUMBER" -R "$r" --auto "--$methods" --match-head-commit "$HEAD_SHA"; then
@@ -217,9 +279,7 @@ jobs:
             fi
             echo "armed, or merged at once, at $HEAD_SHA with --$methods"
           elif [ "$ACTION" = "review" ]; then
-            if [ "$armed" = "true" ]; then
-              gh pr merge "$NUMBER" -R "$r" --disable-auto
-            fi
+            disarm
             if ! gh api "repos/$r/labels/dependency-review" >/dev/null; then
               echo "the label dependency-review does not exist in $r: run script/apply-settings $r from a checkout of partsfoundry/crate-workflows"
               exit 1
@@ -231,7 +291,7 @@ jobs:
             {
               echo "<!-- arm.yml: dependency review -->"
               echo
-              echo "This pull request is not armed: $REASON."
+              echo "This pull request was $state_text when it was judged: $REASON."
               echo
               echo "Judged at \`$HEAD_SHA\`; the findings:"
               echo
@@ -249,12 +309,7 @@ jobs:
             fi
             echo "marked for a dependency review"
           else
-            if [ "$armed" = "true" ]; then
-              gh pr merge "$NUMBER" -R "$r" --disable-auto
-              echo "disarmed"
-            else
-              echo "not armed; nothing to disarm"
-            fi
+            disarm
           fi
 
   # A run that fails or is cancelled says nothing reliable about the head, so a pull request from
@@ -266,7 +321,10 @@ jobs:
     if: ${{ !inputs.dry-run && (failure() || cancelled()) && contains(fromJSON('["dependabot[bot]","nife-smelter[bot]","partsfoundry-smelter[bot]"]'), github.event.pull_request.user.login) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions: {}
+    # contents: read is the checkout that carries helpers/bot_pull_request.py, read at this
+    # workflow's own commit; nothing here reads the pull request's code.
+    permissions:
+      contents: read
     steps:
       - name: the app credentials exist
         run: |
@@ -289,13 +347,32 @@ jobs:
           app-id: ${{ secrets.NIFE_SMELTER_APP_ID }}
           private-key: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
           permission-pull-requests: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: helpers
+          persist-credentials: false
+      - name: the state the pull request is in
+        id: state
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          python3 .crate-workflows/helpers/bot_pull_request.py state \
+            --repository "$GITHUB_REPOSITORY" --pull-request "$NUMBER" --github-output "$GITHUB_OUTPUT"
       - name: disarm
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           NUMBER: ${{ github.event.pull_request.number }}
           AUTHOR: ${{ github.event.pull_request.user.login }}
+          STATE: ${{ steps.state.outputs.state }}
+          QUEUE_POSITION: ${{ steps.state.outputs.queue_position }}
         run: |
           set -euo pipefail
+          r="$GITHUB_REPOSITORY"
           if [ -z "$NUMBER" ]; then
             echo "no pull request in this event; nothing to disarm"
             exit 0
@@ -308,10 +385,20 @@ jobs:
               exit 0
               ;;
           esac
-          armed="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq '.auto_merge != null')"
-          if [ "$armed" = "true" ]; then
-            gh pr merge "$NUMBER" -R "$GITHUB_REPOSITORY" --disable-auto
-            echo "disarmed: the run did not finish"
-          else
-            echo "not armed; the run did not finish"
-          fi
+          # A queued pull request leaves the queue with dequeuePullRequest; its auto-merge is
+          # already off, so --disable-auto has nothing to turn off and fails.
+          case "$STATE" in
+            queued)
+              pr_id="$(gh pr view "$NUMBER" -R "$r" --json id -q .id)"
+              # shellcheck disable=SC2016 # $id is the mutation's variable, not a shell one
+              gh api graphql -f query='mutation($id: ID!) { dequeuePullRequest(input: {id: $id}) { pullRequest { number } } }' -f id="$pr_id" >/dev/null
+              echo "dequeued: the run did not finish, and the pull request was queued at position $QUEUE_POSITION"
+              ;;
+            armed)
+              gh pr merge "$NUMBER" -R "$r" --disable-auto
+              echo "disarmed: the run did not finish, and the pull request was armed"
+              ;;
+            *)
+              echo "not armed; the run did not finish"
+              ;;
+          esac

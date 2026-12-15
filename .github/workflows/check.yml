@@ -566,6 +566,18 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
+      # A draft is a claim that a named thing has not happened yet, and a claim with no name in it
+      # is a hedge that auto-merge cannot see and a reviewer cannot judge. The step reads the body
+      # and the draft state the event carries, never the API (helpers/draft_blocked_on.py states
+      # the form). A pull request that is not a draft always passes, and off a pull request there
+      # is no draft state to judge, so the step is a no-op. It runs before the job's own work so a
+      # draft that says nothing fails in seconds, whatever else the job would find.
+      - name: a draft says what it is blocked on
+        if: github.event_name == 'pull_request'
+        env:
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s' "$PR_BODY" | python3 .crate-workflows/helpers/draft_blocked_on.py --draft "$PR_DRAFT"
       # The caller's own workflow files: a `uses:` carries a full 40-hex SHA and, in a trailing
       # comment, the release that SHA is (`@<SHA> # v3`). Local `./` actions are in this tree and
       # exempt. Dependabot bumps the SHA and the comment together.
