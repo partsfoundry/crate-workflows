@@ -629,7 +629,12 @@ jobs:
         run: |
           suffix=$(.crate-workflows/helpers/crate-slug.sh "$MANIFEST")
           [ -z "$suffix" ] || echo "CODEQL_CATEGORY=/crate:${suffix#-}" >> "$GITHUB_ENV"
+      # A merge group build names no pull request, and the CodeQL action resolves its ref through
+      # the REST API, which does not serve refs/heads/gh-readonly-queue/..., while the same content
+      # was scanned on each entry's own pull request run. cargo deny and cargo machete still run on
+      # the group, so the required check still judges dependency policy on the batch head.
       - name: CodeQL (Rust, build-mode none)
+        if: github.event_name != 'merge_group'
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4
         with:
           languages: rust
@@ -637,6 +642,7 @@ jobs:
       # The analyze action uploads its own SARIF; nife's split-job retry exists for its four-language
       # matrix, and one language in one job does not need it.
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4
+        if: github.event_name != 'merge_group'
         with:
           category: ${{ env.CODEQL_CATEGORY }}
       - name: budget
