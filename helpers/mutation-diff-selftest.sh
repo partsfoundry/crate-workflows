@@ -32,7 +32,8 @@
 #
 # - no full run anywhere: fail;
 # - a green full run at the head commit: pass;
-# - a green full run at another commit: fail;
+# - a green full run at another commit, which the stand-in answers even to a listing at the head:
+#   fail, refused on the run's own head_sha;
 # - a green run at the head commit that tested nothing (`deferred`): fail.
 #
 # Each case is committed on a throwaway detached worktree of this checkout (a shallow checkout
@@ -256,17 +257,18 @@ for plan in success failure cancelled skipped; do
 done
 echo "==> mutation-diff selftest: the verdict passes its three cases only"
 # The stand-in answers only the two reads verify makes; any other read is an error, so a change in
-# what the helper asks is red here rather than silently unanswered.
+# what the helper asks is red here rather than silently unanswered. Its one run carries the fields
+# an Actions run always carries, head_sha among them, and it answers a listing whatever commit the
+# query names, as the release gate's own stand-in does: the run's head_sha is then what the reader
+# compares, so a run at another commit is refused by the reader, not only by the query.
 mkdir -p "$work/bin"
 cat >"$work/bin/gh" <<'GH'
 #!/bin/sh
 [ "$1" = api ] || { echo "stand-in gh: unexpected $*" >&2; exit 1; }
 case "$2" in
-repos/partsfoundry/example/actions/workflows/mutation.yml/runs\?head_sha=*)
-	sha="${2#*head_sha=}"
-	sha="${sha%%&*}"
-	if [ -n "${FAKE_GREEN_SHA:-}" ] && [ "$sha" = "$FAKE_GREEN_SHA" ]; then
-		echo '{"workflow_runs":[{"id":4242,"conclusion":"success"}]}'
+repos/partsfoundry/example/actions/workflows/mutation.yml/runs\?*)
+	if [ -n "${FAKE_GREEN_SHA:-}" ]; then
+		printf '{"workflow_runs":[{"id":4242,"status":"completed","conclusion":"success","head_sha":"%s","head_branch":"main","event":"workflow_dispatch"}]}\n' "$FAKE_GREEN_SHA"
 	else
 		echo '{"workflow_runs":[]}'
 	fi
