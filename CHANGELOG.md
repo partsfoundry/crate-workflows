@@ -18,6 +18,20 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   immediately: GitHub may delay a scheduled run, and the existing concurrency group lets a release
   run go first.
 
+- The `main` ruleset in `settings/repository-settings.json` carries a merge queue, so every crate
+  repository takes one at its next `script/apply-settings`. The queue merges with `MERGE`, builds
+  up to five entries, merges up to five at once, waits five minutes for a minimum of one entry,
+  groups by `HEADGREEN`, and allows 60 minutes for a check to report. A pull request that `main`
+  passes while its checks run is built on the current `main` and needs no branch update first, so
+  it no longer waits armed and behind. The ruleset call answers `422 Invalid property /rules/4`
+  when `min_entries_to_merge_wait_minutes` is missing and names no field; the ruleset's `_readme`
+  says so. `apply-settings` already sends a parameterized rule as its `parameters` and
+  `check-settings` already compares one, so neither script changes. Text that said a branch must
+  be up to date with `main`, or that a crate has no merge queue, is corrected in `README.md`,
+  `docs/arming-bot-pull-requests.md`, `docs/testing-a-release.md`, `release-weekly.yml`, `hold.yml`,
+  `scaffold/caller-workflows/hold.yml`, `helpers/held-on-rerun.sh` and `helpers/job_budget.py`. No
+  helper's behavior changes.
+
 - `helpers/semver_major.py` drops the location a finding carries before it compares the pull
   request's findings with its merge base's, and now drops `, previously at /path:line` too, the
   form `inherent_associated_pub_const_missing` prints (#229). A major break the base already

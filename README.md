@@ -299,11 +299,10 @@ Three counters print that format: `passive_voice.py --counts`, `typos_counts.py`
 
 ## Required checks
 
-The ruleset on `main` requires eleven checks, with branches up to date: the seven `check /` jobs
-(fmt, clippy, tests, coverage, standalone, supply-chain, mutation-diff), the three `proofs /` jobs
-(kani, falsify, loom; a skipped loom passes), and the hold. The names are the caller's job id, a
-slash, and the reusable workflow's job name; `scaffold/` fixes the caller job ids so the two ends
-cannot drift.
+The ruleset on `main` requires eleven checks through a merge queue: the seven `check /` jobs, the
+three `proofs /` jobs, and the hold. The queue builds each entry on current `main`, so no branch
+update is needed before a merge. The names are the caller's job id, a slash, and the workflow's job
+name; `scaffold/` fixes the ids so the two ends cannot drift.
 
 ```
 check / fmt, check / clippy, check / tests, check / coverage, check / standalone, check / supply-chain,

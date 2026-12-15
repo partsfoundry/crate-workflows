@@ -2,9 +2,9 @@
 
 The canary repository `partsfoundry/crate-workflows-test` adopts every release before anything depends
 on one. After cutting a tag, open a pull request there that moves every caller's pin
-to the new release's commit, expect the eleven required checks green, and merge it. A release is
-not depended on until the canary has adopted it, and a canary pin behind the newest release is
-the lag check's red, by design. The canary is also the repository `apply-settings` and `check-settings` run
+to the new release's commit, expect the eleven required checks green, and merge it through the
+queue. A release is not depended on until the canary has adopted it, and a canary pin behind the
+newest release is the lag check's red, by design. The canary is also the repository `apply-settings` and `check-settings` run
 against, so the drift check always reads a real one.
 
 `.github/workflows/canary-adopt.yml` opens that pull request when a release is published (or on a
