@@ -7,6 +7,8 @@
         --events-dir DIR [--idle-hours H] [--idle-days D] [--now TIMESTAMP]
     python3 helpers/stale_pull_requests.py blocked --label LABEL --minutes M --pull-requests PATH
         [--now TIMESTAMP]
+    python3 helpers/stale_pull_requests.py pool --runs PATH --run-id ID [--minutes M] [--issue N]
+        [--body-output PATH] [--now TIMESTAMP]
     python3 helpers/stale_pull_requests.py --selftest
 
 `exempt-labels` prints `exempt labels: <list>`, the labels that exempt a pull request in this run:
@@ -61,14 +63,45 @@ the same PATH and no events. A pull request gets `blocked` when any of these hol
 
 The label comes off a pull request that carries it when none of the four holds.
 
+`pool` says whether this repository's runner pool is starved, and what the sweep should do about the
+one tracking issue that records it. PATH is the answer of
+`gh api repos/<owner>/<repo>/actions/runs?per_page=100`, one page, or the array of pages its
+`--slurp` form makes; each page carries `workflow_runs`. It is read with the same token and the same
+permissions the rest of the job uses. ID is the run the sweep is executing in; it is left out of the
+count, because the sweep's own run is in progress whenever this step runs, and counting it would hide
+every starvation.
+
+The pool is starved when at least one run is `queued`, no run is `in_progress`, and the oldest
+queued run was created more than M minutes before `--now`. M defaults to 20. A queued run has no
+runner assigned, so nothing in the repository moves until one is free, and every pull request
+waiting on a check waits on the ceiling rather than on its own code. That is why the finding is on
+the repository and not on a pull request: eleven armed pull requests can each be green on an earlier
+head while the pool they share holds nothing.
+
+`pool` prints one line and writes no label:
+
+- `open issue: <n> queued, none in progress, the oldest for <m> minutes` when the pool is starved
+  and ISSUE is 0 or absent. The step opens the tracking issue with the body `--body-output` writes.
+- `keep issue #<N>: still starved, <n> queued, none in progress, the oldest for <m> minutes` when it
+  is starved and N is open. The issue already names this episode, and one finding per episode is the
+  rule, so the step writes nothing.
+- `close issue #<N>: <n> runs in progress`, `close issue #<N>: nothing has waited more than <m>
+  minutes` or `close issue #<N>: no open runs` when it is not starved and N is open. The step
+  comments and closes.
+
+`--body-output PATH` writes the issue's body whenever the pool is starved: the state, the recovery
+(keep the change that unblocks, cancel the rest by id, re-run those ids once it lands) and one row
+per queued run with its id, the time it was queued and how long it has waited.
+
 `stalled` prints one line per pull request it would change on standard output and nothing else,
 `add #<number>: <reason>`, `remove #<number>: <reason>` or `keep #<number>: <reason>`; `blocked`
 prints `blocked on #<number>: <shapes>` or `blocked off #<number>: <reason>`. A pull request neither
 rule would change and that carries no label gets no line. Each exits 0 when every pull request was
 decided, and 1, with one line `stale_pull_requests: <what failed>` on standard error, when a file
 cannot be read or parsed, a pull request lacks a field the rules read, a `labeled` event for stalled
-lacks `created_at`, or a time does not parse; it prints the decisions made before the failure. Bad
-usage exits 2.
+lacks `created_at`, or a time does not parse; `pool` exits 1 the same way when a run lacks `id`,
+`status` or, queued, `created_at`, or its window is not above zero; it prints the decisions made
+before the failure. Bad usage exits 2.
 """
 
 import argparse
@@ -91,6 +124,10 @@ BEHIND = 'BEHIND'
 BLOCKED_STATE = 'BLOCKED'
 FAILED_CONCLUSIONS = ('FAILURE', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE')
 FAILED_STATES = ('FAILURE', 'ERROR')
+QUEUED = 'queued'
+IN_PROGRESS = 'in_progress'
+STARVED_MINUTES = 20  # the queue a pool may hold before it is starved rather than provisioned
+POOL_MARKER = '<!-- starved-pool -->'  # the first line of the one issue an episode gets
 # `Blocked on: #267`, `**Blocked on:** #267` and a quoted line all state the blocker.
 BLOCKED_ON = re.compile(r'^[\s>*_]*\**\s*blocked on\s*:')
 STALLED_FIELDS = ('number', 'updatedAt', 'labels')
@@ -336,6 +373,140 @@ def blocked(label, minutes, pull_requests_path, now, out):
     return 0
 
 
+def quantity(count, one, many):
+    """`1 run`, `3 runs`: the count with the word that fits it."""
+    return f'{count} {one if count == 1 else many}'
+
+
+def window_text(minutes):
+    """`20 minutes`, `1.5 minutes`: a window as the lines and the body state it."""
+    if float(minutes).is_integer():
+        return quantity(int(minutes), 'minute', 'minutes')
+    return f'{minutes:g} minutes'
+
+
+def run_pages(path):
+    """[pages] from PATH: one page as `gh api` answers it, or the array `--slurp` makes of several."""
+    with open(path, encoding='utf-8') as source:
+        answer = json.load(source)
+    pages = answer if isinstance(answer, list) else [answer]
+    if not pages or any(not isinstance(page, dict) for page in pages):
+        raise ValueError(f'{path} is neither a page nor an array of pages')
+    return pages
+
+
+def workflow_runs(path):
+    """[workflow runs] from the actions runs pages in PATH, every page flattened into one list."""
+    runs = []
+    for page in run_pages(path):
+        if not isinstance(page.get('workflow_runs'), list):
+            raise ValueError(f'{path} holds a page without a workflow_runs list')
+        runs.extend(page['workflow_runs'])
+    for run in runs:
+        if not isinstance(run, dict):
+            raise ValueError(f'{path} holds a workflow run that is not an object')
+        for field in ('id', 'status'):
+            if field not in run:
+                raise ValueError(f'a workflow run lacks {field}')
+    return runs
+
+
+def pool_queues(runs, run_id):
+    """([queued runs], the number in progress), with the sweep's own run left out.
+
+    The sweep's run is in progress for as long as this rule is being read, so counting it would
+    make every answer say the pool is running and no starvation would ever be seen.
+    """
+    queued, running = [], 0
+    for run in runs:
+        if run['id'] == run_id:
+            continue
+        if run['status'] == QUEUED:
+            if 'created_at' not in run:
+                raise ValueError(f'queued run {run["id"]} lacks created_at')
+            queued.append(run)
+        elif run['status'] == IN_PROGRESS:
+            running += 1
+    return queued, running
+
+
+def waited(run, now):
+    """Whole minutes one queued run has waited at NOW."""
+    return int((now - moment(run['created_at'])).total_seconds() // 60)
+
+
+def by_queue_time(queued):
+    """[runs] oldest first, ties by id, so the same answer reads the same twice."""
+    return sorted(queued, key=lambda run: (run['created_at'], run['id']))
+
+
+def pool_body(queued, now):
+    """The tracking issue's body for one starved pool: the state and the recovery."""
+    oldest = by_queue_time(queued)[0]
+    rows = [f'| {run["id"]} | {run["created_at"]} | '
+            f'{quantity(waited(run, now), "minute", "minutes")} |'
+            for run in by_queue_time(queued)]
+    return '\n'.join([
+        POOL_MARKER, '',
+        f'The runner pool is starved: {quantity(len(queued), "run is", "runs are")} queued and none '
+        f'is in progress, and the oldest has waited '
+        f'{quantity(waited(oldest, now), "minute", "minutes")} (run {oldest["id"]}).',
+        'A queued run holds no runner, so nothing in this repository moves until one is free, and '
+        'every pull request waiting on a check is waiting on this rather than on its own code.', '',
+        '### Recovery', '',
+        '1. Keep the change that unblocks the rest, and nothing else.',
+        '2. Cancel every other queued run by id: `gh run cancel <id>`. A cancelled run holds no '
+        'slot.',
+        '3. Once the unblocker has landed, re-run each cancelled id: `gh run rerun <id>`. It '
+        'rebuilds against the new base.', '',
+        '| run | queued since | waited |',
+        '| --- | --- | --- |',
+        *rows, ''])
+
+
+def pool_decision(runs, run_id, minutes, issue, now):
+    """(the step's line or None, the issue body when starved or None) for one repository's runs."""
+    queued, running = pool_queues(runs, run_id)
+    oldest = max((waited(run, now) for run in queued), default=0)
+    longest = max((now - moment(run['created_at'])).total_seconds() for run in queued) if queued \
+        else 0
+    if queued and running == 0 and longest > minutes * 60:
+        state = (f'{len(queued)} queued, none in progress, '
+                 f'the oldest for {quantity(oldest, "minute", "minutes")}')
+        if issue:
+            return f'keep issue #{issue}: still starved, {state}', pool_body(queued, now)
+        return f'open issue: {state}', pool_body(queued, now)
+    if not issue:
+        return None, None
+    if running:
+        return f'close issue #{issue}: {quantity(running, "run is", "runs are")} in progress', None
+    if queued:
+        return f'close issue #{issue}: nothing has waited more than {window_text(minutes)}', None
+    return f'close issue #{issue}: no open runs', None
+
+
+def pool(runs_path, run_id, minutes, issue, body_path, now, out):
+    """Write the pool decision line to out and the issue body to body_path; return the exit code."""
+    try:
+        if minutes <= 0:
+            raise ValueError('the pool window must be more than zero minutes')
+        if issue < 0:
+            raise ValueError('the issue number cannot be less than zero')
+        line, body = pool_decision(workflow_runs(runs_path), run_id, minutes, issue, now)
+        if line is not None:
+            print(line, file=out)
+        if body is not None and body_path:
+            with open(body_path, 'w', encoding='utf-8') as written:
+                written.write(body)
+    except OSError as error:
+        print(f'stale_pull_requests: {error}', file=sys.stderr)
+        return 1
+    except (KeyError, ValueError, TypeError) as error:
+        print(f'stale_pull_requests: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
 def first_difference(expected, got):
     """(expected line, got line) for the first line that differs, or None; <end of output> is None."""
     for index in range(max(len(expected), len(got))):
@@ -399,6 +570,94 @@ def selftest():
         if status != 0:
             print(f'stale_pull_requests selftest FAILED at {name} fixtures: expected return 0, '
                   f'got {status}')
+            return 1
+
+    # The pool: every case's line, the body it writes once, and the twenty-minute edge. Its
+    # fixtures are dated 2026-12-15, so they read their own --now rather than the stalled ones'.
+    pool_dir = os.path.join(fixtures, 'pool')
+    pool_now = now_of('2026-12-15T03:10:00Z')
+    for name, run_id, issue, expected in (
+            ('runs-starved.json', 9006, 0,
+             'open issue: 3 queued, none in progress, the oldest for 31 minutes'),
+            ('runs-starved.json', 9006, 12,
+             'keep issue #12: still starved, 3 queued, none in progress, the oldest for 31 minutes'),
+            ('runs-starved.json', 9999, 0, ''),
+            ('runs-running.json', 9014, 12, 'close issue #12: 1 run is in progress'),
+            ('runs-young.json', 9024, 7, 'close issue #7: nothing has waited more than 20 minutes'),
+            ('runs-idle.json', 9033, 7, 'close issue #7: no open runs')):
+        with tempfile.TemporaryDirectory() as scratch:
+            body = os.path.join(scratch, 'body.md')
+            printed = io.StringIO()
+            status = pool(os.path.join(pool_dir, name), run_id, float(STARVED_MINUTES), issue,
+                          body, pool_now, printed)
+            wrote = os.path.exists(body)
+        if status != 0:
+            print(f'stale_pull_requests selftest FAILED at the pool {name}: expected 0, got {status}')
+            return 1
+        check(f'the pool line for {name} with issue {issue}', printed.getvalue().splitlines(),
+              [expected] if expected else [])
+        check(f'the pool body for {name} with issue {issue} is written only when starved',
+              wrote, bool(expected.startswith(('open', 'keep'))))
+
+    with tempfile.TemporaryDirectory() as scratch:
+        body = os.path.join(scratch, 'body.md')
+        status = pool(os.path.join(pool_dir, 'runs-starved.json'), 9006, float(STARVED_MINUTES), 0,
+                      body, pool_now, io.StringIO())
+        got = None
+        if status == 0 and os.path.exists(body):
+            with open(body, encoding='utf-8') as written:
+                got = written.read()
+    with open(os.path.join(pool_dir, 'expected-body.md'), encoding='utf-8') as source:
+        check('the pool body names the state and the recovery', got, source.read())
+
+    # One page, as `gh api` answers without --paginate, reads the same as its slurped array.
+    with tempfile.TemporaryDirectory() as scratch:
+        path = os.path.join(scratch, 'runs.json')
+        with open(os.path.join(pool_dir, 'runs-starved.json'), encoding='utf-8') as source:
+            first_page = json.load(source)[0]
+        with open(path, 'w', encoding='utf-8') as out:
+            json.dump(first_page, out)
+        printed = io.StringIO()
+        status = pool(path, 9006, float(STARVED_MINUTES), 0, None, pool_now, printed)
+    check('a single page reads like the slurped array', (status, printed.getvalue().splitlines()),
+          (0, ['open issue: 3 queued, none in progress, the oldest for 31 minutes']))
+
+    # Twenty minutes exactly is a busy pool; one second more is a starved one.
+    queued_at = lambda created: {'id': 1, 'status': QUEUED, 'created_at': created}  # noqa: E731
+    check('a run queued 20 minutes is not starved',
+          pool_decision([queued_at('2026-12-15T02:50:00Z')], 0, float(STARVED_MINUTES), 0,
+                        pool_now)[0], None)
+    check('a run queued 20 minutes and a second is starved',
+          pool_decision([queued_at('2026-12-15T02:49:59Z')], 0, float(STARVED_MINUTES), 0,
+                        pool_now)[0],
+          'open issue: 1 queued, none in progress, the oldest for 20 minutes')
+
+    # The pool's failures: one line on stderr, no traceback, exit 1.
+    for case, document, minutes in (
+            ('(g) a page without workflow_runs', [{'total_count': 0}], float(STARVED_MINUTES)),
+            ('(h) a run without a status',
+             [{'total_count': 1, 'workflow_runs': [
+                 {'id': 1, 'created_at': '2026-12-15T02:00:00Z'}]}], float(STARVED_MINUTES)),
+            ('(i) a queued run without created_at',
+             [{'total_count': 1, 'workflow_runs': [{'id': 1, 'status': QUEUED}]}],
+             float(STARVED_MINUTES)),
+            ('(j) a window of zero minutes',
+             [{'total_count': 1, 'workflow_runs': [
+                 {'id': 1, 'status': QUEUED, 'created_at': '2026-12-15T02:00:00Z'}]}], 0.0)):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = os.path.join(scratch, 'runs.json')
+            with open(path, 'w', encoding='utf-8') as out:
+                json.dump(document, out)
+            noise = io.StringIO()
+            with contextlib.redirect_stderr(noise):
+                status = pool(path, 0, minutes, 0, None, pool_now, io.StringIO())
+        if status != 1:
+            print(f'stale_pull_requests selftest FAILED at {case}: expected 1, got {status}')
+            return 1
+        lines = noise.getvalue().splitlines()
+        if len(lines) != 1 or 'Traceback' in noise.getvalue():
+            print(f'stale_pull_requests selftest FAILED at {case}: expected one line on stderr and '
+                  f'no traceback, got {noise.getvalue()!r}')
             return 1
 
     # The four stalled failures, a blocked one, and the shapes a bad answer takes.
@@ -485,6 +744,24 @@ def selftest():
                   'labels=needs-architect,held,-dash\n'
                   'hours=1.0\ndays=0.041666666666666664\n')
 
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            status = main(['stale_pull_requests.py', 'pool', '--runs',
+                           os.path.join(pool_dir, 'runs-starved.json'), '--run-id', '9006',
+                           '--now', '2026-12-15T03:10:00Z'])
+        check('main pool exits 0', status, 0)
+        check('main pool prints the open line', printed.getvalue(),
+              'open issue: 3 queued, none in progress, the oldest for 31 minutes\n')
+
+        noise = io.StringIO()
+        with contextlib.redirect_stderr(noise):
+            status = main(['stale_pull_requests.py', 'pool', '--runs',
+                           os.path.join(pool_dir, 'runs-starved.json'), '--run-id', '9006',
+                           '--minutes', '0'])
+        check('main pool refuses a window of zero', status, 1)
+        check('main pool says why', noise.getvalue().splitlines(),
+              ['stale_pull_requests: the pool window must be more than zero minutes'])
+
     print('stale_pull_requests selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -514,6 +791,13 @@ def main(argv):
     blocking.add_argument('--minutes', type=float, default=60.0)
     blocking.add_argument('--pull-requests', required=True)
     blocking.add_argument('--now')
+    pooling = commands.add_parser('pool')
+    pooling.add_argument('--runs', required=True)
+    pooling.add_argument('--run-id', type=int, required=True)
+    pooling.add_argument('--minutes', type=float, default=float(STARVED_MINUTES))
+    pooling.add_argument('--issue', type=int, default=0)
+    pooling.add_argument('--body-output')
+    pooling.add_argument('--now')
     arguments = parser.parse_args(argv[1:])
     if arguments.command == 'exempt-labels':
         joined = ','.join(exempt_labels(arguments.extra))
@@ -538,6 +822,9 @@ def main(argv):
         return stalled(arguments.exempt_labels, arguments.pull_requests, arguments.events_dir,
                        arguments.idle_hours, arguments.idle_days, now_of(arguments.now),
                        sys.stdout)
+    if arguments.command == 'pool':
+        return pool(arguments.runs, arguments.run_id, arguments.minutes, arguments.issue,
+                    arguments.body_output, now_of(arguments.now), sys.stdout)
     return blocked(arguments.label, arguments.minutes, arguments.pull_requests,
                    now_of(arguments.now), sys.stdout)
 

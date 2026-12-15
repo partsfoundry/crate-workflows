@@ -5,9 +5,10 @@ happened on it for `idle-hours`, one hour by default, and posts `message` as a c
 does. An hour is the working definition of a stall: a pull request that has sat an hour with no
 push, comment, body edit or label is the case this workflow exists for. A caller that wants a
 fraction or several hours asks for it. Any activity removes the label at the next run. It acts on
-pull requests only, drafts included, never on issues, and never closes anything. A pull request
-labeled `needs-architect` or one of `exempt-labels` is skipped, and loses `stalled` at the next run.
-The workflow creates the `stalled` label when the repository lacks it.
+pull requests only, drafts included, never on issues, and closes nothing but the one tracking issue
+the starved pool opens. A pull request labeled `needs-architect` or one of `exempt-labels` is
+skipped, and loses `stalled` at the next run. The workflow creates the `stalled` label when the
+repository lacks it.
 
 `actions/stale` alone leaves the label on a pull request whose only update made no issue event, such
 as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
@@ -50,10 +51,39 @@ Its inputs, all optional: `idle-hours` (1; fractions such as `0.5` work), `idle-
 compatibility alias: a value above zero wins and converts at 24 hours a day, so `7` is 168 hours),
 `message` (the comment it posts), `exempt-labels` (labels that exempt a pull request besides
 `needs-architect`, separated by commas or newlines; default none), `operations-per-run` (300),
-`dry-run` (false: read and report, change nothing about `stalled`), `blocked-label` (`blocked`; an
-empty value turns the second sweep off), `blocked-minutes` (60, the hour the idle window also uses)
-and `blocked-dry-run` (false: read and report, change nothing about `blocked`). Its output
-`exempt-labels` is the list the run used, joined by commas.
+`dry-run` (false: read and report, change nothing about `stalled` or the starved pool),
+`blocked-label` (`blocked`; an empty value turns the second sweep off), `blocked-minutes` (60, the
+hour the idle window also uses) and `blocked-dry-run` (false: read and report, change nothing about
+`blocked`). Its output `exempt-labels` is the list the run used, joined by commas.
+
+## The starved pool
+
+A runner pool can starve a whole repository at once: every queued job sits `queued` with none in
+progress, so no pull request moves whatever its head says. Measured 2026-12-15 UTC, eleven armed
+pull requests in this repository were each green on an earlier head while `main` stood still for
+half an hour and every repository's queue held zero jobs in progress; GitHub reported operational
+and there are no self-hosted runners, so the constraint was the account's concurrent-job ceiling.
+None of the four `blocked` shapes fires on that, because the freeze is a property of the fleet and
+not of one pull request.
+
+The workflow reads the repository's newest hundred runs with
+`gh api repos/<owner>/<repo>/actions/runs?per_page=100`, on the same `GITHUB_TOKEN` as the rest of
+the job: `contents: read` already reads runs, as `release-weekly.yml`'s gate does, and
+`issues: write` opens and closes the issue. Runs answer newest first, so one page holds every queued
+or in-progress run. The sweep's own run is in progress while it reads, so the step passes
+`github.run_id` and the rule leaves that run out; without it every run would see a pool that is
+running and no starvation would ever be named.
+
+The pool is starved when at least one run is `queued`, no run is `in_progress`, and the oldest
+queued run has waited more than twenty minutes. A queued run holds no runner, so nothing moves
+until one is free. One tracking issue records one episode: labeled `starved-pool` (provisional),
+with the marker `<!-- starved-pool -->` on its body's first line, opened with the state (how many
+runs are queued, how long the oldest has waited) and the recovery (keep the change that unblocks,
+cancel the rest by id, re-run those ids once it lands), and a row per queued run. While it is open
+the sweep leaves it alone, so an hourly schedule does not post an hourly comment; once the pool
+runs again it posts one comment naming what runs and closes the issue. The finding takes no input
+of its own: twenty minutes is the rule, and `dry-run` turns its writes off, as it does for
+`stalled`.
 
 A repository calls it on a schedule, granting `contents: read` (to check the helper out),
 `issues: write` and `pull-requests: write`; it passes no secret. The scaffold's caller,
@@ -83,6 +113,12 @@ jobs:
 
 ## BUGS
 
+- The pool finding reads the newest hundred runs of this repository only, and only a run whose
+  status is `queued` counts while a run that started is `in_progress`. A run GitHub holds behind a
+  concurrency group is not counted as queued, which is right: it waits on another run of its own
+  workflow, not on a runner. The concurrent-job ceiling is the account's, so a pool starved by
+  another repository's runs shows here only while a run of this repository is queued, and every
+  repository opens its own issue for the same freeze.
 - A pull request waiting in a merge queue is not exempt: `actions/stale` exempts by label,
   milestone, assignee and draft state, not by queue entry. One that waits longer than the idle
   window is labeled; the label does not take it out of the queue.
