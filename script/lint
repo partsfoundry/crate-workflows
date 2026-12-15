@@ -27,6 +27,10 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
+# The tooling expects a Linux host. helpers/requires_linux.sh refuses any other before a gate runs,
+# and names the container to run instead (the Dockerfile at the repository root).
+sh helpers/requires_linux.sh
+
 fail() {
 	echo "lint: $1" >&2
 	exit 1
