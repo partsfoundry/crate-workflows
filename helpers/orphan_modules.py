@@ -616,6 +616,27 @@ def selftest():
                (0, '==> orphan modules: crates/a/src/vendored.rs is exempt '
                    '(orphan-modules-exemptions:1)\n' + counted, ''))
 
+    # 16. A tracked file the working tree no longer holds is skipped, not read: `rm` before
+    # `git add -A` leaves one, and it appears in no line of either stream.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': '',
+            'src/bin/gone.rs': '//! deleted from disk before the run\n',
+        })
+        (root / 'src' / 'bin' / 'gone.rs').unlink()
+        expect('a tracked root gone from disk is skipped', run(root, '--root', '.'),
+               (0, success(2, 1, 0), ''))
+    with tempfile.TemporaryDirectory() as tmp:
+        root = repo(Path(tmp), {
+            'Cargo.toml': package,
+            'src/lib.rs': 'mod gone;\n',
+            'src/gone.rs': '//! deleted from disk before the run\n',
+        })
+        (root / 'src' / 'gone.rs').unlink()
+        expect('a tracked edge target gone from disk is skipped', run(root, '--root', '.'),
+               (0, success(2, 1, 0), ''))
+
     print('orphan_modules selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
