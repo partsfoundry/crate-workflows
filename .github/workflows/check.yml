@@ -458,6 +458,23 @@ jobs:
           fi
           # shellcheck disable=SC2086
           [ -z "$files" ] || python3 .crate-workflows/helpers/service_model.py --prose $files
+      # The record a crate's names carry: the crate's own `Name:` block from its root docs, and every
+      # block in the crate's own files, read as form (helpers/name_block.py). REPORT ONLY: a
+      # malformed block, an ad-hoc marker, a second block and a block that claims its neighbors go
+      # to this job's summary and its log, and the step exits 0 on every finding. A merge is never
+      # refused for a missing block, because a merge-time presence gate would fail every public item
+      # in every crate at once and hold unrelated merges behind a review nobody can hurry. The
+      # publish is the one enforcement point, and it refuses an unratified name there. It exits 2
+      # only on a file list it cannot read, which is a broken caller rather than a name.
+      - name: name blocks (report only, in the job summary)
+        run: |
+          set -e
+          crate_dir=$(dirname "$MANIFEST")
+          rs=$(git ls-files -- "$crate_dir" | grep '[.]rs$' || true)
+          # One file per argument is the point; shellcheck wants quoting everywhere otherwise.
+          # shellcheck disable=SC2086
+          python3 .crate-workflows/helpers/name_block.py check --manifest "$MANIFEST" \
+            --summary "$GITHUB_STEP_SUMMARY" $rs
       # Every component of every name the crate defines that is not an English word, a technical
       # word or an accepted one (helpers/abbreviations.py). REPORT ONLY: the findings go to this
       # job's summary and its log, and the step never fails on them. It fails only on a malformed
