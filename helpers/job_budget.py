@@ -79,6 +79,12 @@ WORKFLOWS = [".github/workflows/check.yml", ".github/workflows/proofs.yml",
              ".github/workflows/release.yml", ".github/workflows/mutation.yml"]
 RATCHET = ".github/ci-job-budgets"
 
+# The root of the tree this helper ships in, from the helper's own path so it does not depend on the
+# working directory. The selftest runs `lint` and the two budgets-file checks over this template's
+# own files, and must give the same verdict wherever it is called from. `check` still reads a
+# caller's budgets file from the working directory, because that is the checkout the caller runs in.
+TEMPLATE_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
 START_MARK = "JOB_STARTED_AT"
 CHECK_MARK = "helpers/job_budget.py check"
 
@@ -228,7 +234,11 @@ def lint_workflow(path, text, ratchet):
     return problems
 
 
-def lint(root=".", workflows=WORKFLOWS):
+def lint(root=None, workflows=WORKFLOWS):
+    # A caller passes its own tree (the selftest does, over a temporary one); with no root, read this
+    # template's, resolved from the helper's path so the verdict does not depend on the working
+    # directory.
+    root = TEMPLATE_ROOT if root is None else root
     ratchet_text = ""
     try:
         with open(os.path.join(root, RATCHET)) as f:
@@ -386,8 +396,11 @@ def selftest():
     # timeouts rely on is missing (miri's 60 beside its 60-minute timeout is the sharpest). Neither
     # budgets file is left behind.
     expect("the shipped workflows pass the budget lint", lint(), [])
-    expect("no budgets file in the template", os.path.exists(RATCHET), False)
-    expect("no budgets file in the scaffold", os.path.exists(os.path.join("scaffold", RATCHET)), False)
+    # Both existence checks read this template's own tree rather than the working directory, so the
+    # case gives the same verdict wherever the selftest is called from.
+    expect("no budgets file in the template", os.path.exists(os.path.join(TEMPLATE_ROOT, RATCHET)), False)
+    expect("no budgets file in the scaffold",
+           os.path.exists(os.path.join(TEMPLATE_ROOT, "scaffold", RATCHET)), False)
 
     print("job-budget selftest: %s" % ("ok" if ok else "FAILED"))
     return 0 if ok else 1
