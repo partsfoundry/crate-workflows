@@ -30,6 +30,17 @@ release's changelog pull request again from `main` as our app, and is no longer 
 branch up to date. Never update a branch from the GitHub page: that adds a person's commit, and the
 pull request is disarmed.
 
+Two states are read, and they are named apart. Armed is auto-merge set. Queued is an entry in the
+base branch's merge queue, at a position. GitHub clears auto-merge when it enqueues a pull request,
+so a read of `auto_merge` alone calls every queued pull request unarmed, and a sweep that trusts it
+arms what the queue already holds: arming a queued pull request takes it out of the queue first.
+`arm.yml` asks for `mergeQueueEntry { position state }` beside the pull request, `decide` judges
+both, and `helpers/bot_pull_request.py state` answers `armed`, `queued` or `unarmed` for the jobs
+that act, with the position. A queued pull request is never armed again, whatever the verdict. A
+disarm names the state it found, and a queued entry leaves the queue through `dequeuePullRequest`;
+`--disable-auto` has nothing to turn off there. The review comment says what the pull request was
+when it was judged for the same reason.
+
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
 pull request and change nothing, as the selftest does. The caller sets the concurrency group, so
