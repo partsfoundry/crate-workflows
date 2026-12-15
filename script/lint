@@ -33,6 +33,14 @@ fail() {
 }
 
 echo "==> shell checks"
+# ShellCheck reads the same binary here and in actionlint below, and both compare it against the
+# pin in helpers/install_shellcheck.sh: a finding must not depend on the host's version.
+pinned_shellcheck="$(sh helpers/install_shellcheck.sh --version)"
+command -v shellcheck >/dev/null 2>&1 ||
+	fail "shellcheck is not installed; run: sh helpers/install_shellcheck.sh \"\$HOME/.local/bin\" (linux x86_64, pins shellcheck $pinned_shellcheck) and put that directory on PATH"
+shellcheck_version="$(shellcheck --version | awk '/^version:/ {print $2}')"
+[ "$shellcheck_version" = "$pinned_shellcheck" ] ||
+	fail "shellcheck $shellcheck_version is installed but the pin is $pinned_shellcheck; run: sh helpers/install_shellcheck.sh \"\$HOME/.local/bin\" and put that directory first on PATH"
 scripts="script/lint script/record-ruling script/stranger-due script/stranger-recorded script/sync-labels helpers/*.sh scaffold/.githooks/*"
 shellcheck --severity=warning $scripts
 for f in $scripts; do
@@ -613,8 +621,9 @@ echo "==> changelog sections (Unreleased and the newest two releases)"
 echo "ok"
 
 echo "==> actionlint (the workflow YAML's own linter)"
-# Required, like typos: without it the workflow YAML would be unchecked until CI. The pin lives in
-# helpers/install_actionlint.sh, which the selftest workflow also runs.
+# Required, like typos: without it the workflow YAML would be unchecked until CI. The pins live in
+# helpers/install_actionlint.sh and helpers/install_shellcheck.sh, which the selftest workflow also
+# runs; actionlint is handed the pinned ShellCheck binary with -shellcheck.
 pinned="$(sh helpers/install_actionlint.sh --version)"
 command -v actionlint >/dev/null 2>&1 ||
 	fail "actionlint is not installed; run: sh helpers/install_actionlint.sh \"\$HOME/.local/bin\" (linux amd64, pins actionlint $pinned) and put that directory on PATH"
@@ -641,8 +650,8 @@ done
 set -- \
 	-ignore 'property "workflow_sha" is not defined' \
 	-ignore 'property "workflow_repository" is not defined'
-actionlint "$@"
-actionlint "$@" "$tpl"/.github/workflows/*.yml "$tpl-several"/.github/workflows/*.yml
+actionlint -shellcheck "$(command -v shellcheck)" "$@"
+actionlint -shellcheck "$(command -v shellcheck)" "$@" "$tpl"/.github/workflows/*.yml "$tpl-several"/.github/workflows/*.yml
 echo "ok"
 
 echo "==> lint: ok"

@@ -56,15 +56,15 @@ jobs:
             exit 0
           fi
           labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr" --jq '.labels[].name')"
-          if printf '%s\n' "$labels" | grep -qx held-by-lane; then
+          if grep -qx held-by-lane <<< "$labels"; then
             echo "held-by-lane is on: sent back to its lane, and it must not merge until the lane removes it"
             exit 1
           fi
-          if printf '%s\n' "$labels" | grep -qx architect-ruled; then
+          if grep -qx architect-ruled <<< "$labels"; then
             echo "architect-ruled is on: a ruling is the thing needs-architect waits for"
             exit 0
           fi
-          if printf '%s\n' "$labels" | grep -qx needs-architect; then
+          if grep -qx needs-architect <<< "$labels"; then
             echo "needs-architect is on: an architect's ruling is owed (script/record-ruling $pr)"
             exit 1
           fi

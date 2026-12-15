@@ -9,6 +9,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `script/lint` pins `ShellCheck` beside `actionlint`. `helpers/install_shellcheck.sh` holds the
+  version and checksum, the selftest installs it, and actionlint runs it through `-shellcheck`.
+  A host or runner image with a newer ShellCheck then no longer turns the gate red with a finding
+  no author caused. Six `grep -q` pipelines in the workflows read their input through a here-string
+  instead of a pipe, removing the race ShellCheck 0.12.0 reports (#283).
+
 - `check / mutation-diff` runs on a merge group, and `hold / architect hold` reads the entry's pull
   request there. A group is not a pull request, so `mutation-diff-plan`, the shards and the verdict
   were gated to `pull_request` and reported Skipped on the entry, which a required check counts as
