@@ -61,24 +61,36 @@ case_of() {
 	echo "==> mutation-diff selftest: $1 exited $rc, as it should"
 }
 
-# The sample's exemption is on a mutant. Two inserted lines above it leave its number on none.
-sh "$root/helpers/mutants-exempts-listed.sh" sample/Cargo.toml .github/mutants-exempts
+# A line-keyed exemption goes stale when lines are inserted above its mutant, and both the list and
+# the diff name the entry. The key is read from the tree: the sample's line numbers move whenever a
+# doc block is added above the mutant, so a number written down here breaks on another lane's edit.
+line="$(awk '/if sum > 100 \{/ {print NR; exit}' sample/src/lib.rs)"
+entry="src/lib.rs:$line # >= is equivalent: sum == 100 returns 100 under both operators"
+printf '%s\n' "$entry" >"$work/line-keyed"
+sh "$root/helpers/mutants-exempts-listed.sh" sample/Cargo.toml "$work/line-keyed"
 sed -i '1i // one more line\n// and another' sample/src/lib.rs
 rc=0
-sh "$root/helpers/mutants-exempts-listed.sh" sample/Cargo.toml .github/mutants-exempts >"$work/out" 2>&1 || rc=$?
+sh "$root/helpers/mutants-exempts-listed.sh" sample/Cargo.toml "$work/line-keyed" >"$work/out" 2>&1 || rc=$?
 git reset -q --hard HEAD
 cat "$work/out"
-if [ "$rc" -ne 1 ] || ! grep -q 'src/lib.rs:16 is exempted but no mutant is on that line' "$work/out"; then
+if [ "$rc" -ne 1 ] || ! grep -q "src/lib.rs:$line is exempted but no mutant is on that line" "$work/out"; then
 	echo "mutation-diff selftest: a shifted exemption exited $rc, want 1 and its name" >&2
 	exit 1
 fi
-python3 "$root/helpers/mutants_exempts_moved.py" sample/Cargo.toml HEAD
+# The diff check reads the tracked file at both revisions, so its case commits the key on its own
+# first, and the reset below takes the tree back to the shipped entries.
+{
+	grep '^#' .github/mutants-exempts || :
+	printf '%s\n' "$entry"
+} >"$work/tracked"
+cp "$work/tracked" .github/mutants-exempts
+git -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false commit -qam "a line-keyed exemption"
 sed -i '1i // one more line' sample/src/lib.rs
 git -c user.name=selftest -c user.email=selftest@invalid -c commit.gpgsign=false commit -qam "one more line"
 sh "$root/helpers/mutants-exempts-listed.sh" sample/Cargo.toml .github/mutants-exempts
 rc=0
 python3 "$root/helpers/mutants_exempts_moved.py" sample/Cargo.toml HEAD^ >"$work/out" 2>&1 || rc=$?
-git reset -q --hard HEAD^
+git reset -q --hard HEAD~2
 cat "$work/out"
 if [ "$rc" -ne 1 ]; then
 	echo "mutation-diff selftest: an exemption on the neighbor's mutant exited $rc, want 1" >&2
@@ -91,7 +103,7 @@ sh "$root/helpers/mutants-exempts-listed.sh" sample-workspace/workspace_sample_c
 # the list and in a changed-lines run that reaches the mutant, where the line entry was left behind.
 # cargo-mutants prints a warning of its own for each missed mutant under Actions, so only the
 # gate's line-form warning is looked for.
-cp .github/mutants-exempts "$work/by-mutation"
+cp "$work/line-keyed" "$work/by-mutation"
 python3 "$root/helpers/mutants_exempts_convert.py" --mutate sample/Cargo.toml "$work/by-mutation"
 grep -qx 'src/lib.rs: replace > with >= in saturating_add_percent # >= is equivalent: sum == 100 returns 100 under both operators' "$work/by-mutation" || {
 	cat "$work/by-mutation"
@@ -113,16 +125,19 @@ if [ "$rc" -ne 0 ] || grep -q 'mutation exemption keyed by line' "$work/out"; th
 fi
 echo "==> mutation-diff selftest: an entry by mutation followed its mutant down two lines"
 
-git apply "$root/fixtures/mutation-diff/exempted.patch"
+# The fixtures anchor on the lines they change, so a doc block added above them in the sample moves
+# its hunks: `-C1` keeps the context to the lines each change sits between, which a comment cannot
+# shift. A fixture that no longer holds its own lines still fails to apply.
+git apply -C1 "$root/fixtures/mutation-diff/exempted.patch"
 case_of "an exempted survivor on a changed line" 0
-git apply "$root/fixtures/mutation-diff/untested.patch"
+git apply -C1 "$root/fixtures/mutation-diff/untested.patch"
 case_of "an untested function" 1
 printf '\nOne more line.\n' >>sample/README.md
 case_of "a diff with no Rust" 0
-git apply "$root/fixtures/mutation-diff/untested-workspace-member.patch"
+git apply -C1 "$root/fixtures/mutation-diff/untested-workspace-member.patch"
 case_of "an untested function in a workspace member" 1 sample-workspace/workspace_sample_contract/Cargo.toml
 export MUTATION_DIFF_TEST_TOOL=nextest
-git apply "$root/fixtures/mutation-diff/untested.patch"
+git apply -C1 "$root/fixtures/mutation-diff/untested.patch"
 git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "survivors under nextest"
 sh "$root/helpers/mutation-diff.sh" sample/Cargo.toml HEAD^ .github/mutants-exempts 5 >"$work/out" 2>&1 && {
 	cat "$work/out"
@@ -161,7 +176,7 @@ printf '\nOne more line.\n' >>sample/README.md
 git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: no Rust"
 plan_case "the plan of a diff with no Rust" 1 8 none
 git reset -q --hard HEAD^
-git apply "$root/fixtures/mutation-diff/untested-workspace-member.patch"
+git apply -C1 "$root/fixtures/mutation-diff/untested-workspace-member.patch"
 git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: another member"
 GITHUB_OUTPUT="$work/plan" sh "$root/helpers/mutation-diff-plan.sh" sample-workspace/workspace_sample_fixture/Cargo.toml HEAD^ 1
 grep -qx 'decision=none' "$work/plan" || {
@@ -181,7 +196,7 @@ PATH="$work/quiet:$PATH" sh "$root/helpers/mutation-diff-plan.sh" sample/Cargo.t
 	echo "mutation-diff selftest: the plan took a list that was empty without a reason" >&2
 	exit 1
 }
-git apply "$root/fixtures/mutation-diff/untested.patch"
+git apply -C1 "$root/fixtures/mutation-diff/untested.patch"
 git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "plan: untested"
 plan_case "the plan at one mutant a shard" 1 100 shards
 mutants="$shards"
@@ -296,7 +311,7 @@ full="full $(printf '%064d' 0 | tr 0 a)"
 
 cap_case() {
 	# $1 = label, $2 = expected exit, $3 = the green run's commit: none, head or other, $4 = its record.
-	git apply "$root/fixtures/mutation-diff/untested.patch"
+	git apply -C1 "$root/fixtures/mutation-diff/untested.patch"
 	git -c user.name=selftest -c user.email=selftest@invalid commit -q -am "$1"
 	head="$(git rev-parse HEAD)"
 	case "$3" in

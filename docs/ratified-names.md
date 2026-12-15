@@ -115,10 +115,9 @@ takes a hand-written file; the reader that writes it from rustdoc JSON is part t
 
 ## What this reader does not do yet
 
-- No workflow calls it. The merge-time report in `check / standalone` lands with part two, because
-  part two is also what lets a crate carry a block at all: `helpers/standalone.py` refuses one
-  today, and `AGENTS.md` says a crate carries none, so the tree may not carry a step that reads
-  what the repository's rule refuses. The publish refusal is part four.
+- No release calls it. `check / standalone` runs `check` in report mode, in one step after the
+  naming step and before the abbreviations report, and writes the same report to the job summary.
+  That step exits 0 on every finding and refuses no merge. The publish refusal is part four.
 - It reads no census and runs no build. The public surface comes from rustdoc JSON, in part three.
 - It never refuses a name, for any state. A release refuses an unratified name, and that is part
   four.

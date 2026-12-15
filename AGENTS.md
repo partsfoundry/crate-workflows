@@ -13,7 +13,8 @@ from nife's own CI.
 - Names here are provisional until calef's naming pass rules on them. The repository's own name is
   provisional. Say so beside anything you mint.
 - A crate repository that calls these workflows must never carry nife's vocabulary: no roadmap
-  citations, no `design/` paths and no `Name:` provenance block (see "Comments and names").
+  citations, no `design/` paths, and no `Name:` provenance block beyond a crate's own record, which
+  is the one nife form a crate carries (see "Comments and names").
   `sample/` is the template's own fixture and may name nife; `scaffold/`
   is copied into every crate repository and may not (`helpers/scaffold_alone.sh` refuses it, and
   `script/lint` runs the typos gate over `scaffold/`).
@@ -41,8 +42,13 @@ form, unless `helpers/prose_acronyms.toml` allows it; keep that allowlist short.
 there needs a plain replacement, which the failure prints. Both read doc comments through
 `helpers/prose_text.py`. `helpers/readme_test_counts.py` refuses a README sentence that states a count of tests and says to state the test command instead; its exemptions, each with a reason, are in `helpers/readme_test_counts.toml`. A new gate of this kind gets a selftest with a bad and a good fixture.
 
-A crate carries no `Name:` provenance block; git holds a name's history, and `standalone.py`
-refuses a block. The naming rules still hold after a crate moves: `check / standalone` runs
+A crate carries `Name:` provenance blocks: one in its `lib.rs` crate docs, the `crate` kind, and one
+at any public item whose state differs from the crate's. The grammar is nifeos's, in
+`design/naming/provenance.md` of `nifeos/record`: a state of `ratified`, `provisional`, `refused` or
+`unrecorded`, and on `ratified` the date, as `Name: ratified 2026-12-15 (UTC).` with no citation
+field. Git holds a name's history; it cannot hold a name's ratification state, which is what
+`helpers/name_block.py` reads and what the publish gate refuses an unratified public name on.
+`standalone.py` accepts the block form. The naming rules still hold after a crate moves: `check / standalone` runs
 `helpers/spelled_out.py`, `unit_symbols.py`, `register_names.py`, `british_spelling.py`, `service_model.py`,
 `contract_names.py` and `question_shape.py` over every name the crate defines, with the words in
 `helpers/naming_words.toml`, a ceiling of 0 and no baseline. A name that mirrors a
@@ -56,7 +62,8 @@ never kept: it takes the spelled-out name, and the source spelling goes in `#[do
 `_REGISTER` (in an inline `mod registers` or a file such as `src/registers.rs`), a mask ends `_MASK`,
 an integer constant that states its own name as its source is renamed with the source spelling in
 `#[doc(alias)]`; an address in memory is virtual or physical, and a size, length or limit carries
-its unit.
+its unit; an operation code that reads as a size is listed in the crate's `.github/opcode-names`
+(`<module path>::<NAME> <reason>`), never kept in a comment.
 `helpers/abbreviations.py` runs beside them as a report, never a failure: it lists each component
 of a name that is not an English, technical or accepted word. A word joins
 `helpers/technical_words.txt` when engineers say it whole, and `[accepted]` when nobody says its

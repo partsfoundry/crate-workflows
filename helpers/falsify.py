@@ -782,8 +782,12 @@ def record(root, harness, patch_rel, weakening=None, dry_run=False, no_replay=Fa
             timed_out = False
             try:
                 targets, _ = crate_layout(root)
-                f, line, name, state, _path, _rest = next(
-                    r for r in records(root) if r[2] == harness)
+                match = next((r for r in records(root)
+                              if module_prefix(r[0], root, targets) + r[2] == harness), None)
+                if match is None:
+                    print(f'record: {harness} names no harness in this crate', file=err)
+                    return 1
+                f, line, name, state, _path, _rest = match
                 qualified = module_prefix(f, root, targets) + name
                 _code, verdict, _elapsed, timed_out = run_bounded(
                     kani_argv(f, root, targets, qualified), 900, root)
