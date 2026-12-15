@@ -29,11 +29,14 @@
 # The line `skip: no open pull request from changelog-<tag>` is retired: an empty pulls list is now
 # either a fold to open (`open-fold`) or one of the skips above.
 #
-# `open` cuts `changelog-<tag>` from the newest `main`, folds the released entries under the
+# `open` cuts `changelog-<tag>` from the newest `main`, folds the entries the release ships under the
 # release's heading, force-pushes the branch and closes every other open changelog pull request.
-# It prints the pull request it created or updated, or the `skip:` line when the tag is not the
-# newest release or nothing under Unreleased shipped. It exits 1 when what it needs could not be
-# read. Exit 2 is bad usage, for both.
+# The entries are the `changelog.d/` fragments the tag's tree holds, read by git at the tag, then the
+# released `## Unreleased` bullets; the fragments it shipped are deleted from the branch, and a tag
+# whose tree has no `changelog.d/` folds exactly as it did before fragments existed.
+# It prints the pull request it created or updated, the `done:` line when the tag already has a
+# heading (writing nothing), or the `skip:` line when the tag is not the newest release or nothing
+# shipped. It exits 1 when what it needs could not be read. Exit 2 is bad usage, for both.
 #
 # Environment:
 # - `GITHUB_REPOSITORY` (required): `owner/repo`.
@@ -155,8 +158,23 @@ refold-check)
 			echo "changelog-pull-request: could not read CHANGELOG.md at $tag" >&2
 			exit 1
 		fi
+		# The fragments the release ships are part of the fold the comparison runs, so a release
+		# whose entries are only fragments still changes main, and a fold that would ship them is a
+		# fold that is missing. A tag whose tree has no changelog.d/ prints nothing for it.
+		released_fragments="$work/released-fragments"
+		mkdir -p "$released_fragments"
+		if names="$("$gh" api "repos/$repository/contents/changelog.d?ref=$tag" \
+			--jq '.[] | select(.type == "file") | .name' 2>/dev/null)"; then
+			for name in $names; do
+				case "$name" in
+				*.md) "$gh" api "repos/$repository/contents/changelog.d/$name?ref=$tag" \
+						-H 'Accept: application/vnd.github.raw' >"$released_fragments/$name" ;;
+				esac
+			done
+		fi
 		if ! python3 "$here/changelog_fold.py" fold "$work/main-changelog.md" \
-			"$work/released-changelog.md" "$tag" "$released_on" >"$work/folded.md" 2>/dev/null; then
+			"$work/released-changelog.md" "$tag" "$released_on" \
+			--released-fragments "$released_fragments" >"$work/folded.md" 2>/dev/null; then
 			echo "changelog-pull-request: could not compare the fold for $tag with main" >&2
 			exit 1
 		fi
@@ -201,16 +219,52 @@ open)
 	released_on="$(release_date "$tag")"
 	git fetch origin main --depth 1
 	git checkout -q -B "changelog-$tag" origin/main
-	python3 "$here/changelog_fold.py" fold CHANGELOG.md "$work/released-changelog.md" "$tag" \
-		"$released_on" >"$work/folded.md"
-	if cmp -s "$work/folded.md" CHANGELOG.md; then
+	# The fragments are read at the tag, never from the worktree: the worktree is the newest main,
+	# which may hold a fragment merged after the tag, and a release publishes the tree it tagged. A
+	# tag cut before changelog.d/ existed has no directory, and `git ls-tree` prints nothing for it.
+	released_fragments="$work/released-fragments"
+	mkdir -p "$released_fragments"
+	if ! git fetch -q --depth 1 origin tag "$tag"; then
+		echo "changelog-pull-request: could not read the tag $tag" >&2
+		exit 1
+	fi
+	for path in $(git ls-tree --name-only "$tag" changelog.d/); do
+		name="${path#changelog.d/}"
+		# A subdirectory is no fragment, and the reader globs the directory's top for `*.md`.
+		case "$name" in */*) continue ;; esac
+		case "$name" in *.md) ;; *) continue ;; esac
+		if ! git show "$tag:$path" >"$released_fragments/$name"; then
+			echo "changelog-pull-request: could not read $path at $tag" >&2
+			exit 1
+		fi
+	done
+	# `apply` is the one writer: it folds, trims, checks the prose caps on a copy, writes the
+	# changelog and deletes the fragments it shipped. A tag that already has a heading prints
+	# `done:` and writes nothing, which is not the release marker lagging behind.
+	if ! folded="$(python3 "$here/changelog_fold.py" apply CHANGELOG.md \
+		"$work/released-changelog.md" "$tag" "$released_on" \
+		--released-fragments "$released_fragments")"; then
+		echo "changelog-pull-request: the fold refused $tag" >&2
+		exit 1
+	fi
+	case "$folded" in
+	done:*)
+		printf '%s\n' "$folded"
+		exit 0
+		;;
+	esac
+	git config user.name 'nife-smelter[bot]'
+	git config user.email 'nife-smelter[bot]@users.noreply.github.com'
+	git add -- CHANGELOG.md
+	if [ -d changelog.d ]; then
+		git add -- changelog.d
+	fi
+	# A release that ships only fragments deletes files and may leave the changelog's text as it
+	# was, so the staged diff, never a comparison of two texts, says whether anything shipped.
+	if git diff --cached --quiet; then
 		echo "nothing under Unreleased shipped in $tag; no changelog pull request. An open pull request from changelog-$tag, if any, is left for a person to close."
 		exit 0
 	fi
-	mv "$work/folded.md" CHANGELOG.md
-	git config user.name 'nife-smelter[bot]'
-	git config user.email 'nife-smelter[bot]@users.noreply.github.com'
-	git add CHANGELOG.md
 	git commit -q -m "Fold the entries shipped in $tag under its heading"
 	git remote set-url origin "${CHANGELOG_PULL_REQUEST_PUSH_URL:-https://x-access-token:${GH_TOKEN}@github.com/${repository}.git}"
 	git push --force origin "changelog-$tag"
