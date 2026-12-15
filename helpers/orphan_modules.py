@@ -431,7 +431,8 @@ def selftest():
         (deeper / 'src' / 'lib.rs').write_text('')
         (deeper / 'src' / 'lost.rs').write_text('//! nobody declares me either\n')
         expect('a nested package is judged, at any depth, each orphan named once',
-               sorted(str(p.relative_to(root.resolve())) for p in orphans(root)),
+               # Both sides in one path form: on macOS the temporary directory is a symlink.
+               sorted(str(p.resolve().relative_to(root.resolve())) for p in orphans(root)),
                ['tests/nested/src/undeclared.rs', 'tests/nested/tests/deeper/src/lost.rs'])
         expect('a file inside a nested package named by an outer [[test]] path is a root',
                (pkg / 'harness.rs').resolve() in declared(root), True)
