@@ -242,6 +242,19 @@ answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$seed_changelog"
 answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
 refold_run 'the fold is missing' 0 'open-fold' v24
 
+# A tag whose only entries are fragments: no bullet under Unreleased is an entry in the tag, so a
+# comparison that read the changelogs alone would answer that no fold is missing. The fragments are
+# part of the fold, so the answer is `open-fold`.
+new_answers
+answer repos/o/r/releases/latest "$latest_v24"
+answer "$pulls_v24" '[]'
+answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$nothing_changelog"
+answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$nothing_changelog"
+answer 'repos/o/r/contents/changelog.d?ref=v24' '[{"name":"271-starved-pool.md","type":"file"}]'
+answer 'repos/o/r/contents/changelog.d/271-starved-pool.md?ref=v24' '- The starved pool entry.'
+refold_run 'the fold is missing and the tag holds only fragments' 0 'open-fold' v24
+
 new_answers
 answer repos/o/r/releases/latest "$latest_v24"
 answer "$pulls_v24" '[]'
@@ -366,7 +379,11 @@ git -C "$seed" config user.email selftest@example.invalid
 cp "$seed_changelog" "$seed/CHANGELOG.md"
 git -C "$seed" add CHANGELOG.md
 git -C "$seed" commit -q -m 'seed'
+# The release tag is what `open` reads the released tree from, `changelog.d/` included, so the
+# fixture carries one, as every release does. It stays where it is when main moves.
+git -C "$seed" tag v24
 git -C "$seed" push -q origin main
+git -C "$seed" push -q origin refs/tags/v24
 
 open_answers() {
 	new_answers
@@ -376,10 +393,14 @@ open_answers() {
 	answer "$pulls_v24" '[]'
 }
 
-# open_clone: a fresh clone of origin, at whatever main is now.
+# The repository `open` runs against. A case that needs a different tree at the tag publishes its
+# own fixture and moves this, so the fragment cases do not disturb the sequence above.
+open_origin="$origin"
+
+# open_clone: a fresh clone of open_origin, at whatever main is now.
 open_clone() {
 	dir="$(mktemp -d "$work/clone.XXXXXX")"
-	git clone -q "file://$origin" "$dir"
+	git clone -q "file://$open_origin" "$dir"
 	git -C "$dir" config user.name changelog-pull-request-selftest
 	git -C "$dir" config user.email selftest@example.invalid
 	printf '%s' "$dir"
@@ -393,7 +414,7 @@ open_run() {
 	[ -n "$clone" ] || clone="$(open_clone)"
 	set +e
 	out="$(cd "$clone" && CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" \
-		GITHUB_REPOSITORY=o/r CHANGELOG_PULL_REQUEST_PUSH_URL="file://$origin" \
+		GITHUB_REPOSITORY=o/r CHANGELOG_PULL_REQUEST_PUSH_URL="file://$open_origin" \
 		sh "$helper" open v24 2>/dev/null)"
 	rc=$?
 	set -e
@@ -432,6 +453,17 @@ Nothing yet.
 - Old entry.'
 if [ "$(git -C "$origin" show changelog-v24:CHANGELOG.md)" != "$want" ]; then
 	fails 'open: the first open'
+fi
+
+# A tag whose tree carries no changelog.d at all: the fold is the one before the fragment step, and
+# the commit it cuts holds no directory.
+open_answers
+open_run 'open: a tag with no changelog.d at all' 0
+if git -C "$origin" cat-file -e changelog-v24:changelog.d 2>/dev/null; then
+	fails 'open: a tag with no changelog.d at all'
+fi
+if [ "$(git -C "$origin" show changelog-v24:CHANGELOG.md)" != "$want" ]; then
+	fails 'open: a tag with no changelog.d at all'
 fi
 
 # The clone is made before main moves, so that the helper must fetch the new main: an `open` that
@@ -552,6 +584,121 @@ rm "$answer_dir/$(encode 'repos/o/r/contents/CHANGELOG.md?ref=v24')"
 open_run 'open: the released changelog unreadable' 1
 if [ "$(git -C "$origin" rev-parse changelog-v24)" != "$before" ]; then
 	fails 'open: the released changelog unreadable'
+fi
+
+# fixture <name>: a bare origin and a seed clone of its own, named by the globals `fixture_origin`
+# and `fixture_seed`, so a case can put its own tree at the tag without disturbing the sequence
+# above.
+fixture() {
+	fixture_origin="$work/$1.git"
+	fixture_seed="$work/$1"
+	git init -q --bare "$fixture_origin"
+	git clone -q "$fixture_origin" "$fixture_seed" 2>/dev/null
+	git -C "$fixture_seed" checkout -q -b main
+	git -C "$fixture_seed" config user.name changelog-pull-request-selftest
+	git -C "$fixture_seed" config user.email selftest@example.invalid
+}
+
+# publish <tag>: commits the seed's tree, tags it, and pushes main and the tag.
+publish() {
+	git -C "$fixture_seed" add -A
+	git -C "$fixture_seed" commit -q -m "the tree at $1"
+	git -C "$fixture_seed" tag "$1"
+	git -C "$fixture_seed" push -q origin main
+	git -C "$fixture_seed" push -q origin "refs/tags/$1"
+}
+
+# A tag whose tree carries two fragments: both are released in the section order, from the text the
+# tag holds, and both files are deleted from the branch the fold cuts while main keeps them.
+fixture fragments
+cat >"$fixture_seed/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+Nothing yet.
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
+mkdir -p "$fixture_seed/changelog.d"
+printf '%s\n' '- The starved pool entry.' >"$fixture_seed/changelog.d/271-starved-pool.md"
+printf '%s\n' '- The queue entry.' >"$fixture_seed/changelog.d/297-queue-armed.md"
+publish v24
+seed_changelog="$fixture_seed/CHANGELOG.md"
+open_origin="$fixture_origin"
+open_answers
+open_run 'open: a tag whose tree carries two fragments' 0
+want='# Changelog
+
+## Unreleased
+
+Nothing yet.
+
+## v24 (2026-12-14)
+
+- The queue entry.
+
+- The starved pool entry.
+
+## v23 (2026-12-07)
+
+- Old entry.'
+if [ "$(git -C "$fixture_origin" show changelog-v24:CHANGELOG.md)" != "$want" ]; then
+	fails 'open: a tag whose tree carries two fragments'
+fi
+if [ -n "$(git -C "$fixture_origin" ls-tree -r --name-only changelog-v24 -- changelog.d)" ]; then
+	fails 'open: a tag whose tree carries two fragments'
+fi
+for name in 271-starved-pool.md 297-queue-armed.md; do
+	if ! git -C "$fixture_origin" cat-file -e "main:changelog.d/$name" 2>/dev/null; then
+		fails 'open: a tag whose tree carries two fragments'
+	fi
+done
+
+# A tag whose changelog.d holds no fragment, only the directory's own file: the fold is the one
+# without the step and the manual is still there on the branch.
+fixture empty
+cat >"$fixture_seed/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+- A.
+- B.
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
+mkdir -p "$fixture_seed/changelog.d"
+printf '%s\n' '# The directory manual.' >"$fixture_seed/changelog.d/README.md"
+publish v24
+seed_changelog="$fixture_seed/CHANGELOG.md"
+open_origin="$fixture_origin"
+open_answers
+open_run 'open: a tag whose changelog.d holds no fragment' 0
+want='# Changelog
+
+## Unreleased
+
+Nothing yet.
+
+## v24 (2026-12-14)
+
+- A.
+- B.
+
+## v23 (2026-12-07)
+
+- Old entry.'
+if [ "$(git -C "$fixture_origin" show changelog-v24:CHANGELOG.md)" != "$want" ]; then
+	fails 'open: a tag whose changelog.d holds no fragment'
+fi
+if [ "$(git -C "$fixture_origin" show changelog-v24:changelog.d/README.md)" != \
+	'# The directory manual.' ]; then
+	fails 'open: a tag whose changelog.d holds no fragment'
 fi
 
 [ "$fail" = 0 ] && echo "changelog-pull-request selftest: ok"
