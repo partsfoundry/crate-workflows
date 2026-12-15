@@ -9,6 +9,15 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `script/apply-settings` sends `security.dependabot_alerts` through
+  `PUT repos/{repo}/vulnerability-alerts` and `DELETE repos/{repo}/vulnerability-alerts` instead of
+  in the `security_and_analysis` PATCH, which accepts that key with a 200 and then ignores it.
+  Without the call a new crate repository kept alerts off, `automated-security-fixes` answered 422,
+  and `weekly / settings-drift` stayed red until a person ran the endpoint by hand. `--selftest`
+  covers the endpoint in both directions, so folding the toggle back into the PATCH fails
+  `script/lint`. The `automated-security-fixes` step follows `dependabot_security_updates` in both
+  directions too (#272).
+
 - A falsification patch is anchored on its content, not its line numbers. Each hunk of a recorded
   patch carries `Region: <hunk> <path> <item> sha256:<digest>`, a digest of the text it replaces,
   written by the new `helpers/falsify.py --record` mode from the source. The check finds the region
