@@ -9,6 +9,11 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `script/lint` pins `ShellCheck` beside `actionlint`. `helpers/install_shellcheck.sh` holds the
+  version and checksum, the selftest installs it, and actionlint runs it through `-shellcheck`.
+  A host or runner image with a newer ShellCheck then no longer turns the gate red with a finding
+  no author caused. Six `grep -q` pipelines in the workflows read their input through a here-string
+  instead of a pipe, removing the race ShellCheck 0.12.0 reports (#283).
 - `register_names` loses its `opcode-names` exemption: an integer constant that is an operation
   code and reads as a size now takes the spelled-out name, with the source's spelling in
   `#[doc(alias)]`, like every other integer constant (#276, ruled 2026-12-15 UTC). The `--exempts`

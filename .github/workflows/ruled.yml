@@ -31,7 +31,7 @@ jobs:
           set -e
           pr="${{ github.event.pull_request.number }}"
           labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$pr" --jq '.labels[].name')"
-          if printf '%s\n' "$labels" | grep -qx needs-architect; then
+          if grep -qx needs-architect <<< "$labels"; then
             gh api "repos/$GITHUB_REPOSITORY/issues/$pr/labels/needs-architect" -X DELETE
             echo "needs-architect removed; architect-ruled stands in for it"
           else

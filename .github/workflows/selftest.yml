@@ -53,6 +53,12 @@ jobs:
       # script/lint's workflow-shape sections import yaml; the pin in the file is what the gate needs.
       - name: install python deps
         run: python3 -m pip install --no-input --disable-pip-version-check -r helpers/lint-requirements.txt
+      # script/lint's shell checks and actionlint's ShellCheck run need the binary; the pin and its
+      # checksum live in the helper.
+      - name: install shellcheck
+        run: |
+          helpers/install_shellcheck.sh "$RUNNER_TEMP/shellcheck-bin"
+          echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
       - run: script/lint
       - name: budget
         if: always()
@@ -254,7 +260,7 @@ jobs:
             --run-id "$GITHUB_RUN_ID" --now "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --fingerprint "$(printf '0%.0s' $(seq 64))")
           printf '%s\n' "$out"
-          printf '%s\n' "$out" | grep -qx 'mode=full' || { echo "the plan did not decide a full run"; exit 1; }
+          grep -qx 'mode=full' <<< "$out" || { echo "the plan did not decide a full run"; exit 1; }
       - name: budget
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
