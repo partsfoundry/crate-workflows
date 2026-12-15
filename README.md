@@ -301,10 +301,9 @@ Three counters print that format: `passive_voice.py --counts`, `typos_counts.py`
 
 The ruleset on `main` requires eleven checks through a merge queue: the seven `check /` jobs, the
 three `proofs /` jobs, and the hold. The queue builds each entry on current `main`, so no branch
-update is needed before a merge. Each reporting workflow takes `merge_group`, the check workflows
+update is needed first. Each reporting workflow takes `merge_group`, the check workflows
 with `types: [checks_requested]` and the hold without one; without it an entry waits for checks that
-never start. The names are the caller's job id, a slash, and the workflow's job name; `scaffold/`
-fixes the ids so the two ends cannot drift.
+never start.
 
 ```
 check / fmt, check / clippy, check / tests, check / coverage, check / standalone, check / supply-chain,
