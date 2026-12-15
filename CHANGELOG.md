@@ -21,8 +21,9 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   it dispatched, a red one included, in place of "no run found". The gate job takes
   `actions: write` for the dispatch, which the caller's release job grants
   (`scaffold/caller-workflows/release.yml`, `scaffold-workspace/release.yml`), so a caller adopts
-  both together. Its timeout is 95 minutes against a `gate` budget of 90 in
-  `.github/ci-job-budgets`, shipped to callers too. A caller with more mutants than an 80-minute
+  both together. Its timeout is 95 minutes, and its last step states a 90-minute budget floor, so a
+  caller that never took the scaffold's `gate` line still passes a long wait. That line ships to
+  callers too. A caller with more mutants than an 80-minute
   wait covers raises `max-parallel` or `mutants-per-shard`, or re-dispatches the release when the
   run finishes.
 
