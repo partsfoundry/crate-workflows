@@ -13,7 +13,8 @@ from nife's own CI.
 - Names here are provisional until calef's naming pass rules on them. The repository's own name is
   provisional. Say so beside anything you mint.
 - A crate repository that calls these workflows must never carry nife's vocabulary: no roadmap
-  citations, no `design/` paths and no `Name:` provenance block (see "Comments and names").
+  citations, no `design/` paths, and no `Name:` provenance block beyond a crate's own record, which
+  is the one nife form a crate carries (see "Comments and names").
   `sample/` is the template's own fixture and may name nife; `scaffold/`
   is copied into every crate repository and may not (`helpers/scaffold_alone.sh` refuses it, and
   `script/lint` runs the typos gate over `scaffold/`).
