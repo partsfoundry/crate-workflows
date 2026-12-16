@@ -45,10 +45,12 @@ a second `Name:` line in the same run is a finding, because nothing reads past t
 | `program` | the same `//!` paragraph in `src/main.rs`, for a crate whose only target is a `[[bin]]` |
 | `item` | a `///` paragraph in the doc run above the function, constant, static, type, trait, module, field or variant |
 
-The crate's own block and every item's block take the same grammar. A `package` block in a
-`Cargo.toml`, a `module` block in a file that is not a crate root, and the blocks of documentation
-directories and documents are the grammar's other four kinds, and none of them is a name a crate
-publishes, so this reader does not read them.
+The crate's own block and every item's block take the same grammar. A module whose body lives in
+another file takes its block above the `pub mod` declaration in the parent file; the reader
+resolves the module's census span, which is the first line of the module file, to that declaration.
+A `package` block in a `Cargo.toml`, a `module` block in a file that is not a crate root, and the
+blocks of documentation directories and documents are the grammar's other four kinds, and none of
+them is a name a crate publishes, so this reader does not read them.
 
 ## What the reader accepts, and what it reports
 

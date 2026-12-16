@@ -64,6 +64,12 @@ census are in [docs/ratified-names.md](docs/ratified-names.md).
 Each gate nife runs maps to a job here, or was dropped with a reason. The table of all of them is
 in [docs/nife-gates.md](docs/nife-gates.md).
 
+## When a shared engine grows
+
+A nife helper that computes close to an engine here either moves, grows the engine, or stays with a
+reason. The test and the verdict on the seven rows nifeos/record#619 left open are in
+[docs/when-a-shared-engine-grows.md](docs/when-a-shared-engine-grows.md).
+
 ## The abbreviations report
 
 `helpers/abbreviations.py` reports every name component that is not an English, technical or
