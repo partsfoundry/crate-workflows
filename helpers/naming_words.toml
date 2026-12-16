@@ -1,7 +1,8 @@
 # The words the naming checks refuse in a Rust name, each with the word that replaces it.
 #
-# Read by helpers/spelled_out.py and helpers/unit_symbols.py, whose headers are the manual. A key is
-# one component of a name: names split at `_`, at digits and at CamelCase boundaries, and compare
+# Read by helpers/spelled_out.py, helpers/unit_symbols.py and helpers/access_widths.py, whose
+# headers are the manual. A key is one component of a name: names split at `_`, at digits and at
+# CamelCase boundaries, and compare
 # in lowercase, so `rx` here refuses `rx_ring`, `RxRing` and `RX_RING` alike. A value is what the
 # failure message tells the author to write instead.
 #
@@ -70,6 +71,7 @@ os = "operating_system"
 rgmii = "reduced_gigabit_media_independent_interface"
 mdio = "management_data_io"
 sdio = "sd_io"
+dword = "double_word"
 
 # A refused component that is an English word in front of these: "opt in" and "opt out" are verbs,
 # not `option` abbreviated.
@@ -133,6 +135,21 @@ s = "seconds"
 # whose bare name and whose compounds such as `ppm_channel_order` stay as they are.
 [units_as_suffix]
 ppm = "parts_per_million"
+
+# Accessor widths. Read by helpers/access_widths.py, whose header is the manual. A register accessor
+# names its width as the type it moves (`read_u32`), never a numeral (`read32`) or a width word
+# (`read_dword`). A width as a value keeps the specification's word, which is why `dword` is in
+# `[spelled_out]` and is skipped there inside a trait body, where this table judges the name.
+[access_widths]
+# A numeral component a name uses in place of the type it moves: the type is `u` and the numeral.
+numerals = ["8", "16", "32", "64"]
+
+# A width word a name uses in place of the type it moves, with the type it stands for.
+[access_widths.width_words]
+dword = "u32"
+double_word = "u32"
+word = "u16"
+byte = "u8"
 
 # British spellings, refused in a name: the house spelling is American. Read by
 # helpers/british_spelling.py. A key is one component of a name, in lowercase; the value is the

@@ -560,11 +560,47 @@ def joins(census_line, item_line, lines):
                for index in range(item_line, census_line - 1))
 
 
-def item_block(text, file, line, path):
+def module_declaration(text, name):
+    """The 1-based line declaring module `name` in this file, or None.
+
+    A `pub mod bridge;` whose body lives in another file has its rustdoc span in `src/bridge.rs`
+    at line 1, not on the declaration, so the reader resolves the module to this line first.
+    """
+    lines = text.split('\n')
+    for number, line in enumerate(lines, 1):
+        found = _ITEM.match(line)
+        if found and found.group(1) == 'mod' and found.group(2) == name:
+            return number
+    return None
+
+
+def parent_module_file(row, crate, by_path):
+    """The file holding the `mod` declaration of the module `row` names, or None.
+
+    The crate root holds the top-level modules. A nested module is declared in the file its parent
+    module's census row names, which is that parent's own file whether the parent is inline or in
+    another file.
+    """
+    parts = row['path'].split('::')
+    if len(parts) < 2:
+        return None
+    parent = '::'.join(parts[:-1])
+    if parent == crate['name']:
+        return crate['path']
+    parent_row = by_path.get(parent)
+    if parent_row and parent_row['kind'] == 'item':
+        return parent_row['file']
+    return None
+
+
+def item_block(text, file, line, path, parent=None):
     """`(header line, block)` at the item `path` names, or None when the item carries none.
 
-    `Broken` when the census and the source disagree: no doc run attaches to that line and no item
-    is declared there.
+    `parent` is `(file, text)` for the file declaring this item's module. An external module's
+    rustdoc span starts at line 1 of its own file, so when no run attaches there the reader
+    resolves the module name to its `pub mod` declaration in the parent file and reads the run
+    above that declaration. `Broken` when the census and the source disagree: no doc run attaches
+    to that line and no item is declared there.
     """
     bare = path.rsplit('::', 1)[-1]
     lines = text.split('\n')
@@ -573,6 +609,11 @@ def item_block(text, file, line, path):
             return (run['line'], run['block']) if run['block'] is not None else None
     if 1 <= line <= len(lines) and declares(lines[line - 1], bare):
         return None
+    if parent is not None:
+        parent_file, parent_text = parent
+        declaration = module_declaration(parent_text, bare)
+        if declaration is not None:
+            return item_block(parent_text, parent_file, declaration, path)
     raise Broken(f'`{bare}` is in the census at {file}:{line} and no doc run attaches to it; '
                  f'the census and the source disagree.')
 
@@ -594,7 +635,7 @@ def read_rows(manifest, census):
     return crate, rows
 
 
-def row_block(row, census, cache):
+def row_block(row, census, cache, crate=None, by_path=None):
     """`(header line, block)` for one census row, or None when the name carries no block."""
     if row['file'] not in cache:
         cache[row['file']] = read_text(row['file'])
@@ -602,17 +643,25 @@ def row_block(row, census, cache):
     if row['kind'] in ('crate', 'program'):
         return first_block(text, '//!')
     if row['kind'] == 'item':
-        return item_block(text, row['file'], row['line'], row['path'])
+        parent = None
+        if crate is not None and by_path is not None:
+            parent_file = parent_module_file(row, crate, by_path)
+            if parent_file:
+                if parent_file not in cache:
+                    cache[parent_file] = read_text(parent_file)
+                parent = (parent_file, cache[parent_file])
+        return item_block(text, row['file'], row['line'], row['path'], parent)
     raise Broken(f'the census at {census} names kind `{row["kind"]}` for {row["path"]}, '
                  f'and this reader knows `crate`, `program` and `item`.')
 
 
 def list_states(manifest, census):
     """Print `<file>:<line> <kind> <path> <state>`, the crate's own name first; exit 0."""
-    _crate, rows = read_rows(manifest, census)
+    crate, rows = read_rows(manifest, census)
+    by_path = {row['path']: row for row in rows}
     cache = {}
     for row in rows:
-        found = row_block(row, census, cache)
+        found = row_block(row, census, cache, crate, by_path)
         state = '-'
         if found:
             read_state, date, problem = classify(found[1])
@@ -689,9 +738,10 @@ def ratified_mode(manifest, census, files):
                      f'name, so nothing was judged; the rustdoc build or its output path is '
                      f'broken.')
     cache = {}
+    by_path = {row['path']: row for row in rows}
     findings = []
     for row in rows:
-        found = row_block(row, census, cache)
+        found = row_block(row, census, cache, crate, by_path)
         if found is None:
             findings.append(absent_finding(row))
             continue
@@ -885,6 +935,48 @@ def selftest():
          ['list', '--manifest', 'Cargo.toml', '--census', 'NAMES'], 2,
          ['no doc run attaches to it'],
          extra=[('NAMES', names + 'src/lib.rs:3\titem\tfixture_crate::missing\n')])
+
+    # A module in its own file: rustdoc's span is src/bridge.rs:1, so the reader resolves the
+    # module name to the `pub mod bridge;` declaration in the parent file. The block sits above
+    # that declaration, as it does for every other item.
+    module_root = ('//! Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'   # 1
+                   '//!\n'                                                       # 2
+                   '//! A fixture crate.\n'                                      # 3
+                   '\n'                                                          # 4
+                   '/// The bridge module.\n'                                    # 5
+                   '///\n'                                                       # 6
+                   '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'    # 7
+                   'pub mod bridge;\n')                                          # 8
+    module_bridge = ('//! The bridge module.\n'                                  # 1
+                     '\n'                                                        # 2
+                     '/// A function in the module.\n'                            # 3
+                     '///\n'                                                     # 4
+                     '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 5
+                     'pub fn first() -> u8 {\n'                                  # 6
+                     '    1\n'                                                   # 7
+                     '}\n')                                                      # 8
+    module_files = {'src/lib.rs': module_root, 'src/bridge.rs': module_bridge}
+    module_names = ('src/lib.rs:1\tcrate\tfixture_crate\n'
+                    'src/bridge.rs:1\titem\tfixture_crate::bridge\n'
+                    'src/bridge.rs:6\titem\tfixture_crate::first\n')
+    case('list an external module', module_files,
+         ['list', '--manifest', 'Cargo.toml', '--census', 'NAMES'], 0,
+         ['src/bridge.rs:1 item fixture_crate::bridge ratified',
+          'src/bridge.rs:6 item fixture_crate::first ratified'],
+         extra=[('NAMES', module_names)])
+    case('every name ratified beside an external module', module_files,
+         ['check', '--manifest', 'Cargo.toml', '--census', 'NAMES', '--ratified',
+          'src/lib.rs', 'src/bridge.rs'], 0,
+         ['3 public names, every one ratified.'], extra=[('NAMES', module_names)])
+    case('an external module with no block', {
+        'src/lib.rs': module_root.replace(
+            '/// The bridge module.\n///\n'
+            '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n', ''),
+        'src/bridge.rs': module_bridge},
+         ['check', '--manifest', 'Cargo.toml', '--census', 'NAMES', '--ratified',
+          'src/lib.rs', 'src/bridge.rs'], 1,
+         ['`fixture_crate::bridge` is published by this release and carries no Name: block',
+          '3 public names, 1 unratified'], extra=[('NAMES', module_names)])
 
     # The publish refusal: every census name must carry a ratified block. The first case is the
     # fully ratified crate the release must let through; the rest are the ways it refuses.

@@ -49,8 +49,9 @@ at any public item whose state differs from the crate's. The grammar is nifeos's
 field. Git holds a name's history; it cannot hold a name's ratification state, which is what
 `helpers/name_block.py` reads and what the publish gate refuses an unratified public name on.
 `standalone.py` accepts the block form. The naming rules still hold after a crate moves: `check / standalone` runs
-`helpers/spelled_out.py`, `unit_symbols.py`, `register_names.py`, `british_spelling.py`, `service_model.py`,
-`contract_names.py` and `question_shape.py` over every name the crate defines, with the words in
+`helpers/spelled_out.py`, `unit_symbols.py`, `access_widths.py`, `register_names.py`,
+`british_spelling.py`, `service_model.py`, `contract_names.py` and `question_shape.py` over every
+name the crate defines, with the words in
 `helpers/naming_words.toml`, a ceiling of 0 and no baseline. A name that mirrors a
 datasheet, a specification or the standard library keeps its spelling by saying so at the item: its
 doc comment's first paragraph names it and its source as `(<name>, <source>)`, and a
