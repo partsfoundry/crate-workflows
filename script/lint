@@ -293,10 +293,19 @@ for check in access_widths register_names british_spelling service_model contrac
 done
 # shellcheck disable=SC2046
 "$py" helpers/service_model.py --prose $(git ls-files sample | grep -v 'Cargo[.]lock$')
-# An opcode named like a size is refused: the unit rule has no exemption.
+# An opcode named like a size is refused without a register-name exemption.
 ro=fixtures/register-names-opcode
 (cd "$ro/bad" && "$py" ../../../helpers/register_names.py src/lib.rs >/dev/null 2>&1) &&
 	fail "register_names accepted an opcode named SIZE"
+# The register rules accept one exact item through .github/register-name-exemptions with its
+# reason; an entry is required, a stale entry fails, and every other name is still judged.
+ex=fixtures/register-name-exemptions
+(cd "$ex/bad" && "$py" ../../../helpers/register_names.py --exemptions .github/register-name-exemptions src/lib.rs >/dev/null 2>&1) &&
+	fail "register_names accepted ROOT_PORT_CONFIGURATION_OFFSET with no exemption entry"
+(cd "$ex/good" && "$py" ../../../helpers/register_names.py --exemptions .github/register-name-exemptions src/lib.rs >/dev/null) ||
+	fail "register_names refused ROOT_PORT_CONFIGURATION_OFFSET that .github/register-name-exemptions lists"
+(cd "$ex/stale" && "$py" ../../../helpers/register_names.py --exemptions .github/register-name-exemptions src/lib.rs >/dev/null 2>&1) &&
+	fail "register_names accepted an exemption entry that matches no refused name"
 # The abbreviations check reports and never fails on a finding, so its run here proves only that the
 # shipped word lists and tables load and that it reads the fixture; its selftest above holds the rule.
 # shellcheck disable=SC2086
