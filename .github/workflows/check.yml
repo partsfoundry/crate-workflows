@@ -440,14 +440,18 @@ jobs:
       # The naming rules, held after a crate leaves the tree that named it: every name the crate
       # defines spells out the ruled words and its units, names an accessor's width as the type it
       # moves, follows the register rules, uses American spelling, claims no Unix service model,
-      # and a function answering yes or no is named like a question; a contract crate is spelled
-      # `_contract`. A crate carries no provenance block, so a name kept from a datasheet, a
+      # a function answering yes or no is named like a question, and a name tells no position or
+      # instance apart by ordinal; a contract crate is spelled `_contract`. A crate carries no
+      # provenance block, so a name kept from a datasheet, a
       # specification or the standard library says so at the item (helpers/rust_names.py has the
       # form). Ceiling 0, no baseline file. A step of this job, so the required check names do not
       # change. Code another project owns, which a fork sends upstream and so keeps that project's
       # names, is listed in the caller's .github/naming-exempt-paths with a reason;
       # helpers/naming_exempt_paths.py drops those files here and fails on an entry that covers none.
-      - name: naming (spelled-out words, units, accessor widths, registers, spelling, service model, contracts, questions)
+      # A name the register rules refuse is accepted only by one exact item with its reason in the
+      # caller's .github/register-name-exemptions (helpers/register_names.py reads it), and every
+      # other naming check still reads the file.
+      - name: naming (spelled-out words, units, accessor widths, registers, spelling, service model, contracts, questions, ordinals)
         run: |
           set -e
           crate_dir=$(dirname "$MANIFEST")
@@ -458,10 +462,13 @@ jobs:
             $(git ls-files -- "$crate_dir" | grep -v 'Cargo[.]lock$'))
           rs=$(printf '%s\n' "$files" | grep '[.]rs$' || true)
           if [ -n "$rs" ]; then
-            for check in spelled_out unit_symbols access_widths register_names british_spelling service_model contract_names question_shape; do
+            for check in spelled_out unit_symbols access_widths british_spelling service_model contract_names question_shape ordinals; do
               # shellcheck disable=SC2086
               python3 ".crate-workflows/helpers/$check.py" --manifest "$MANIFEST" $rs
             done
+            # shellcheck disable=SC2086
+            python3 .crate-workflows/helpers/register_names.py --manifest "$MANIFEST" \
+              --exemptions "$GITHUB_WORKSPACE/.github/register-name-exemptions" $rs
           fi
           # shellcheck disable=SC2086
           [ -z "$files" ] || python3 .crate-workflows/helpers/service_model.py --prose $files
