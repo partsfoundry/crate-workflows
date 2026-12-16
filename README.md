@@ -55,7 +55,9 @@ commit since the newest tag it does nothing.
 
 `release.yml` runs on a dispatch naming a version: `gate`, `tag` and `publish`, the
 trusted-publishing door, and the app secrets `tag` uses. The refusals, the first-publish token and
-the rehearsal script are in [docs/release-path.md](docs/release-path.md).
+the rehearsal script are in [docs/release-path.md](docs/release-path.md). A publish also refuses a
+public name whose `Name:` block is not `ratified`, listing every such name; the record and the
+census are in [docs/ratified-names.md](docs/ratified-names.md).
 
 ## What each nife gate became
 
