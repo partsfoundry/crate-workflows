@@ -42,12 +42,13 @@ form, unless `helpers/prose_acronyms.toml` allows it; keep that allowlist short.
 there needs a plain replacement, which the failure prints. Both read doc comments through
 `helpers/prose_text.py`. `helpers/readme_test_counts.py` refuses a README sentence that states a count of tests and says to state the test command instead; its exemptions, each with a reason, are in `helpers/readme_test_counts.toml`. A new gate of this kind gets a selftest with a bad and a good fixture.
 
-A crate carries `Name:` provenance blocks: one in its `lib.rs` crate docs, the `crate` kind, and one
-at any public item whose state differs from the crate's. The grammar is nifeos's, in
-`design/naming/provenance.md` of `nifeos/record`: a state of `ratified`, `provisional`, `refused` or
-`unrecorded`, and on `ratified` the date, as `Name: ratified 2026-12-15 (UTC).` with no citation
-field. Git holds a name's history; it cannot hold a name's ratification state, which is what
-`helpers/name_block.py` reads and what the publish gate refuses an unratified public name on.
+A crate carries a `Name:` block at its own name in its crate root docs (the `crate` kind, or `program`
+in `src/main.rs`) and at every public interface name it publishes, in the grammar of
+`design/naming/provenance.md` in `nifeos/record`: a state of `provisional`, `unrecorded`, `recorded`
+or `ratified`, and on `ratified` the date, as `Name: ratified 2026-12-15 (UTC).` with no citation
+field. A release publishes `ratified` names only; the publish gate refuses any public name whose
+block is missing or does not read `ratified`, and `check / standalone` reports such names without
+refusing the merge.
 `standalone.py` accepts the block form. The naming rules still hold after a crate moves: `check / standalone` runs
 `helpers/spelled_out.py`, `unit_symbols.py`, `access_widths.py`, `register_names.py`,
 `british_spelling.py`, `service_model.py`, `contract_names.py`, `question_shape.py` and
@@ -68,8 +69,12 @@ never kept: it takes the spelled-out name, and the source spelling goes in `#[do
 `_REGISTER` (in an inline `mod registers` or a file such as `src/registers.rs`), a mask ends `_MASK`,
 an integer constant that states its own name as its source is renamed with the source spelling in
 `#[doc(alias)]`; an address in memory is virtual or physical, and a size, length or limit carries
-its unit; an operation code that reads as a size is listed in the crate's `.github/opcode-names`
-(`<module path>::<NAME> <reason>`), never kept in a comment.
+its unit. The qualifiers an address may take and the words that give a size its unit are the
+`[address_qualifiers]` and `[size_units]` tables in `helpers/naming_words.toml`, so the term
+`base address register` and a size `exponent` pass. A name the register rules refuse is accepted
+only by one exact entry with its reason in the crate's `.github/register-name-exemptions`
+(`<path> <name> <reason>`), which fails when it matches no refused name and leaves every other
+naming check reading the file.
 `helpers/abbreviations.py` runs beside them as a report, never a failure: it lists each component
 of a name that is not an English, technical or accepted word. A word joins
 `helpers/technical_words.txt` when engineers say it whole, and `[accepted]` when nobody says its

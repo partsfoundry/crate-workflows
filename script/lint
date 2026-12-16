@@ -16,9 +16,10 @@
 # - SHA pinning: the same grep nife runs. A floating `uses:` is a supply-chain hole in every caller
 #   at once.
 # - workflow shape: reusable workflows declare permissions; the lag check is the first job where a
-#   stale pin should fail (helpers/workflow_shape.py); the budget lint holds the clock steps
-#   (helpers/job_budget.py lint); and every caller grants each permission its called workflow names
-#   (helpers/caller_permissions.py), which is how a release caller gets actions: write.
+#   stale pin should fail; the swallow rule refuses continue-on-error on a reusable-workflow job
+#   and a tee pipeline without pipefail (helpers/workflow_shape.py); the budget lint holds the clock
+#   steps (helpers/job_budget.py lint); and every caller grants each permission its called workflow
+#   names (helpers/caller_permissions.py), which is how a release caller gets actions: write.
 # - prose: em-dashes and the banned words nife's style refuses; a template that teaches by example
 #   keeps the style.
 # - actionlint: lints every file in .github/workflows and the caller templates in
@@ -292,10 +293,19 @@ for check in access_widths register_names british_spelling service_model contrac
 done
 # shellcheck disable=SC2046
 "$py" helpers/service_model.py --prose $(git ls-files sample | grep -v 'Cargo[.]lock$')
-# An opcode named like a size is refused: the unit rule has no exemption.
+# An opcode named like a size is refused without a register-name exemption.
 ro=fixtures/register-names-opcode
 (cd "$ro/bad" && "$py" ../../../helpers/register_names.py src/lib.rs >/dev/null 2>&1) &&
 	fail "register_names accepted an opcode named SIZE"
+# The register rules accept one exact item through .github/register-name-exemptions with its
+# reason; an entry is required, a stale entry fails, and every other name is still judged.
+ex=fixtures/register-name-exemptions
+(cd "$ex/bad" && "$py" ../../../helpers/register_names.py --exemptions .github/register-name-exemptions src/lib.rs >/dev/null 2>&1) &&
+	fail "register_names accepted ROOT_PORT_CONFIGURATION_OFFSET with no exemption entry"
+(cd "$ex/good" && "$py" ../../../helpers/register_names.py --exemptions .github/register-name-exemptions src/lib.rs >/dev/null) ||
+	fail "register_names refused ROOT_PORT_CONFIGURATION_OFFSET that .github/register-name-exemptions lists"
+(cd "$ex/stale" && "$py" ../../../helpers/register_names.py --exemptions .github/register-name-exemptions src/lib.rs >/dev/null 2>&1) &&
+	fail "register_names accepted an exemption entry that matches no refused name"
 # The abbreviations check reports and never fails on a finding, so its run here proves only that the
 # shipped word lists and tables load and that it reads the fixture; its selftest above holds the rule.
 # shellcheck disable=SC2086
@@ -462,6 +472,8 @@ echo "ok"
 
 echo "==> workflow shape and budgets"
 "$py" helpers/workflow_shape.py
+# The swallow rule binds callers too: the scaffold's own are the source every crate copies.
+"$py" helpers/workflow_shape.py --callers scaffold/caller-workflows --callers scaffold-workspace
 # A caller grants every permission its called workflow names. The release gate dispatches
 # mutation.yml and waits for it, so a release caller without actions: write fails at the first
 # release it cuts, in every caller at once; the check reads the workflow, so a new permission

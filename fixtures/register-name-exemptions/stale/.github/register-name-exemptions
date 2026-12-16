@@ -1,0 +1,2 @@
+# Fixture: no rule refuses this name, so the entry cannot outlive its code.
+src/lib.rs CONTROL_REGISTER the rules accept this name already
