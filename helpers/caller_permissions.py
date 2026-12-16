@@ -228,8 +228,8 @@ def selftest():
         expect('the bare caller and the read grant are the only findings', len(found), 2)
         got = [f for f in found if 'bad.yml' in f]
         expect('a caller that omits the permission fails', len(got), 1)
-        expect('the finding names the file', 'bad.yml' in got[0], True)
-        expect('the finding names the permission', 'actions: write' in got[0], True)
+        expect('the finding names the file', bool(got) and 'bad.yml' in got[0], True)
+        expect('the finding names the permission', bool(got) and 'actions: write' in got[0], True)
         got = [f for f in found if 'readonly.yml' in f]
         expect('a read grant does not satisfy write', len(got), 1)
         expect('a caller that grants every permission passes',
