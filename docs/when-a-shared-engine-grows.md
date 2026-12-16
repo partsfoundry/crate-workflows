@@ -85,7 +85,7 @@ gains a good and a bad fixture for each new finding.
 
 ## What this leaves open
 
-- The names here are provisional: the document's, and any new one the third item needs.
+- The names here are provisional: the document's, and the engine name if its rule list needs one.
 - A crate repository's own scheduled workflows have no liveness check, and this document does not
   give them one. The shape exists (`helpers/fuzz_watch.py` reads the organization from outside);
   the decision to run it over every caller is a new engine and a token, and it takes its own issue.
