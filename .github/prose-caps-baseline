@@ -1,0 +1,15 @@
+# Prose caps this repository cannot pay yet, read by helpers/prose_caps.py --baseline. One finding
+# a row: <path> <cap> <measured> <reason>. A row holds exactly the number it records, so a document
+# that grows fails, and a row whose finding is gone fails until the row is dropped. `script/lint`
+# and `check / standalone` read this file; a crate repository keeps its own beside its workflows.
+#
+# These are debt, not exemptions: each reason names the sentence or the page shape that keeps the
+# row, so the next change splits it rather than guessing why the number is there.
+
+docs/arming-bot-pull-requests.md longest 55 the merge-queue measurement on #284 is one record: enabled at 04:08, queued at 04:37, merged at 04:55 UTC
+docs/arming-bot-pull-requests.md median 22 the page's median across 42 sentences: paying it means splitting sentences throughout the incident record
+docs/ratified-names.md longest 55 the sentence lists the four ways a header line is not read; a split leaves the list without its subject
+docs/release-path.md longest 44 the public-name gate is one refusal in two steps, the census then `--ratified`; a split strands the second helper
+docs/stale-pull-requests.md longest 98 the workflow's input list, which a split breaks into fragments that each repeat "all optional"
+docs/stale-pull-requests.md median 24 the page's median across 54 sentences of measurement and incident record: paying it is a rewrite of the page
+docs/testing-a-release.md median 24 the page is a 13-sentence procedure: paying the median means splitting most of it
