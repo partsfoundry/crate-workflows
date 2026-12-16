@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The architect rules a crate repository keeps: a dependency new to the crate's graph.
 
-    git diff --unified=1000000 <base> HEAD | python3 architect-label-rules.py --base-rev <base>
+    git diff --unified=1000000 <base> HEAD | python3 architect-label-rules.py --base-rev <base> [--owner OWNER] [--settings PATH]
 
 Exit 0 means a rule fired and the caller adds `needs-architect`; 1 means nothing fired; 2 usage;
 3 crash. The caller routes 2 and 3 to a person. `--ask` reads findings back and prints the
@@ -37,16 +37,20 @@ In its `[dependencies]` table, `libfuzzer-sys` from crates.io with a requirement
 itself, the crate under test, when its name matches the package `<dir>/Cargo.toml` declares. Any
 other dependency of a fuzz crate fires, as does `libfuzzer-sys` anywhere else. 
 A third standing approval covers the organizations' own crates, in any manifest and any table.
-A dependency is our own when it is a git dependency on a repository of `partsfoundry`
-(`https://github.com/partsfoundry/<repository>`, a trailing `.git` or `/` allowed) or on
-`https://github.com/nifeos/moho_abi`, whatever `rev`, `branch` or `tag` it names; or when it is a
-plain crates.io requirement (only `version`, `features`, `default-features` and `optional` keys)
-whose package is named in `helpers/own-crates.txt`, the one list of our crates' names, kept beside
-this file. Any other key naming where cargo fetches code (`registry`, `path`, a foreign `git`)
-takes a dependency out of the approval. The list is read from the template checkout the caller
-pinned, never from the pull request. A third-party crate fires, and so does one whose name only
-resembles ours: `partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. A change of source on
-a package the base already depends on adds nothing to the graph and never fires.
+A dependency is our own when it is a git dependency on a repository that is ours for the repository
+being judged: the judging organization's own repositories, `template.repository`, and the exact
+`repositories_elsewhere` names in `settings/repository-settings.json` (read by
+helpers/organization.py), whatever `rev`, `branch` or `tag` it names; or when it is a plain
+crates.io requirement (only `version`, `features`, `default-features` and `optional` keys) whose
+package is named in `helpers/own-crates.txt`, the one list of our crates' names, kept beside this
+file. Any other key naming where cargo fetches code (`registry`, `path`, a foreign `git`) takes a
+dependency out of the approval. The list is read from the template checkout the caller pinned,
+never from the pull request. A third-party crate fires, and so does one whose name only resembles
+ours: `partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. A change of source on a package
+the base already depends on adds nothing to the graph and never fires.
+The judging owner is `--owner`, else the owner in `GITHUB_REPOSITORY`, else
+`template.organization` with a notice. A judging owner that differs from `template.organization`
+prints one notice and is still judged as itself.
 
 The second rule (a semver break new against the last release) is not here:
 it needs `cargo-semver-checks` run against the crate twice, which helpers/semver-rule.sh does as
@@ -60,6 +64,8 @@ import re
 import subprocess
 import sys
 import tomllib
+
+import organization
 
 # The keys that name a dependency table, at the top level of a manifest or under one
 # `[target.<...>]`. Cargo still reads the underscore spellings before edition 2024, so they count
@@ -84,10 +90,9 @@ def workspace_member_dirs(path):
 
 # The packages of the organizations' own crates, one per line, `#` begins a comment.
 OWN_CRATES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'own-crates.txt')
-# A git dependency on one of our own repositories: every repository of partsfoundry, and
-# nifeos/moho_abi. The whole URL must match, so a look-alike organization or repository does not.
-OWN_GIT_URL = re.compile(r'https://github\.com/(?:partsfoundry/[A-Za-z0-9_.-]+?|nifeos/moho_abi)'
-                         r'(?:\.git)?/?')
+# A git dependency URL on GitHub. The whole URL must match, and organization.owns judges the two
+# halves exactly, so a look-alike organization or repository is not ours.
+GITHUB_GIT_URL = re.compile(r'https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?')
 # The keys that leave a dependency a plain crates.io requirement.
 PLAIN_REQUIREMENT_KEYS = frozenset({'version', 'features', 'default-features', 'default_features',
                                     'optional'})
@@ -103,7 +108,7 @@ def own_crate_names(path=OWN_CRATES_FILE):
     return frozenset(n for n in (line.split('#')[0].strip() for line in lines) if n)
 
 
-def own_dependency(spec, package, own):
+def own_dependency(spec, package, own, judging, template):
     """True when this dependency is one of our own crates: from one of our git repositories, or a
     plain crates.io requirement for a package in `own`."""
     if isinstance(spec, str):
@@ -112,7 +117,11 @@ def own_dependency(spec, package, own):
         return False
     git_url = spec.get('git')
     if git_url is not None:
-        return isinstance(git_url, str) and OWN_GIT_URL.fullmatch(git_url) is not None
+        if not isinstance(git_url, str):
+            return False
+        match = GITHUB_GIT_URL.fullmatch(git_url)
+        return (match is not None
+                and organization.owns(match.group(1), match.group(2), judging, template))
     return package in own and set(spec) - {'package'} <= PLAIN_REQUIREMENT_KEYS
 
 
@@ -176,15 +185,16 @@ def dependency_tables(data):
     return [(table, node) for table, node in out if isinstance(node, dict)]
 
 
-def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None):
+def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None, judging=None,
+                  template=None):
     """{Dependency} from one manifest's dependency tables, or () when it parses to nothing.
 
     A path dependency that resolves to a directory in `member_dirs` is left out, and so is one a
     standing approval covers in an unpublished fuzz crate, whose crate under test is `crate_name`.
     With `own` a set of package names, a dependency on one of our own crates is left out too: a git
-    dependency on one of our repositories, or a plain crates.io requirement for a package in `own`.
-    With `own` None nothing is approved, which is how the base graph is read: a package present in
-    the base counts as present however it was fetched."""
+    dependency on one of our repositories for `judging` and `template`, or a plain crates.io
+    requirement for a package in `own`. With `own` None nothing is approved, which is how the base
+    graph is read: a package present in the base counts as present however it was fetched."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
@@ -205,7 +215,7 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
                 req = spec.get('version', '*') if isinstance(spec, dict) else '*'
             package = spec.get('package') if isinstance(spec, dict) else None
             package = package if isinstance(package, str) else name
-            if own is not None and own_dependency(spec, package, own):
+            if own is not None and own_dependency(spec, package, own, judging, template):
                 continue
             out.add(Dependency(name, req, package))
     return out
@@ -249,7 +259,10 @@ def base_manifests(base_rev):
     return out
 
 
-def run(base_rev, diff_text):
+def run(base_rev, diff_text, judging, template):
+    notice = organization.mismatch_notice('architect-label-rules', judging, template)
+    if notice:
+        print(notice, file=sys.stderr)
     changed = changed_tomls(diff_text)
     if not changed:
         return []
@@ -264,7 +277,8 @@ def run(base_rev, diff_text):
         except FileNotFoundError:
             continue  # deleted in this diff; a deletion adds nothing to the graph
         crate_name = package_name(os.path.join(os.path.dirname(os.path.dirname(path)), 'Cargo.toml'))
-        head_deps = manifest_deps(head, path, workspace_member_dirs(path), crate_name, own)
+        head_deps = manifest_deps(head, path, workspace_member_dirs(path), crate_name, own,
+                                  judging, template)
         found.extend(finding(path, d) for d in new_dependencies(base, head_deps))
     return found
 
@@ -286,6 +300,9 @@ def asks(report):
 
 def selftest():
     ok = True
+    settings = organization.read_settings()
+    template = organization.template_from(settings)
+    owner = 'partsfoundry'
 
     def expect(label, got, want):
         nonlocal ok
@@ -451,21 +468,21 @@ trybuild = "1"
             ('a crates.io requirement for an own crate', 'moho_abi = "0.1.0-pre.1"'),
             ('an own crate with features', 'byte_glob = { version = "0.1", features = ["x"] }'),
             ('an own crate renamed from a key', 'm = { package = "moho_abi", version = "0.1" }')):
-        expect(f'{label} passes', manifest_deps(f'[dependencies]\n{text}\n', 'Cargo.toml', own=own), set())
+        expect(f'{label} passes', manifest_deps(f'[dependencies]\n{text}\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
     expect('an own crate in a dev-dependency table passes', manifest_deps(
-        '[dev-dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own), set())
+        '[dev-dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
     expect('an own crate in the workspace table passes', manifest_deps(
-        '[workspace.dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own), set())
+        '[workspace.dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
     # A git dependency that moves to crates.io, and the other way: a source change on a package
     # the base has adds nothing, and so does a first move onto crates.io for an own crate.
     expect('an own crate moving from git to crates.io is not new', [
         finding('Cargo.toml', d) for d in new_dependencies(
             manifest_deps(f'[dependencies]\nbyte_glob = {{ git = "{git_own}", rev = "a" }}\n', 'Cargo.toml'),
-            manifest_deps('[dependencies]\nbyte_glob = "0.1"\n', 'Cargo.toml', own=own))], [])
+            manifest_deps('[dependencies]\nbyte_glob = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template))], [])
     expect('an own crate moving from crates.io to git is not new', [
         finding('Cargo.toml', d) for d in new_dependencies(
             manifest_deps('[dependencies]\nbyte_glob = "0.1"\n', 'Cargo.toml'),
-            manifest_deps(f'[dependencies]\nbyte_glob = {{ git = "{git_own}", rev = "a" }}\n', 'Cargo.toml', own=own))], [])
+            manifest_deps(f'[dependencies]\nbyte_glob = {{ git = "{git_own}", rev = "a" }}\n', 'Cargo.toml', own=own, judging=owner, template=template))], [])
     held = {('byte_glob', '0.1')}
     for label, text, want in (
             ('a third-party crate still holds', 'log = "0.4"', {('log', '0.4')}),
@@ -488,13 +505,24 @@ trybuild = "1"
             ('an own name by path holds', 'byte_glob = { version = "0.1", path = "../vendor/byte_glob" }', held),
             ('a third-party package renamed to an own key holds',
              'byte_glob = { package = "log", version = "0.4" }', {('byte_glob', '0.4')})):
-        expect(label, manifest_deps(f'[dependencies]\n{text}\n', 'Cargo.toml', own=own), want)
+        expect(label, manifest_deps(f'[dependencies]\n{text}\n', 'Cargo.toml', own=own, judging=owner, template=template), want)
     expect('without the list an own name from crates.io holds', manifest_deps(
         '[dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml'), {('moho_abi', '0.1')})
     shipped = own_crate_names()
     expect('the shipped list names moho_abi and generational_table',
            {'moho_abi', 'generational_table'} <= shipped, True)
     expect('the shipped list names no look-alike', {'moho_abi2', 'moho-abi', 'log'} & shipped, set())
+    # A repository in another organization judges its own git dependencies as ours, and the
+    # template organization's as third-party, without changing a helper.
+    adopter = frozenset({'byte_glob'})
+    expect('the adopter approves its own organization repository',
+           manifest_deps('[dependencies]\nbyte_glob = { git = "https://github.com/example/byte_glob", '
+                         'version = "0.1" }\n', 'Cargo.toml', own=adopter, judging='example',
+                         template=template), set())
+    expect('the adopter treats the template organization as third-party',
+           manifest_deps('[dependencies]\nbyte_glob = { git = "https://github.com/partsfoundry/byte_glob", '
+                         'version = "0.1" }\n', 'Cargo.toml', own=adopter, judging='example',
+                         template=template), {('byte_glob', '0.1')})
 
     report = 'dependency: Cargo.toml: log 0.4'
     expect('ask names the rule', asks(report).startswith('- A dependency is a decision'), True)
@@ -507,6 +535,8 @@ def main(argv):
         return selftest()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--base-rev')
+    ap.add_argument('--owner')
+    ap.add_argument('--settings', default=organization.SETTINGS)
     ap.add_argument('--ask', action='store_true')
     args = ap.parse_args(argv[1:])
     if args.ask:
@@ -516,7 +546,22 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     try:
-        found = run(args.base_rev, sys.stdin.read())
+        settings = organization.read_settings(args.settings)
+        template = organization.template_from(settings, args.settings)
+    except organization.OrganizationError as e:
+        print(f'architect-label-rules: {e}', file=sys.stderr)
+        return 2
+    owner = args.owner
+    if not owner:
+        repository = os.environ.get('GITHUB_REPOSITORY', '')
+        if '/' in repository and repository.split('/', 1)[0]:
+            owner = repository.split('/', 1)[0]
+        else:
+            owner = template['organization']
+            print(f'architect-label-rules: GITHUB_REPOSITORY is not set; judging for '
+                  f'template.organization {owner}', file=sys.stderr)
+    try:
+        found = run(args.base_rev, sys.stdin.read(), owner, template)
     except subprocess.CalledProcessError as e:
         print(f'architect-label-rules: git failed: {e.stderr}', file=sys.stderr)
         return 3
