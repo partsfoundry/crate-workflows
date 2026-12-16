@@ -25,6 +25,8 @@ exits 0 on every finding; `check --census NAMES --ratified` is the one mode that
 - the text after `Name:` opens with one of the four states: `provisional`, `unrecorded`,
   `recorded`, `ratified` (`classify`);
 - `ratified` carries its date outside the parenthetical, and `recorded` carries its citation;
+- a renamed re-export takes its own block above the `use` (`pub use inner::Thing as Other;`), and
+  an item a macro emits takes its block above the invocation (`builtins!();`);
 - the parenthetical is never read, so `(calef, milestone 96)` and `(UTC)` both pass.
 
 **The one reading beyond nife's `classify`** is the date, and the specification asks for it: a
@@ -218,6 +220,12 @@ _ITEM = re.compile(
 # A struct field or an enum variant, the two things a `///` documents that are not items.
 _FIELD = re.compile(r'^\s*(?:pub(?:\s*\([^)]*\))?\s+)?([a-z_][A-Za-z0-9_]*)\s*:(?!:)')
 _VARIANT = re.compile(r'^\s*([A-Z][A-Za-z0-9_]*)\s*(?:[,({=]|$)')
+# A renamed re-export: the new word owns its `use` line and takes its block there.
+_USE_AS = re.compile(
+    r'^\s*(?:pub(?:\s*\([^)]*\))?\s+)?use\s+([A-Za-z_][A-Za-z0-9_:]*)\s+as\s+'
+    r'([A-Za-z_][A-Za-z0-9_]*)\s*;')
+# A macro invocation: an emitted public name carries the invocation's span.
+_MACRO_CALL = re.compile(r'^\s*([A-Za-z_][A-Za-z0-9_]*)!\s*[({[]')
 ITEM_KINDS = {'fn': 'function', 'const': 'constant', 'static': 'constant', 'struct': 'type',
               'enum': 'type', 'union': 'type', 'trait': 'type', 'type': 'type', 'mod': 'module',
               'macro_rules!': 'macro'}
@@ -230,8 +238,8 @@ _DOC_RUN = re.compile(r'^\s*///(?!/)')
 
 
 def declares(line, name):
-    """True when one source line declares `name` as an item, a field or a variant."""
-    for pattern in (_ITEM, _FIELD, _VARIANT):
+    """True when one source line declares `name` as an item, a field, a variant or a re-export."""
+    for pattern in (_ITEM, _FIELD, _VARIANT, _USE_AS):
         found = pattern.match(line)
         if found and found.groups()[-1] == name:
             return True
@@ -263,6 +271,12 @@ def attached_at(lines, index):
         found = _VARIANT.match(lines[index])
         if found:
             return index + 1, 'variant', found.group(1)
+        found = _USE_AS.match(lines[index])
+        if found:
+            return index + 1, 're-export', found.group(2)
+        found = _MACRO_CALL.match(lines[index])
+        if found:
+            return index + 1, 'macro invocation', found.group(1)
         return None
     return None
 
@@ -605,10 +619,19 @@ def item_block(text, file, line, path, parent=None):
     bare = path.rsplit('::', 1)[-1]
     lines = text.split('\n')
     for run in runs(text):
-        if run['item_line'] and run['name'] == bare and joins(line, run['item_line'], lines):
+        if run['item_line'] and run['what'] != 'macro invocation' \
+                and run['name'] == bare and joins(line, run['item_line'], lines):
             return (run['line'], run['block']) if run['block'] is not None else None
-    if 1 <= line <= len(lines) and declares(lines[line - 1], bare):
-        return None
+    # A name emitted by a macro takes the run above its invocation, not above the macro body.
+    for run in runs(text):
+        if run['item_line'] == line and run['what'] == 'macro invocation':
+            return (run['line'], run['block']) if run['block'] is not None else None
+    if 1 <= line <= len(lines):
+        source = lines[line - 1]
+        if _MACRO_CALL.match(source):
+            return None       # the emitted name's block belongs above the invocation
+        if declares(source, bare):
+            return None
     if parent is not None:
         parent_file, parent_text = parent
         declaration = module_declaration(parent_text, bare)
@@ -686,7 +709,7 @@ _PROBLEM_PHRASE = {
 }
 
 
-def absent_finding(row):
+def absent_finding(row, source_line=None):
     """The two lines for a census name whose item carries no block at all."""
     where = f'{row["file"]}:{row["line"]}'
     if row['kind'] in ('crate', 'program'):
@@ -694,6 +717,20 @@ def absent_finding(row):
                 f'carries no Name: block.',
                 f'{LABEL}: add the block as the last paragraph of the crate docs:\n'
                 f'    //! Name: ratified <YYYY-MM-DD> (<who>, <where>).')
+    source_line = source_line or ''
+    renamed = _USE_AS.match(source_line)
+    if renamed:
+        source, alias = renamed.groups()
+        return (f'{LABEL}: {where} `{alias}` is a new word for `{source}`, and a renamed '
+                f're-export takes its own block at the `use`.',
+                f'{LABEL}: add it in the doc run above `{source_line.strip()}`.')
+    invoked = _MACRO_CALL.match(source_line)
+    if invoked:
+        bare = row['path'].rsplit('::', 1)[-1]
+        return (f'{LABEL}: {where} `{bare}` is emitted by `{invoked.group(1)}!`, so it is '
+                f'published by this release and carries no Name: block.',
+                f'{LABEL}: put the block above the invocation that emits it, '
+                f'`{source_line.strip()}`, in the same file.')
     return (f'{LABEL}: {where} `{row["path"]}` is published by this release and carries no Name: '
             f'block.',
             f'{LABEL}: its block is a paragraph of its doc comment, after the prose:\n'
@@ -743,7 +780,12 @@ def ratified_mode(manifest, census, files):
     for row in rows:
         found = row_block(row, census, cache, crate, by_path)
         if found is None:
-            findings.append(absent_finding(row))
+            source_line = None
+            if row['kind'] == 'item' and row['file'] in cache:
+                lines = cache[row['file']].split('\n')
+                if 1 <= row['line'] <= len(lines):
+                    source_line = lines[row['line'] - 1]
+            findings.append(absent_finding(row, source_line))
             continue
         state, date, problem = classify(found[1])
         if problem:
@@ -1035,6 +1077,356 @@ def selftest():
     case('no file list in the refusing mode', {'src/lib.rs': blocked},
          ['check', '--manifest', 'Cargo.toml', '--census', 'NAMES', '--ratified'], 2,
          ['no .rs file was passed', 'nothing was judged'], extra=[('NAMES', blocked_names)])
+
+    # The rest of the ratified-mode cases the specification promised. Each census below is written
+    # by hand so the helper is judged as the release calls it, with no rustdoc build in the loop.
+    head = ('//! Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'
+            '//!\n//! A fixture crate.\n')
+
+    def names(*rows):
+        return ''.join(f'{file}:{line}\t{kind}\t{path}\n'
+                       for file, line, kind, path in rows)
+
+    case('crate block absent, item present', {
+        'src/lib.rs': ('//! A fixture crate.\n'                                        # 1
+                       '\n'                                                           # 2
+                       '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'   # 3
+                       'pub fn first() -> u8 {\n'                                     # 4
+                       '    1\n}\n')},                                                # 5, 6
+         refuse, 1,
+         ['src/lib.rs:1 `fixture_crate` is the crate\'s own name',
+          '`//!` header carries no Name: block', '2 public names, 1 unratified'],
+         absent=['`fixture_crate::first`'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 4, 'item', 'fixture_crate::first')))])
+    case('a variant with no block on a ratified enum', {
+        'src/lib.rs': (head
+                       + '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 4
+                       + 'pub enum Words {\n'                                       # 5
+                       + '    /// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 6
+                       + '    First,\n'                                              # 7
+                       + '    /// Fourth.\n'                                         # 8
+                       + '    Fourth,\n'                                             # 9
+                       + '}\n')},                                                    # 10
+         refuse, 1,
+         ['src/lib.rs:9 `fixture_crate::Words::Fourth` is published by this release and carries '
+          'no Name: block', '4 public names, 1 unratified'],
+         absent=['`fixture_crate::Words` is', '`fixture_crate::Words::First`'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 5, 'item', 'fixture_crate::Words'),
+             ('src/lib.rs', 7, 'item', 'fixture_crate::Words::First'),
+             ('src/lib.rs', 9, 'item', 'fixture_crate::Words::Fourth')))])
+    case('a public field beside a private field', {
+        'src/lib.rs': (head
+                       + '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 4
+                       + 'pub struct PublicStruct {\n'                              # 5
+                       + '    pub public_field: u8,\n'                              # 6
+                       + '    private_field: u8,\n'                                 # 7
+                       + '}\n')},                                                   # 8
+         refuse, 1,
+         ['src/lib.rs:6 `fixture_crate::PublicStruct::public_field` is published by this release '
+          'and carries no Name: block', '3 public names, 1 unratified'],
+         absent=['private_field'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 5, 'item', 'fixture_crate::PublicStruct'),
+             ('src/lib.rs', 6, 'item', 'fixture_crate::PublicStruct::public_field')))])
+    case('an inherent const beside a trait impl const', {
+        'src/lib.rs': (head
+                       + '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 4
+                       + 'pub struct Counter;\n'                                    # 5
+                       + '\n'                                                       # 6
+                       + 'impl Counter {\n'                                         # 7
+                       + '    pub const MEMBER: u8 = 1;\n'                          # 8
+                       + '}\n'                                                      # 9
+                       + '\n'                                                       # 10
+                       + 'trait Marker {\n'                                         # 11
+                       + '    const REQUIRED: u8;\n'                                # 12
+                       + '}\n'                                                      # 13
+                       + '\n'                                                       # 14
+                       + 'impl Marker for Counter {\n'                              # 15
+                       + '    const REQUIRED: u8 = 2;\n'                            # 16
+                       + '}\n')},                                                   # 17
+         refuse, 1,
+         ['src/lib.rs:8 `fixture_crate::Counter::MEMBER` is published by this release and carries '
+          'no Name: block', '3 public names, 1 unratified'],
+         absent=['REQUIRED'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 5, 'item', 'fixture_crate::Counter'),
+             ('src/lib.rs', 8, 'item', 'fixture_crate::Counter::MEMBER')))])
+    case('a pub(crate) item and a hidden item in the census', {
+        'src/lib.rs': (head
+                       + '/// Visible to this crate only.\n'                        # 4
+                       + 'pub(crate) fn crate_visible() {}\n'                       # 5
+                       + '\n'                                                       # 6
+                       + '/// Hidden.\n'                                            # 7
+                       + '#[doc(hidden)]\n'                                         # 8
+                       + 'pub fn hidden_item() {}\n')},                             # 9
+         refuse, 1,
+         ['src/lib.rs:5 `fixture_crate::crate_visible` is published by this release and carries '
+          'no Name: block',
+          'src/lib.rs:9 `fixture_crate::hidden_item` is published by this release and carries '
+          'no Name: block', '3 public names, 2 unratified'],
+         extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 5, 'item', 'fixture_crate::crate_visible'),
+             ('src/lib.rs', 9, 'item', 'fixture_crate::hidden_item')))])
+    inline_bare = (head
+                   + 'mod inner {\n'                                            # 4
+                   + '    /// A public struct.\n'                               # 5
+                   + '    pub struct Exported;\n'                               # 6
+                   + '}\n'                                                      # 7
+                   + '\n'                                                       # 8
+                   + 'pub use inner::Exported;\n')                              # 9
+    case('an inline private module re-export with no block', {'src/lib.rs': inline_bare},
+         refuse, 1,
+         ['src/lib.rs:6 `fixture_crate::Exported` is published by this release and carries no '
+          'Name: block', '2 public names, 1 unratified'],
+         absent=['src/lib.rs:9'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 6, 'item', 'fixture_crate::Exported')))])
+    case('an inline private module re-export with a block', {
+        'src/lib.rs': (head
+                       + 'mod inner {\n'                                    # 4
+                       + '    /// A public struct.\n'                       # 5
+                       + '    ///\n'                                        # 6
+                       + '    /// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 7
+                       + '    pub struct Exported;\n'                       # 8
+                       + '}\n'                                              # 9
+                       + '\n'                                               # 10
+                       + 'pub use inner::Exported;\n')},                    # 11
+         refuse, 0, ['2 public names, every one ratified.'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 8, 'item', 'fixture_crate::Exported')))])
+    cross_root = (head
+                  + 'mod inner;\n'                      # 4
+                  + '\n'                                # 5
+                  + 'pub use inner::Exported;\n')       # 6
+    cross_bare = {
+        'src/lib.rs': cross_root,
+        'src/inner.rs': ('//! The inner module.\n'   # 1
+                         '\n'                        # 2
+                         '/// A public struct.\n'    # 3
+                         'pub struct Exported;\n')}  # 4
+    cross_names = names(('src/lib.rs', 1, 'crate', 'fixture_crate'),
+                        ('src/inner.rs', 4, 'item', 'fixture_crate::Exported'))
+    case('a cross-file private module re-export with no block', cross_bare,
+         refuse + ['src/inner.rs'], 1,
+         ['src/inner.rs:4 `fixture_crate::Exported` is published by this release and carries no '
+          'Name: block', '2 public names, 1 unratified'],
+         absent=['src/lib.rs:6'], extra=[('NAMES', cross_names)])
+    case('a cross-file private module re-export with a block', {
+        'src/lib.rs': cross_root,
+        'src/inner.rs': ('//! The inner module.\n'   # 1
+                         '\n'                        # 2
+                         '/// A public struct.\n'    # 3
+                         '///\n'                     # 4
+                         '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 5
+                         'pub struct Exported;\n')}, # 6
+         refuse + ['src/inner.rs'], 0,
+         ['2 public names, every one ratified.'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/inner.rs', 6, 'item', 'fixture_crate::Exported')))])
+    case('a renamed re-export with no block', {
+        'src/lib.rs': (head
+                       + 'mod inner {\n'                                    # 4
+                       + '    /// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 5
+                       + '    pub struct Thing;\n'                          # 6
+                       + '}\n'                                              # 7
+                       + '\n'                                               # 8
+                       + 'pub use inner::Thing as Other;\n')},              # 9
+         refuse, 1,
+         ['src/lib.rs:9 `Other` is a new word for `inner::Thing`, and a renamed re-export takes '
+          'its own block at the `use`.',
+          'add it in the doc run above `pub use inner::Thing as Other;`',
+          '2 public names, 1 unratified'],
+         extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 9, 'item', 'fixture_crate::Other')))])
+    case('a renamed re-export with its own block', {
+        'src/lib.rs': (head
+                       + 'mod inner {\n'                                    # 4
+                       + '    /// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 5
+                       + '    pub struct Thing;\n'                          # 6
+                       + '}\n'                                              # 7
+                       + '\n'                                               # 8
+                       + '/// A new word for the inner type.\n'             # 9
+                       + '///\n'                                            # 10
+                       + '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 11
+                       + 'pub use inner::Thing as Other;\n')},              # 12
+         refuse, 0, ['2 public names, every one ratified.'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 12, 'item', 'fixture_crate::Other')))])
+    case('a glob re-export with one bare definition', {
+        'src/lib.rs': (head
+                       + 'mod inner {\n'                                    # 4
+                       + '    /// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 5
+                       + '    pub struct First;\n'                          # 6
+                       + '    /// A second struct.\n'                       # 7
+                       + '    pub struct Second;\n'                         # 8
+                       + '}\n'                                              # 9
+                       + '\n'                                               # 10
+                       + 'pub use inner::*;\n')},                           # 11
+         refuse, 1,
+         ['src/lib.rs:8 `fixture_crate::Second` is published by this release and carries no '
+          'Name: block', '3 public names, 1 unratified'],
+         absent=['`fixture_crate::First` is', 'inner::*', '`fixture_crate::inner`'],
+         extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 6, 'item', 'fixture_crate::First'),
+             ('src/lib.rs', 8, 'item', 'fixture_crate::Second')))])
+    case('a glob re-export with every block', {
+        'src/lib.rs': (head
+                       + 'mod inner {\n'                                    # 4
+                       + '    /// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 5
+                       + '    pub struct First;\n'                          # 6
+                       + '\n'                                               # 7
+                       + '    /// A second struct.\n'                       # 8
+                       + '    ///\n'                                        # 9
+                       + '    /// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 10
+                       + '    pub struct Second;\n'                         # 11
+                       + '}\n'                                              # 12
+                       + '\n'                                               # 13
+                       + 'pub use inner::*;\n')},                           # 14
+         refuse, 0, ['3 public names, every one ratified.'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 6, 'item', 'fixture_crate::First'),
+             ('src/lib.rs', 11, 'item', 'fixture_crate::Second')))])
+    case('a macro invocation with no block above it', {
+        'src/lib.rs': (head
+                       + 'macro_rules! builtins {\n'                        # 4
+                       + '    () => {\n'                                    # 5
+                       + '        pub const BUILTINS: u8 = 5;\n'            # 6
+                       + '    };\n'                                         # 7
+                       + '}\n'                                              # 8
+                       + '\n'                                               # 9
+                       + 'builtins!();\n')},                                # 10
+         refuse, 1,
+         ['src/lib.rs:10 `BUILTINS` is emitted by `builtins!`, so it is published by this release '
+          'and carries no Name: block.',
+          'put the block above the invocation that emits it, `builtins!();`, in the same file.',
+          '2 public names, 1 unratified'],
+         extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 10, 'item', 'fixture_crate::BUILTINS')))])
+    case('a macro invocation with a block above it', {
+        'src/lib.rs': (head
+                       + 'macro_rules! builtins {\n'                        # 4
+                       + '    () => {\n'                                    # 5
+                       + '        pub const BUILTINS: u8 = 5;\n'            # 6
+                       + '    };\n'                                         # 7
+                       + '}\n'                                              # 8
+                       + '\n'                                               # 9
+                       + '/// Emitted by this macro.\n'                     # 10
+                       + '///\n'                                            # 11
+                       + '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 12
+                       + 'builtins!();\n')},                                # 13
+         refuse, 0, ['2 public names, every one ratified.'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 13, 'item', 'fixture_crate::BUILTINS')))])
+    case('trait required and provided items with no blocks', {
+        'src/lib.rs': (head
+                       + '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 4
+                       + 'pub trait Worker {\n'                             # 5
+                       + '    /// Required.\n'                              # 6
+                       + '    fn required(&self);\n'                        # 7
+                       + '\n'                                               # 8
+                       + '    /// Provided.\n'                              # 9
+                       + '    fn provided(&self) {}\n'                      # 10
+                       + '}\n')},                                           # 11
+         refuse, 1,
+         ['src/lib.rs:7 `fixture_crate::Worker::required` is published by this release and '
+          'carries no Name: block',
+          'src/lib.rs:10 `fixture_crate::Worker::provided` is published by this release and '
+          'carries no Name: block', '4 public names, 2 unratified'],
+         absent=['`fixture_crate::Worker` is'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 5, 'item', 'fixture_crate::Worker'),
+             ('src/lib.rs', 7, 'item', 'fixture_crate::Worker::required'),
+             ('src/lib.rs', 10, 'item', 'fixture_crate::Worker::provided')))])
+    case('static, type, trait and union with no blocks', {
+        'src/lib.rs': (head
+                       + 'pub static COUNTER: u8 = 1;\n'                    # 4
+                       + '\n'                                               # 5
+                       + 'pub type Alias = u8;\n'                           # 6
+                       + '\n'                                               # 7
+                       + 'pub trait Marker {}\n'                            # 8
+                       + '\n'                                               # 9
+                       + 'pub union Choice {\n'                             # 10
+                       + '    hidden: u8,\n'                                # 11
+                       + '}\n')},                                           # 12
+         refuse, 1,
+         ['`fixture_crate::COUNTER` is published by this release',
+          '`fixture_crate::Alias` is published by this release',
+          '`fixture_crate::Marker` is published by this release',
+          '`fixture_crate::Choice` is published by this release',
+          '5 public names, 4 unratified'],
+         absent=['hidden'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 4, 'item', 'fixture_crate::COUNTER'),
+             ('src/lib.rs', 6, 'item', 'fixture_crate::Alias'),
+             ('src/lib.rs', 8, 'item', 'fixture_crate::Marker'),
+             ('src/lib.rs', 10, 'item', 'fixture_crate::Choice')))])
+    case('a cfg(test) item is not in the census beside a top-level item', {
+        'src/lib.rs': (head
+                       + '/// Top-level.\n'                                # 4
+                       + 'pub fn top_level() {}\n'                          # 5
+                       + '\n'                                               # 6
+                       + '#[cfg(test)]\n'                                   # 7
+                       + 'mod tests {\n'                                    # 8
+                       + '    /// Test only.\n'                             # 9
+                       + '    pub fn test_only() {}\n'                      # 10
+                       + '}\n')},                                           # 11
+         refuse, 1,
+         ['src/lib.rs:5 `fixture_crate::top_level` is published by this release and carries no '
+          'Name: block', '2 public names, 1 unratified'],
+         absent=['test_only'], extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 5, 'item', 'fixture_crate::top_level')))])
+    case('a pub mod chain two deep with a bare bottom item', {
+        'src/lib.rs': (head
+                       + '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 4
+                       + 'pub mod first {\n'                                # 5
+                       + '    /// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'  # 6
+                       + '    pub mod second {\n'                           # 7
+                       + '        /// Bare.\n'                              # 8
+                       + '        pub fn bottom() {}\n'                     # 9
+                       + '    }\n'                                          # 10
+                       + '}\n')},                                           # 11
+         refuse, 1,
+         ['src/lib.rs:9 `fixture_crate::first::second::bottom` is published by this release and '
+          'carries no Name: block', '4 public names, 1 unratified'],
+         absent=['`fixture_crate::first` is', '`fixture_crate::first::second` is'],
+         extra=[('NAMES', names(
+             ('src/lib.rs', 1, 'crate', 'fixture_crate'),
+             ('src/lib.rs', 5, 'item', 'fixture_crate::first'),
+             ('src/lib.rs', 7, 'item', 'fixture_crate::first::second'),
+             ('src/lib.rs', 9, 'item', 'fixture_crate::first::second::bottom')))])
+    case('ratified mode with a census naming another crate', {'src/lib.rs': blocked},
+         refuse, 2, ['not in the census', 'stale or belongs to another crate'],
+         extra=[('NAMES', blocked_names.replace('crate\tfixture_crate',
+                                                 'crate\tother_crate'))])
+    case('ratified mode with the state shipped', {'src/lib.rs': blocked.replace(
+              '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\npub fn second',
+              '/// Name: shipped.\npub fn second')},
+         refuse, 1,
+         ['`fixture_crate::second` has a Name: block the parse cannot read',
+          'it does not open with one of the four states', 'write the state first',
+          '3 public names, 1 unratified'], extra=[('NAMES', blocked_names)])
+    case('ratified mode with a date after the run', {'src/lib.rs': blocked.replace(
+              '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\npub fn second',
+              '/// Name: ratified 2999-01-01 (calef, fixture_crate#1).\npub fn second')},
+         refuse, 1,
+         ['`fixture_crate::second` has a Name: block the parse cannot read',
+          'date after this run'], extra=[('NAMES', blocked_names)])
+    case('ratified mode with a day the calendar lacks', {'src/lib.rs': blocked.replace(
+              '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\npub fn second',
+              '/// Name: ratified 2026-02-30 (calef, fixture_crate#1).\npub fn second')},
+         refuse, 1,
+         ['`fixture_crate::second` has a Name: block the parse cannot read',
+          'on a day the calendar does not have'], extra=[('NAMES', blocked_names)])
+    case('ratified mode with a census row that names no item', {'src/lib.rs': blocked},
+         refuse, 2, ['no doc run attaches to it'],
+         extra=[('NAMES', blocked_names + 'src/lib.rs:3\titem\tfixture_crate::missing\n')])
 
     if ok:
         print(f'{LABEL}: selftest ok')

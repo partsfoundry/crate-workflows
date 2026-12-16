@@ -440,13 +440,13 @@ jobs:
       # The naming rules, held after a crate leaves the tree that named it: every name the crate
       # defines spells out the ruled words and its units, names an accessor's width as the type it
       # moves, follows the register rules, uses American spelling, claims no Unix service model,
-      # a function answering yes or no is named like a question, and a name tells no position or
-      # instance apart by ordinal; a contract crate is spelled `_contract`. A crate carries no
-      # provenance block, so a name kept from a datasheet, a
-      # specification or the standard library says so at the item (helpers/rust_names.py has the
-      # form). Ceiling 0, no baseline file. A step of this job, so the required check names do not
-      # change. Code another project owns, which a fork sends upstream and so keeps that project's
-      # names, is listed in the caller's .github/naming-exempt-paths with a reason;
+      # and a function answering yes or no is named like a question, and a name tells no position or
+      # instance apart by ordinal; a contract crate is spelled `_contract`. A name kept from a
+      # datasheet, a specification or the standard library says so at the item
+      # (helpers/rust_names.py has the form), and name provenance blocks are read by the name blocks
+      # report step below. Ceiling 0, no baseline file. A step of this job, so the required check
+      # names do not change. Code another project owns, which a fork sends upstream and so keeps
+      # that project's names, is listed in the caller's .github/naming-exempt-paths with a reason;
       # helpers/naming_exempt_paths.py drops those files here and fails on an entry that covers none.
       # A name the register rules refuse is accepted only by one exact item with its reason in the
       # caller's .github/register-name-exemptions (helpers/register_names.py reads it), and every
