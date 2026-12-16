@@ -16,7 +16,8 @@
 #   at once.
 # - workflow shape: reusable workflows declare permissions; the lag check is the first job where a
 #   stale pin should fail (helpers/workflow_shape.py); the budget lint holds the clock steps
-#   (helpers/job_budget.py lint).
+#   (helpers/job_budget.py lint); and every caller grants each permission its called workflow names
+#   (helpers/caller_permissions.py), which is how a release caller gets actions: write.
 # - prose: em-dashes and the banned words nife's style refuses; a template that teaches by example
 #   keeps the style.
 # - actionlint: lints every file in .github/workflows and the caller templates in
@@ -90,7 +91,7 @@ py="$(command -v python3)"
 # gap in this list rather than an invisible gap in a grep.
 for f in lint_python_deps rust_names spelled_out unit_symbols abbreviations register_names british_spelling service_model contract_names question_shape standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
 	base_token_head_check clippy_record issue_forms memory_fence organization_rename workflow_checkout_retry workflow_parses \
-	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on; do
+	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on; do
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest
@@ -460,6 +461,11 @@ echo "ok"
 
 echo "==> workflow shape and budgets"
 "$py" helpers/workflow_shape.py
+# A caller grants every permission its called workflow names. The release gate dispatches
+# mutation.yml and waits for it, so a release caller without actions: write fails at the first
+# release it cuts, in every caller at once; the check reads the workflow, so a new permission
+# there needs no second list.
+"$py" helpers/caller_permissions.py
 grep -qF 'helpers/stale_pull_requests.py stalled' .github/workflows/stale-pull-requests.yml ||
 	fail "stale-pull-requests.yml does not ask helpers/stale_pull_requests.py which pull requests gain or lose stalled"
 grep -qF 'helpers/stale_pull_requests.py blocked' .github/workflows/stale-pull-requests.yml ||
