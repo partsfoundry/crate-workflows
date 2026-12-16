@@ -226,7 +226,7 @@ def load_allow():
 
 
 
-ALLOW = {'API', 'CPU', 'GPU', 'ID'}
+ALLOW = {'API', 'CPU', 'GPU', 'ID', 'JPEG'}
 
 
 def selftest():
@@ -234,6 +234,9 @@ def selftest():
     if 'GPU' not in load_allow():
         failed += 1
         print('FAIL the allowlist lacks GPU', file=sys.stderr)
+    if 'JPEG' not in load_allow():
+        failed += 1
+        print('FAIL the allowlist lacks JPEG', file=sys.stderr)
     cases = [
         # (source, wanted tokens)
         ('The EFI loads the image.\n', ['EFI']),
@@ -243,7 +246,7 @@ def selftest():
         ('Later EFI use. Then Extensible Firmware Interface (EFI) after the first use.\n', ['EFI']),
         ('Read the FSInfo sector, then the FSInfo sector again.\n', ['FSInfo']),
         ('File System Information (FSInfo) sector. The FSInfo again.\n', []),
-        ('The API, the CPU and the GPU are allowed.\n', []),
+        ('The API, the CPU, the GPU and the JPEG are allowed.\n', []),
         ('The `EFI` code span and `MMIO` are exempt.\n', []),
         ('```\nEFI MMIO\n```\n', []),
         ('# EFI heading\nPlain text.\n', []),
