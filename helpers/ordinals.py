@@ -18,17 +18,18 @@ package name with `--manifest`:
 2. **No ordinal past `first`.** Any component in `[ordinals]` (`second`, `third`, ...) is refused,
    except `second` immediately after `per`, which is a unit (`NANOSECONDS_PER_SECOND`).
 
-No ordinal tells instances of one kind apart, tests and locals included: not `second_region`,
-`second_boot` or `first_ethernet_port_transmit_parent`. The replacement names the role
-(`remounted`, `after_reboot`, `parent`); where no role exists, `_0` and `_1`. Tests and locals are
-judged here where `[spelled_out_not_in_tests]` exempts a test from some spelled-out words: the
-ordinal ruling includes them, and the sentence above says so.
+No ordinal tells instances of one kind apart, tests and locals included: not `second_region` or
+`second_boot`. The replacement names the role (`remounted`, `after_reboot`, `parent`); where no
+role exists, `_0` and `_1`. Tests and locals are judged here where `[spelled_out_not_in_tests]`
+exempts a test from some spelled-out words: the ordinal ruling includes them, and the sentence
+above says so.
 
 Comments, strings and `#[doc(alias)]` strings are never judged. A crate lists a name whose sense
 adjacency cannot read in `.github/name-exemptions`, one `<module path>::<NAME> <reason>` per line;
 `#` starts a comment line and a blank line is skipped. An entry matches a name whose path (the
 file's modules, then the inline modules, then the name) ends with the entry, so `block::first_word`
-covers `src/block.rs` and `mod block`; a name matched by an entry is exempt from this check and no
+covers `src/block.rs` and `mod block`; a package or program name has no module path, so its entry
+is its bare name (`second_crate`). A name matched by an entry is exempt from this check and no
 other, so an entry for a name the rules already allow records the reviewed residue. A reason is
 required. An entry that matches no name judged in the run is reported and does not fail. `--exempts
 PATH` reads another file, and a missing file exempts nothing.
@@ -66,8 +67,12 @@ def file_modules(path):
 
 
 def qualified(definition, path):
-    """The module path then the name, lower-cased: `('block', 'first_word')` for `block::FIRST_WORD`."""
-    modules = (file_modules(path) + tuple(definition.module)) if path else tuple(definition.module)
+    """The module path then the name, lower-cased: `('block', 'first_word')` for `block::FIRST_WORD`.
+    A manifest is no source module, so a package or program name has no module path."""
+    if definition.kind in ('package', 'program') or not path:
+        modules = tuple(definition.module)
+    else:
+        modules = file_modules(path) + tuple(definition.module)
     return tuple(c.lower() for c in modules) + (definition.name.lower(),)
 
 
@@ -282,6 +287,23 @@ pub fn last_word() {}
             failed += 1
             print(f'ordinals selftest: --manifest exited {manifest_code}: {err.getvalue()}',
                   file=sys.stderr)
+        pkg = os.path.join(tmp, 'package-exemptions')
+        Path(pkg).write_text('second_crate the fixture names it\n', encoding='utf-8')
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            pkg_code = run(['--manifest', manifest, '--exempts', pkg])
+        if pkg_code != 0 or 'matches no name' in err.getvalue():
+            failed += 1
+            print(f'ordinals selftest: a bare package exemption exited {pkg_code}: '
+                  f'{err.getvalue()}', file=sys.stderr)
+        Path(pkg).write_text('cargo::second_crate the fixture names it\n', encoding='utf-8')
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            cargo_code = run(['--manifest', manifest, '--exempts', pkg])
+        if cargo_code != 1 or 'matches no name' not in err.getvalue():
+            failed += 1
+            print(f'ordinals selftest: a `cargo::` package exemption exited {cargo_code}: '
+                  f'{err.getvalue()}', file=sys.stderr)
         Path(manifest).write_text('[package]\nname = "example_crate"\n', encoding='utf-8')
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
