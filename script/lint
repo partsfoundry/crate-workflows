@@ -85,13 +85,34 @@ for f in .github/workflows/label.yml helpers/semver-rule.sh; do
 done
 echo "ok"
 
-echo "==> python selftests"
+echo "==> the trusted apps and the judging owner come from the workflow and the setting"
+# The arm workflow names no app login: it reads helpers/organization.py app-logins from the setting,
+# and the labeler passes the running repository's owner. A literal login here would silently arm
+# nothing in a repository in another organization.
 py="$(command -v python3)"
+"$py" - <<'PY' || fail "a workflow names an app login from the setting instead of reading it"
+import json
+settings = json.load(open('settings/repository-settings.json'))
+slugs = [settings.get('app', {}).get('slug', '')]
+slugs += [entry.get('app', {}).get('slug', '')
+          for key, entry in (settings.get('owners') or {}).items()
+          if not key.startswith('_') and isinstance(entry, dict)]
+arm = open('.github/workflows/arm.yml').read()
+for slug in slugs:
+    if slug:
+        assert f'{slug}[bot]' not in arm, f'arm.yml hardcodes {slug}[bot]'
+assert 'helpers/organization.py app-logins' in arm, 'arm.yml does not read the app logins'
+label = open('.github/workflows/label.yml').read()
+assert '--owner "${{ github.repository_owner }}"' in label, 'label.yml does not pass the owner'
+PY
+echo "ok"
+
+echo "==> python selftests"
 # A gate that cannot import a module it needs stops here, not in a section that reads as green.
 "$py" helpers/lint_python_deps.py --check
 # The helpers that carry their own tests, named here so a helper without a selftest is a visible
 # gap in this list rather than an invisible gap in a grep.
-for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names british_spelling service_model contract_names question_shape ordinals standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
+for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names british_spelling service_model contract_names question_shape ordinals organization standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
 	base_token_head_check clippy_record issue_forms memory_fence organization_rename workflow_checkout_retry workflow_parses \
 	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies existing_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_topics scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on; do
 	"$py" "helpers/$f.py" --selftest

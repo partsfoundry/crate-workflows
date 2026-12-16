@@ -434,7 +434,7 @@ fi
 if [ "$(git -C "$origin" rev-parse changelog-v24^)" != "$(git -C "$origin" rev-parse main)" ]; then
 	fails 'open: the first open'
 fi
-if [ "$(git -C "$origin" log -1 --format=%an changelog-v24)" != 'nife-smelter[bot]' ]; then
+if [ "$(git -C "$origin" log -1 --format=%an changelog-v24)" != 'partsfoundry-smelter[bot]' ]; then
 	fails 'open: the first open'
 fi
 want='# Changelog

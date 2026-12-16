@@ -1,6 +1,13 @@
 {
   "_readme": "The one description of what a crate repository is configured to be. script/apply-settings applies it with gh api and refuses a setting the API rejects, never silently skips it. script/check-settings reads the live settings back and fails on any difference, so a setting changed by hand in the web interface is a red run. Names here are provisional until calef's naming pass.",
 
+  "template": {
+    "_readme": "The template's own identity, read at run time by helpers/organization.py and by nothing that applies settings: the organization this template serves, the repository whose workflows callers pin, and our repositories that live in another organization. A repository is ours when its owner is the owner of the repository being judged, or it is template.repository, or its full name is listed here. No value here is a pattern: an entry names one repository or serves nothing. A caller in a second organization changes this block and the app and team values below it, and nothing else. The key names are provisional until calef's naming pass.",
+    "organization": "partsfoundry",
+    "repository": "partsfoundry/crate-workflows",
+    "repositories_elsewhere": ["nifeos/moho_abi"]
+  },
+
   "metadata": {
     "homepage": "https://docs.rs",
     "topics": ["rust", "no-std", "formal-verification", "kani"]
@@ -73,25 +80,22 @@
   },
 
   "app": {
-    "slug": "nife-smelter",
+    "slug": "partsfoundry-smelter",
     "permission": "write"
   },
 
   "owners": {
-    "_readme": "The values that differ by the organization that owns the repository, merged over the ones above by helpers/settings_owner.py: a dictionary key by key, rulesets by name, anything else replaced. An owner with no entry here takes the values above as they are.",
-    "partsfoundry": {
-      "_readme": "The team lives in partsfoundry, and the release app there is partsfoundry-smelter (actor_id 5911990, read from GET /apps/partsfoundry-smelter), which partsfoundry owns and which is installed on all of its repositories.",
-      "team": {
-        "org": "partsfoundry"
-      },
+    "_readme": "The values that differ by the organization that owns the repository, merged over the ones above by helpers/settings_owner.py: a dictionary key by key, rulesets by name, anything else replaced. A repository owned by template.organization takes the shared values as they are; an organization with an entry here takes that entry over them. A third organization adds an entry for its team, App slug and tag bypass actor, and changes nothing in a helper.",
+    "nifeos": {
+      "_readme": "nifeos keeps the nife-smelter App (actor_id 5053502, read from GET /apps/nife-smelter) for the caller that still lives there, nifeos/moho_abi. Its tag ruleset bypasses as that App and the helpers trust it beside partsfoundry-smelter.",
       "app": {
-        "slug": "partsfoundry-smelter"
+        "slug": "nife-smelter"
       },
       "rulesets": [
         {
           "name": "tags: only the release workflow makes one",
           "bypass_actors": [
-            { "actor_id": 5911990, "actor_type": "Integration", "bypass_mode": "always" }
+            { "actor_id": 5053502, "actor_type": "Integration", "bypass_mode": "always" }
           ]
         }
       ]
@@ -181,9 +185,9 @@
           "exclude": []
         }
       },
-      "_readme": "A repository-level tag ruleset is accepted (measured 2026-10-17 on the canary); a push-target ruleset refuses ref_name conditions. The only bypass actor is the nife-smelter app (actor_id 5053502), which the release workflow's tag job authenticates as. The GitHub Actions integration (15368) is refused as a bypass actor ('must be part of the ruleset source or owner organization'), so github.token cannot tag. The app is accepted once it is installed on the repository. A hand-made v* tag is refused with a 422; a tag that does not match v* is allowed.",
+      "_readme": "A repository-level tag ruleset is accepted (measured 2026-10-17 on the canary); a push-target ruleset refuses ref_name conditions. The only bypass actor is the release app named by app.slug in this file (partsfoundry-smelter here, actor id 5911990, read from GET /apps/partsfoundry-smelter), which the release workflow's tag job authenticates as; an owner that uses another app overrides the slug and this actor in its owners entry. The GitHub Actions integration (15368) is refused as a bypass actor ('must be part of the ruleset source or owner organization'), so github.token cannot tag. The app is accepted once it is installed on the repository. A hand-made v* tag is refused with a 422; a tag that does not match v* is allowed.",
       "bypass_actors": [
-        { "actor_id": 5053502, "actor_type": "Integration", "bypass_mode": "always" }
+        { "actor_id": 5911990, "actor_type": "Integration", "bypass_mode": "always" }
       ],
       "rules": {
         "creation": true,

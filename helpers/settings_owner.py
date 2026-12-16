@@ -8,11 +8,12 @@ settings/repository-settings.json and before helpers/settings_members.py, so a r
 applied and read back against the values of the organization that owns it. With no entry for the
 owner, the settings are returned as they are.
 
-The file's `owners` table maps an organization to the values that differ there. While the crate
-repositories move from one organization to another, the two hold different values for the team's
-organization, the release app and its bypass actor id. A dictionary merges key by key, `rulesets`
-merges by ruleset name, and any other value, a list included, replaces the shared one. An override
-for a ruleset the file does not name is an error, never silently dropped.
+The file's `owners` table maps an organization to the values that differ there. The shared values
+answer for `template.organization`; the shipped file carries a `nifeos` entry because the release
+App and its tag bypass actor differ there. A dictionary merges key by key, `rulesets` merges by
+ruleset name, and any other value, a list included, replaces the shared one. An override for a
+ruleset the file does not name is an error, never silently dropped. A third organization adds an
+entry with its team, App slug and bypass actor, and changes nothing in a helper.
 """
 
 import copy

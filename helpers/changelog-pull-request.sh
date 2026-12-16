@@ -87,7 +87,8 @@ case "${tag#v}" in
 '' | 0* | *[!0-9]*) usage ;;
 esac
 
-apps="$(python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import bot_pull_request; print("\n".join(bot_pull_request.OWN_APPS))' "$here")"
+apps="$(python3 "$here/organization.py" app-logins)"
+app_login="$(python3 "$here/organization.py" app-login --owner "${repository%%/*}")"
 
 # The release's publication date, as `NNNN-NN-NN`, on standard output and nothing else. Both
 # subcommands call it as `released_on="$(release_date "$tag")"`, so under `set -eu` a failed read
@@ -254,8 +255,8 @@ open)
 		exit 0
 		;;
 	esac
-	git config user.name 'nife-smelter[bot]'
-	git config user.email 'nife-smelter[bot]@users.noreply.github.com'
+	git config user.name "$app_login"
+	git config user.email "$app_login@users.noreply.github.com"
 	git add -- CHANGELOG.md
 	# The page exists only once a fold has crossed the cap; a fold that fits stages nothing more.
 	if [ -f CHANGELOG-archive.md ]; then
