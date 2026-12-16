@@ -38,7 +38,7 @@
 | markdown links resolve | every relative link resolves | `check / standalone` |
 | `EXAMPLES` and `BUGS` | the README must carry both headings | `check / standalone` |
 | actions pinned to a SHA | each `uses:` in the caller's workflows names a full commit SHA and, in a trailing comment, its release (`@<SHA> # v<N>`) | `check / supply-chain` |
-| a swallowed failure says where it goes | the template's own `script/lint`; callers inherit the workflows' behavior | template selftest |
+| a swallowed failure says where it goes | `helpers/workflow_shape.py` refuses `continue-on-error: true` on a job that calls a reusable workflow and a pipeline into `tee` without `shell: bash` or `set -o pipefail`; `check / supply-chain` runs it over the caller's workflows, and `script/lint` over the template's and `scaffold/` callers | `check / supply-chain` |
 | shellcheck, `sh -n` | over the caller's `script/` and the template's helpers | `check / standalone` |
 | tracked-but-ignored files | same check | `check / standalone` |
 | job budgets | a budgets file and a warn-at-85%, fail-over check on the heavy jobs | `helpers/job_budget.py` and its `BUDGET_DEFAULTS` table, the home of the defaults; the caller's `.github/ci-job-budgets` holds only a measured exception |
