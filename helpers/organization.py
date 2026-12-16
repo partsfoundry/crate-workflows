@@ -2,6 +2,7 @@
 """The template's own identity (name provisional): the organization, repository and trusted apps.
 
     python3 helpers/organization.py app-logins [--settings PATH]
+    python3 helpers/organization.py app-login --owner OWNER [--settings PATH]
     python3 helpers/organization.py --selftest
 
 `settings/repository-settings.json` holds the template block this module reads: its `organization`,
@@ -14,13 +15,18 @@ A repository `owner/name` is ours for a repository owned by `judging` when `owne
 on both halves after lowercasing: a look-alike or a pattern is never ours.
 
 `app_logins(settings)` is `{slug}[bot]` for the shared `app.slug` and each `owners` entry's
-`app.slug`, so the settings file names every trusted App once. A missing settings file, template
-block or key is an `OrganizationError` naming the file and the key; a caller exits 2 on it.
+`app.slug`, so the settings file names every trusted App once. `app_login(settings, owner)` is the
+one App configured for a repository owned by `owner`: its `owners` entry's `app.slug` when one is
+set, else the shared `app.slug`. A missing settings file, template block or key is an
+`OrganizationError` naming the file and the key; a caller exits 2 on it, and both CLI subcommands
+validate the template block before they answer.
 
 Names here (`template`, `repositories_elsewhere`, `organization.py`, `owns`, `app_logins`) are
 provisional until calef's naming pass.
 """
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -116,6 +122,32 @@ def app_logins(settings):
     return frozenset(logins)
 
 
+def app_slug(settings, owner):
+    """The release App slug for a repository owned by `owner`: its owners override else shared."""
+    slug = None
+    owners = settings.get('owners') if isinstance(settings, dict) else None
+    if isinstance(owners, dict):
+        for key, entry in owners.items():
+            if key.startswith('_') or key.lower() != str(owner).lower():
+                continue
+            if isinstance(entry, dict) and isinstance(entry.get('app'), dict):
+                candidate = entry['app'].get('slug')
+                if isinstance(candidate, str) and candidate:
+                    slug = candidate
+            break
+    if slug is None and isinstance(settings, dict) and isinstance(settings.get('app'), dict):
+        candidate = settings['app'].get('slug')
+        if isinstance(candidate, str) and candidate:
+            slug = candidate
+    return slug
+
+
+def app_login(settings, owner):
+    """The `{slug}[bot]` login for a repository owned by `owner`, or None when no App is named."""
+    slug = app_slug(settings, owner)
+    return f'{slug}[bot]' if slug else None
+
+
 def mismatch_notice(prefix, owner, template):
     """One line when the running repository's owner differs from template.organization, else None."""
     served = template['organization']
@@ -129,19 +161,40 @@ def main(argv):
     if argv[1:] == ['--selftest']:
         return selftest()
     args = argv[1:]
-    if not args or args[0] != 'app-logins':
+    if not args or args[0] not in ('app-logins', 'app-login'):
         print(__doc__, file=sys.stderr)
         return 2
+    command = args[0]
     path = SETTINGS
+    owner = None
     rest = args[1:]
     while rest:
-        if len(rest) < 2 or rest[0] != '--settings' or len(rest) != 2:
+        if len(rest) < 2 or rest[0] not in ('--settings', '--owner'):
             print(__doc__, file=sys.stderr)
             return 2
-        path = rest[1]
-        rest = []
+        if rest[0] == '--settings' and path == SETTINGS:
+            path = rest[1]
+        elif rest[0] == '--owner' and owner is None and command == 'app-login':
+            owner = rest[1]
+        else:
+            print(__doc__, file=sys.stderr)
+            return 2
+        rest = rest[2:]
+    if command == 'app-login' and not owner:
+        print(__doc__, file=sys.stderr)
+        return 2
     try:
-        logins = app_logins(read_settings(path))
+        settings = read_settings(path)
+        template_from(settings, path)
+        if command == 'app-logins':
+            logins = app_logins(settings)
+        else:
+            one = app_login(settings, owner)
+            if one is None:
+                print(f'organization: {path}: app.slug is missing or empty for {owner}',
+                      file=sys.stderr)
+                return 2
+            logins = frozenset({one})
     except OrganizationError as e:
         print(f'organization: {e}', file=sys.stderr)
         return 2
@@ -234,6 +287,39 @@ def selftest():
     expect('an adopter template judges for its own organization',
            [owns('acme', 'x', 'acme', template_from(base)),
             owns('partsfoundry', 'byte_glob', 'acme', template_from(base))], [True, False])
+    expect('the shared app slug is the login for a repository with no owner entry',
+           app_login(settings, 'partsfoundry'), 'partsfoundry-smelter[bot]')
+    expect('an owner entry selects its own app login',
+           app_login(settings, 'nifeos'), 'nife-smelter[bot]')
+    expect('an adopter owner entry selects its own app login',
+           app_login({'app': {'slug': 'shared'}, 'owners': {'acme': {'app': {'slug': 'acme'}}}},
+                     'acme'), 'acme[bot]')
+    expect('no app slug means no login', app_login({}, 'acme'), None)
+    # The CLI validates the template block and refuses malformed settings before printing logins.
+    with tempfile.TemporaryDirectory() as d:
+        bad = os.path.join(d, 'no-template.json')
+        with open(bad, 'w') as f:
+            f.write('{"app": {"slug": "x-smelter"}}')
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['organization.py', 'app-logins', '--settings', bad])
+        expect('the app-logins CLI refuses missing template with exit 2', code, 2)
+        expect('the app-logins CLI prints no login on refusal', out.getvalue(), '')
+        expect('the app-logins CLI names the file and key',
+               bad in err.getvalue() and 'template' in err.getvalue(), True)
+        glob_file = os.path.join(d, 'glob.json')
+        with open(glob_file, 'w') as f:
+            f.write(json.dumps({'template': {'organization': 'acme',
+                                             'repository': 'acme/template',
+                                             'repositories_elsewhere': ['nifeos/*']},
+                                'app': {'slug': 'x-smelter'}}))
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['organization.py', 'app-logins', '--settings', glob_file])
+        expect('the app-logins CLI refuses a glob in repositories_elsewhere',
+               code, 2)
+        expect('the glob refusal names the key and entry',
+               'repositories_elsewhere' in err.getvalue() and 'nifeos/*' in err.getvalue(), True)
     print('organization selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 

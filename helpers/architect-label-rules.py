@@ -526,6 +526,60 @@ trybuild = "1"
 
     report = 'dependency: Cargo.toml: log 0.4'
     expect('ask names the rule', asks(report).startswith('- A dependency is a decision'), True)
+
+    # Owner precedence and the mismatch notice through the command line over a scratch repository.
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        def git(*args):
+            subprocess.run(['git', '-C', d, *args], check=True, capture_output=True, text=True)
+        git('init', '-q')
+        git('config', 'user.email', 'selftest@example.invalid')
+        git('config', 'user.name', 'selftest')
+        base_manifest = ('[package]\nname = "x"\nversion = "0.1.0"\n\n'
+                         '[dependencies]\nlog = "0.4"\n')
+        with open(os.path.join(d, 'Cargo.toml'), 'w') as f:
+            f.write(base_manifest)
+        git('add', 'Cargo.toml')
+        git('commit', '-qm', 'base')
+        script = os.path.abspath(__file__)
+
+        def cli(head_manifest, *args, env_extra=None):
+            with open(os.path.join(d, 'Cargo.toml'), 'w') as f:
+                f.write(head_manifest)
+            diff = subprocess.run(
+                ['git', '-C', d, 'diff', '--unified=1000000', 'HEAD'],
+                check=True, capture_output=True, text=True).stdout
+            env = {k: v for k, v in os.environ.items() if k != 'GITHUB_REPOSITORY'}
+            env.update(env_extra or {})
+            return subprocess.run([sys.executable, script, '--base-rev', 'HEAD', *args], cwd=d,
+                                  input=diff, capture_output=True, text=True, env=env)
+
+        notice = ('this repository is owned by example, and template.organization names '
+                  'partsfoundry: judging for example')
+        example_head = (base_manifest +
+                        'byte_glob = { git = "https://github.com/example/byte_glob", version = "0.1" }\n')
+        r = cli(example_head, '--owner', 'example')
+        expect('--owner example approves its own repository', (r.returncode, r.stdout), (1, ''))
+        expect('--owner example prints the mismatch notice once', r.stderr.count(notice), 1)
+        r = cli(example_head, '--owner', 'example',
+                env_extra={'GITHUB_REPOSITORY': 'partsfoundry/other'})
+        expect('--owner wins over GITHUB_REPOSITORY', (r.returncode, r.stderr.count(notice)),
+               (1, 1))
+        r = cli(example_head, env_extra={'GITHUB_REPOSITORY': 'example/other'})
+        expect('GITHUB_REPOSITORY example approves its own repository',
+               (r.returncode, r.stdout), (1, ''))
+        expect('GITHUB_REPOSITORY example prints the mismatch notice once',
+               r.stderr.count(notice), 1)
+        parts_head = (base_manifest +
+                      'byte_glob = { git = "https://github.com/partsfoundry/byte_glob", version = "0.1" }\n')
+        r = cli(parts_head, '--owner', 'example')
+        expect('--owner example fires on a template-organization repository',
+               (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
+        expect('the firing case still prints the mismatch notice once', r.stderr.count(notice), 1)
+        r = cli(example_head, env_extra={'GITHUB_REPOSITORY': 'partsfoundry/other'})
+        expect('GITHUB_REPOSITORY partsfoundry fires on an example repository',
+               (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
+        expect('a matching owner prints no mismatch notice', r.stderr, '')
     print('architect-label-rules selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 

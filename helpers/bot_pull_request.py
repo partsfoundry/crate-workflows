@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Read one bot pull request and say whether it is ours to arm (name provisional).
 
-    python3 helpers/bot_pull_request.py classify --repository OWNER/REPO --pull-request N [--bot-paths TEXT] [--github-output PATH]
-    python3 helpers/bot_pull_request.py decide --verdict WORD --head SHA --pull-request-json PATH [--merge-queue-json PATH] [--event-head SHA] [--sender LOGIN] [--github-output PATH]
+    python3 helpers/bot_pull_request.py classify --repository OWNER/REPO --pull-request N [--bot-paths TEXT] [--github-output PATH] [--settings PATH]
+    python3 helpers/bot_pull_request.py decide --verdict WORD --head SHA --pull-request-json PATH [--merge-queue-json PATH] [--event-head SHA] [--sender LOGIN] [--github-output PATH] [--settings PATH]
     python3 helpers/bot_pull_request.py state --repository OWNER/REPO --pull-request N [--github-output PATH]
     python3 helpers/bot_pull_request.py --selftest
 
@@ -14,7 +14,7 @@ or `verdict: leave`; the second is `head: <sha>`, the commit judged; each later 
 `verdict=<word>` and `head_sha=<sha>` are also appended to PATH, so that a caller arms only the
 commit that was judged. The exit code is 0
 whatever the verdict, 1 when the pull request, its commits or its file list cannot be read, 2 for
-bad usage or a missing GH_TOKEN.
+bad usage, a missing GH_TOKEN, or an unreadable or invalid settings file.
 
 The rules, which judge provenance and never a name (a dependency that takes one of our names must
 not be armed):
@@ -64,7 +64,8 @@ pushed, and on `reopened` unless the author is Dependabot, since our apps never 
 request; it passes none on `opened`. Standard output is `action: <word>` (`arm`, `review`, `disarm`
 or `none`), then `reason: <text>`; with `--github-output PATH`, `action=<word>` and `reason=<text>`
 are also appended to PATH. The exit code is 0 whatever the action, 1 when the JSON file cannot be
-read or lacks a field or the reason would hold a newline, 2 for bad usage.
+read or lacks a field or the reason would hold a newline, 2 for bad usage or an unreadable or
+invalid settings file.
 
 Two states are read, and they are named apart. `armed` is auto-merge set, `auto_merge` not null.
 `queued` is an entry in the base branch's merge queue, at a position. GitHub clears auto-merge when
@@ -1138,6 +1139,12 @@ def selftest():
                         old=lock(workspace),
                         new=lock(workspace, ('lib', '1.0.0', f'git+https://github.com/{owner}/example#{git_sha}', None)),
                         mutate=git_mutate(owner))
+    dependabot_case('Dependabot, a git source in nifeos/moho_abi', 'arm',
+                    "on nifeos/moho_abi's default branch",
+                    old=lock(workspace),
+                    new=lock(workspace, ('moho_abi', '0.1.0',
+                                        f'git+https://github.com/nifeos/moho_abi#{git_sha}', None)),
+                    mutate=lambda g, c: on_main(g, 'nifeos/moho_abi', git_sha))
 
     def reference_case(label, verdict, text, old, new, old_answer=None):
         g = world(DEPENDABOT, [dependabot], [workflow_path],
@@ -1459,6 +1466,22 @@ def selftest():
     if ok_crate or 'did not call our release workflow' not in crate_text:
         fail('adopter trusted publishing', f'expected the other workflow refused, got {crate_text}')
     checked += 2
+    # A trusted publisher in a configured repository elsewhere stays ours for partsfoundry.
+    g = {}
+    on_main(g, 'nifeos/moho_abi', published)
+    g['/repos/nifeos/moho_abi/actions/runs/7'] = {
+        'path': RELEASE_CALLER, 'head_sha': published,
+        'referenced_workflows': [{'path': release_workflow + caller_pin}]}
+    c = {f'/crates/ours/owners': {'users': [{'login': x} for x in ours_owners]},
+         '/crates/ours/0.2.0': {'version': {'trustpub_data': {
+             'provider': 'github', 'repository': 'nifeos/moho_abi', 'run_id': '7',
+             'sha': published}}}}
+    ok_crate, crate_text = check_crate(FixtureReader(g, c), 'ours', '0.2.0', ours_owners,
+                                       'partsfoundry', template)
+    if not ok_crate:
+        fail('repositories_elsewhere trusted publisher',
+             f'expected nifeos/moho_abi to be ours, got {crate_text}')
+    checked += 1
     # Empty app logins disarm both apps rather than permitting them.
     for login in ('nife-smelter[bot]', 'partsfoundry-smelter[bot]'):
         g = world(login, [(login, login, True)], ['CHANGELOG.md'])
