@@ -7,8 +7,8 @@
 `plan` reads the repository's open pull requests and changes nothing. It keeps a pull request when
 both hold:
 
-- our app armed it: the pull request's `auto_merge.enabled_by.login` is one of
-  `helpers/bot_pull_request.py`'s `OWN_APPS`;
+- our app armed it: the pull request's `auto_merge.enabled_by.login` is one of the trusted
+  `{slug}[bot]` logins in `settings/repository-settings.json` (helpers/organization.py);
 - it is behind its base: `GET /repos/<owner>/<repo>/compare/<base>...<head sha>` answers
   `behind_by > 0`.
 
@@ -38,9 +38,8 @@ import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import bot_pull_request  # noqa: E402
+import organization  # noqa: E402
 
-OWN_APPS = bot_pull_request.OWN_APPS  # the apps that author and commit ours
 LIMIT = 500  # the most open pull requests one run reads
 
 # (branch pattern, workflow, dispatch input, value from a match): one line per app branch.
@@ -81,8 +80,10 @@ def behind_by(repository, base, head, run=gh):
     return int(answer['behind_by'])
 
 
-def plan(repository, run=gh):
+def plan(repository, run=gh, apps=None):
     """One `recut` line per armed app pull request that is behind its base, in list order."""
+    if apps is None:
+        apps = organization.app_logins(organization.read_settings())
     lines = []
     for listed in open_pull_requests(repository, run):
         if listed.get('isCrossRepository'):
@@ -97,7 +98,7 @@ def plan(repository, run=gh):
         if not auto_merge:
             continue
         login = (auto_merge.get('enabled_by') or {}).get('login')
-        if login not in OWN_APPS:
+        if login not in apps:
             continue
         behind = behind_by(repository, pull['base']['ref'], pull['head']['sha'], run)
         if behind <= 0:
@@ -116,8 +117,8 @@ def selftest():
             ok = False
             print(f'FAIL {name}: expected {want!r}, got {got!r}')
 
-    our_app = OWN_APPS[0]
-    other_app = OWN_APPS[1]
+    apps = organization.app_logins(organization.read_settings())
+    our_app, other_app = sorted(apps)
     head, base = 'a' * 40, 'b' * 40
 
     def listed(number, branch, fork=False):
@@ -255,7 +256,12 @@ def main(argv, run=gh):
     planning.add_argument('--repository', required=True)
     arguments = parser.parse_args(argv[1:])
     try:
-        lines = plan(arguments.repository, run)
+        apps = organization.app_logins(organization.read_settings())
+    except organization.OrganizationError as error:
+        print(f'recut_pull_requests: {error}', file=sys.stderr)
+        return 2
+    try:
+        lines = plan(arguments.repository, run, apps)
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
         detail = getattr(error, 'stderr', '') or error
         print(f'recut_pull_requests: cannot read the pull requests: {detail}', file=sys.stderr)

@@ -106,7 +106,9 @@ jobs:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
-          sparse-checkout: helpers
+          sparse-checkout: |
+            helpers
+            settings
           persist-credentials: false
       - name: classify
         id: classify
@@ -320,15 +322,42 @@ jobs:
   disarm-after-failure:
     name: disarm after a run that did not finish
     needs: [judge, act]
-    if: ${{ !inputs.dry-run && (failure() || cancelled()) && contains(fromJSON('["dependabot[bot]","nife-smelter[bot]","partsfoundry-smelter[bot]"]'), github.event.pull_request.user.login) }}
+    if: ${{ !inputs.dry-run && (failure() || cancelled()) && github.event.pull_request.user.login != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # contents: read is the checkout that carries helpers/bot_pull_request.py, read at this
-    # workflow's own commit; nothing here reads the pull request's code.
+    # contents: read is the checkout that carries helpers/bot_pull_request.py and the settings, read
+    # at this workflow's own commit; nothing here reads the pull request's code.
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: |
+            helpers
+            settings
+          persist-credentials: false
+      - name: the pull request's author is Dependabot or one of our apps
+        id: author
+        env:
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          set -euo pipefail
+          if [ "$AUTHOR" = "dependabot[bot]" ]; then
+            echo "acts=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          apps="$(python3 .crate-workflows/helpers/organization.py app-logins)"
+          if grep -Fxq -- "$AUTHOR" <<<"$apps"; then
+            echo "acts=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "not a pull request arm.yml acts on; the run did not finish and nothing changed"
+          echo "acts=false" >> "$GITHUB_OUTPUT"
       - name: the app credentials exist
+        if: steps.author.outputs.acts == 'true'
         run: |
           missing=""
           [ -n "$APP_ID" ] || missing="$missing SMELTER_APP_ID"
@@ -345,20 +374,15 @@ jobs:
           APP_ID: ${{ secrets.SMELTER_APP_ID }}
           APP_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
       - name: mint the release app's installation token
+        if: steps.author.outputs.acts == 'true'
         id: app
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.SMELTER_APP_ID }}
           private-key: ${{ secrets.SMELTER_PRIVATE_KEY }}
           permission-pull-requests: write
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .crate-workflows
-          sparse-checkout: helpers
-          persist-credentials: false
       - name: the state the pull request is in
+        if: steps.author.outputs.acts == 'true'
         id: state
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
@@ -368,10 +392,10 @@ jobs:
           python3 .crate-workflows/helpers/bot_pull_request.py state \
             --repository "$GITHUB_REPOSITORY" --pull-request "$NUMBER" --github-output "$GITHUB_OUTPUT"
       - name: disarm
+        if: steps.author.outputs.acts == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           NUMBER: ${{ github.event.pull_request.number }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
           STATE: ${{ steps.state.outputs.state }}
           QUEUE_POSITION: ${{ steps.state.outputs.queue_position }}
         run: |
@@ -381,14 +405,6 @@ jobs:
             echo "no pull request in this event; nothing to disarm"
             exit 0
           fi
-          # Dependabot and helpers/bot_pull_request.py's OWN_APPS, as in the job's if: change all three together.
-          case "$AUTHOR" in
-            dependabot\[bot\] | nife-smelter\[bot\] | partsfoundry-smelter\[bot\]) ;;
-            *)
-              echo "not a pull request arm.yml acts on; the run did not finish and nothing changed"
-              exit 0
-              ;;
-          esac
           # A queued pull request leaves the queue with dequeuePullRequest; its auto-merge is
           # already off, so --disable-auto has nothing to turn off and fails.
           case "$STATE" in

@@ -22,15 +22,20 @@ not be armed):
 - A pull request whose author is neither Dependabot nor one of our apps is left alone.
 - Our app's pull request is `arm` when our app wrote and committed every commit, every changed path
   matches a bot path, and each workflow reference a changed workflow file adds names a commit on the
-  default branch of one of our organizations' repositories. Otherwise it is left alone.
+  default branch of a repository that is ours for the judging organization. Otherwise it is left
+  alone.
 - Dependabot's pull request is `arm` when Dependabot wrote every commit, GitHub committed and signed
   it, it changes only the files Dependabot changes, and every dependency it adds is ours; at least
   one must be judged. Otherwise it needs a dependency review.
 - A crates.io version is ours when every owner is one of ours (crates-io-owners.txt) and trusted
-  publishing recorded a run of one of our organizations' repositories, which was our release
-  workflow's caller at a commit on that repository's default branch and called our release workflow.
+  publishing recorded a run of a repository that is ours, which was the release workflow's caller
+  at a commit on that repository's default branch and called the template repository's release
+  workflow.
 - A git source or a workflow reference is ours when it names a commit on the default branch of a
-  repository of one of our organizations.
+  repository that is ours: one owned by the judging organization, the template repository in
+  settings/repository-settings.json, or a repository named in its repositories_elsewhere list.
+- The trusted logins are the `{slug}[bot]` Apps named by app.slug and every owners entry's app.slug
+  in settings/repository-settings.json; the settings are read in main, never imported.
 - A changed Cargo.toml must be governed by a changed Cargo.lock: its own, or its workspace root's
   when the manifest is a member of that workspace.
 - A workflow line that has `uses` in a form this helper cannot read (flow style, a quoted key) is
@@ -91,14 +96,12 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import crates_io_owners  # noqa: E402
+import organization  # noqa: E402
 
 DEPENDABOT = 'dependabot[bot]'  # the login Dependabot's pull requests and commits carry
-OWN_APPS = ('nife-smelter[bot]', 'partsfoundry-smelter[bot]')  # the apps that author and commit ours
-OWN_ORGANIZATIONS = ('nifeos', 'partsfoundry')  # owners of the repositories whose commits we trust
 CRATES_IO_SOURCES = ('registry+https://github.com/rust-lang/crates.io-index',
                      'sparse+https://index.crates.io/')  # the Cargo.lock sources that mean crates.io
 RELEASE_CALLER = '.github/workflows/release.yml'  # the workflow in a crate that calls ours
-RELEASE_WORKFLOW = 'partsfoundry/crate-workflows/.github/workflows/release.yml@'  # ours, up to the ref
 DEPENDABOT_PATHS = ('Cargo.toml', 'Cargo.lock', '*/Cargo.toml', '*/Cargo.lock', '*/*/Cargo.toml',
                     '*/*/Cargo.lock', '.github/workflows/*.yml',
                     '.github/workflows/*.yaml')  # the files Dependabot changes for Cargo and Actions
@@ -115,7 +118,13 @@ MERGE_QUEUE_QUERY = '''query($owner: String!, $name: String!, $number: Int!) {
     }
   }
 }'''
-AGENT = 'partsfoundry-crate-workflows bot-pull-request (https://github.com/partsfoundry/crate-workflows)'  # crates.io asks for a contact
+
+
+def agent_for(repository=None):
+    """The User-Agent: the template repository is the contact when one was read, else generic."""
+    if repository:
+        return f'{repository.replace("/", "-")} bot-pull-request (https://github.com/{repository})'
+    return 'crate-workflows bot-pull-request'
 
 
 class ReadError(Exception):
@@ -129,14 +138,15 @@ class NotFound(ReadError):
 class HttpReader:
     """All network access, so that the selftest replaces it."""
 
-    def __init__(self, token):
+    def __init__(self, token, repository=None):
         self.token = token
+        self.agent = agent_for(repository)
 
     def github(self, path, raw=False):
         headers = {
             'Authorization': f'Bearer {self.token}',
             'X-GitHub-Api-Version': '2022-11-28',
-            'User-Agent': AGENT,
+            'User-Agent': self.agent,
             'Accept': 'application/vnd.github.raw' if raw else 'application/vnd.github+json',
         }
         url = GITHUB_API + path
@@ -146,13 +156,13 @@ class HttpReader:
     def crates_io(self, path):
         time.sleep(1)  # crates.io's crawler policy asks for one request a second
         url = CRATES_IO_API + path
-        return self._parse(url, self._get(url, {'User-Agent': AGENT}))
+        return self._parse(url, self._get(url, {'User-Agent': self.agent}))
 
     def graphql(self, key, query, variables):
         """The answer to QUERY, read at KEY when the selftest replaces this reader."""
         headers = {
             'Authorization': f'Bearer {self.token}',
-            'User-Agent': AGENT,
+            'User-Agent': self.agent,
             'Content-Type': 'application/json',
         }
         url = GITHUB_API + '/graphql'
@@ -352,7 +362,7 @@ def on_default_branch(reader, repository, sha):
         'ahead', 'identical')
 
 
-def check_crate(reader, name, version, owners):
+def check_crate(reader, name, version, owners, judging, template):
     wanted = {o.lower() for o in owners}
     logins = [u['login'] for u in reader.crates_io(f'/crates/{name}/owners').get('users', [])]
     if not logins:
@@ -371,14 +381,17 @@ def check_crate(reader, name, version, owners):
     repository = data['repository']
     run_id = data['run_id']
     sha = data['sha']
-    if repository.split('/')[0].lower() not in OWN_ORGANIZATIONS:
+    publisher_owner, _, publisher_name = repository.partition('/')
+    if not publisher_name or not organization.owns(publisher_owner, publisher_name, judging,
+                                                  template):
         return False, f'published from {repository}, not one of our organizations'
     run = reader.github(f'/repos/{repository}/actions/runs/{run_id}')
     if run.get('path') != RELEASE_CALLER:
         return False, f'published by {run.get("path")}, not {RELEASE_CALLER}'
     if run.get('head_sha') != sha:
         return False, f'run {run_id} ran at {run.get("head_sha")}, not {sha}'
-    if not any((w.get('path') or '').startswith(RELEASE_WORKFLOW)
+    release_workflow = f"{template['repository']}/.github/workflows/release.yml@".lower()
+    if not any((w.get('path') or '').lower().startswith(release_workflow)
                for w in run.get('referenced_workflows') or []):
         return False, f'run {run_id} did not call our release workflow'
     if not on_default_branch(reader, repository, sha):
@@ -390,19 +403,19 @@ GIT_SOURCE = re.compile(
     r'^git\+https://github\.com/([^/]+)/([^/?#]+?)(?:\.git)?(?:\?[^#]*)?#([0-9a-f]{40})$')
 
 
-def check_git_source(reader, source):
+def check_git_source(reader, source, judging, template):
     m = GIT_SOURCE.match(source)
     if not m:
         return False, f'git source {source} is not a GitHub commit'
     owner, repo, sha = m.groups()
-    if owner.lower() not in OWN_ORGANIZATIONS:
+    if not organization.owns(owner, repo, judging, template):
         return False, f'git source in {owner}/{repo}, not one of our organizations'
     if not on_default_branch(reader, f'{owner}/{repo}', sha):
         return False, f"commit {sha} is not on {owner}/{repo}'s default branch"
     return True, f"commit {sha} on {owner}/{repo}'s default branch"
 
 
-def check_workflow_reference(reader, reference):
+def check_workflow_reference(reader, reference, judging, template):
     if reference.startswith('docker://') or '@' not in reference:
         return False, 'not a repository reference'
     target, ref = reference.rsplit('@', 1)
@@ -410,7 +423,7 @@ def check_workflow_reference(reader, reference):
     if len(parts) < 2:
         return False, 'not a repository reference'
     owner, repo = parts[0], parts[1]
-    if owner.lower() not in OWN_ORGANIZATIONS:
+    if not organization.owns(owner, repo, judging, template):
         return False, 'third-party action or workflow'
     if not re.fullmatch(r'[0-9a-f]{40}', ref):
         return False, f'ref {ref} is not a commit SHA'
@@ -419,7 +432,7 @@ def check_workflow_reference(reader, reference):
     return True, f"commit {ref} on {owner}/{repo}'s default branch"
 
 
-def judge_references(reader, repository, pull_request, path):
+def judge_references(reader, repository, pull_request, path, judging, template):
     """(subject, ours, text) for each workflow reference the file adds, and for each `uses` line
     this helper cannot read."""
     try:
@@ -436,7 +449,7 @@ def judge_references(reader, repository, pull_request, path):
         if reference.startswith('./'):
             continue
         try:
-            ours, text = check_workflow_reference(reader, reference)
+            ours, text = check_workflow_reference(reader, reference, judging, template)
         except ReadError as e:
             ours, text = False, f'could not read its provenance: {e}'
         except (KeyError, TypeError, AttributeError) as e:
@@ -449,17 +462,17 @@ def is_workflow(path):
     return matches_any(path, ('.github/workflows/*.yml', '.github/workflows/*.yaml'))
 
 
-def check_own_app(reader, repository, pull_request, bot_paths):
+def check_own_app(reader, repository, pull_request, bot_paths, apps, judging, template):
     findings = []
     failed = False
     if not bot_paths:
         failed = True
         findings.append(('paths', 'this repository lists no paths its own apps may change'))
     for n, (author, committer, _verified) in enumerate(pull_request['commits'], 1):
-        if author not in OWN_APPS:
+        if author not in apps:
             failed = True
             findings.append((f'commit {n}', f'authored by {author}, not by our app'))
-        elif committer not in OWN_APPS:
+        elif committer not in apps:
             failed = True
             findings.append((f'commit {n}', f'committed by {committer}, not by our app'))
     inside = []
@@ -472,7 +485,8 @@ def check_own_app(reader, repository, pull_request, bot_paths):
     references = []
     for path in inside:
         if is_workflow(path):
-            for subject, ours, text in judge_references(reader, repository, pull_request, path):
+            for subject, ours, text in judge_references(reader, repository, pull_request, path,
+                                                        judging, template):
                 references.append((subject, text))
                 if not ours:
                     failed = True
@@ -483,7 +497,7 @@ def check_own_app(reader, repository, pull_request, bot_paths):
     return 'arm', findings
 
 
-def check_dependabot(reader, repository, pull_request, owners):
+def check_dependabot(reader, repository, pull_request, owners, judging, template):
     findings = []
     failed = False
     ours_count = 0
@@ -536,9 +550,10 @@ def check_dependabot(reader, repository, pull_request, owners):
                 else:
                     try:
                         if source in CRATES_IO_SOURCES:
-                            ours, text = check_crate(reader, name, version, owners)
+                            ours, text = check_crate(reader, name, version, owners, judging,
+                                                     template)
                         elif source.startswith('git+'):
-                            ours, text = check_git_source(reader, source)
+                            ours, text = check_git_source(reader, source, judging, template)
                         else:
                             ours, text = False, f'source {source} is neither crates.io nor git'
                     except ReadError as e:
@@ -553,7 +568,8 @@ def check_dependabot(reader, repository, pull_request, owners):
                     failed = True
     for path in files:
         if is_workflow(path):
-            for subject, ours, text in judge_references(reader, repository, pull_request, path):
+            for subject, ours, text in judge_references(reader, repository, pull_request, path,
+                                                        judging, template):
                 judged += 1
                 findings.append((subject, text))
                 if ours:
@@ -566,13 +582,21 @@ def check_dependabot(reader, repository, pull_request, owners):
     return ('arm' if not failed and ours_count else 'review'), findings
 
 
-def classify(reader, repository, pull_request, bot_paths, owners):
+def classify(reader, repository, pull_request, bot_paths, owners, template=None, apps=None):
     """(verdict, findings), findings a list of (subject, text)."""
+    if template is None or apps is None:
+        settings = organization.read_settings()
+        template = template or organization.template_from(settings)
+        apps = organization.app_logins(settings) if apps is None else apps
+    judging = repository.split('/', 1)[0]
+    notice = organization.mismatch_notice('bot_pull_request', judging, template)
+    if notice:
+        print(notice, file=sys.stderr)
     author = pull_request['author']
     if author == DEPENDABOT:
-        return check_dependabot(reader, repository, pull_request, owners)
-    if author in OWN_APPS:
-        return check_own_app(reader, repository, pull_request, bot_paths)
+        return check_dependabot(reader, repository, pull_request, owners, judging, template)
+    if author in apps:
+        return check_own_app(reader, repository, pull_request, bot_paths, apps, judging, template)
     return 'leave', [('author', f'{author} is not a bot of ours')]
 
 
@@ -590,17 +614,22 @@ def state_phrase(armed, queue_position=None):
     return 'armed' if armed else 'not armed'
 
 
-def decide(verdict, head, author, labels, armed, event_head='', sender='', queue_position=None):
+def decide(verdict, head, author, labels, armed, event_head='', sender='', queue_position=None,
+           apps=None):
     """(action, reason): what the arm workflow does with a verdict; the first rule that matches wins.
 
     ARMED is auto-merge set. QUEUE_POSITION is the pull request's place in the merge queue, or None.
     Either one means the pull request is already on its way to a merge, so neither is armed again.
+    APPS are the trusted `{slug}[bot]` logins; a direct caller that omits them gets the shipped
+    file's values, and main_decide reads them once from --settings.
     """
+    if apps is None:
+        apps = organization.app_logins(organization.read_settings())
     state = state_phrase(armed, queue_position)
     holds = armed or queue_position is not None
     if event_head and event_head != head:
         return 'none', f"the head is {head}, not this push's {event_head}; the run for that push decides"
-    if author != DEPENDABOT and author not in OWN_APPS:
+    if author != DEPENDABOT and author not in apps:
         return 'none', f'{author} is not a bot this workflow arms'
     why = ''
     if sender and sender != author:
@@ -691,7 +720,7 @@ def main_decide(argv):
     options = {}
     rest = argv[2:]
     names = ('--verdict', '--head', '--pull-request-json', '--merge-queue-json', '--event-head',
-             '--sender', '--github-output')
+             '--sender', '--github-output', '--settings')
     while rest:
         if len(rest) < 2 or rest[0] not in names or rest[0] in options:
             print(__doc__, file=sys.stderr)
@@ -702,6 +731,14 @@ def main_decide(argv):
             or '--pull-request-json' not in options):
         print(__doc__, file=sys.stderr)
         return 2
+    settings_path = options.get('--settings', organization.SETTINGS)
+    try:
+        settings = organization.read_settings(settings_path)
+        organization.template_from(settings, settings_path)
+        apps = organization.app_logins(settings)
+    except organization.OrganizationError as e:
+        print(f'bot_pull_request: {e}', file=sys.stderr)
+        return 2
     try:
         author, labels, armed, queue_position = read_decision_input(
             options['--pull-request-json'], options.get('--merge-queue-json', ''))
@@ -710,7 +747,7 @@ def main_decide(argv):
         return 1
     action, reason = decide(options['--verdict'], options['--head'], author, labels, armed,
                             options.get('--event-head', ''), options.get('--sender', ''),
-                            queue_position)
+                            queue_position, apps)
     if '\n' in reason:
         print('bot_pull_request: the reason holds a newline', file=sys.stderr)
         return 1
@@ -801,7 +838,7 @@ def main(argv, environ=None):
         return 2
     options = {}
     rest = argv[2:]
-    names = ('--repository', '--pull-request', '--bot-paths', '--github-output')
+    names = ('--repository', '--pull-request', '--bot-paths', '--github-output', '--settings')
     while rest:
         if len(rest) < 2 or rest[0] not in names or rest[0] in options:
             print(__doc__, file=sys.stderr)
@@ -818,12 +855,21 @@ def main(argv, environ=None):
         print('GH_TOKEN is empty: classify reads the pull request through the GitHub API',
               file=sys.stderr)
         return 2
-    reader = HttpReader(token)
+    settings_path = options.get('--settings', organization.SETTINGS)
+    try:
+        settings = organization.read_settings(settings_path)
+        template = organization.template_from(settings, settings_path)
+        apps = organization.app_logins(settings)
+    except organization.OrganizationError as e:
+        print(f'bot_pull_request: {e}', file=sys.stderr)
+        return 2
+    reader = HttpReader(token, template['repository'])
     try:
         pull_request = read_pull_request(reader, repository, int(number))
         verdict, findings = classify(reader, repository, pull_request,
                                      parse_bot_paths(options.get('--bot-paths', '')),
-                                     crates_io_owners.read_owners(crates_io_owners.OWNERS_FILE))
+                                     crates_io_owners.read_owners(crates_io_owners.OWNERS_FILE),
+                                     template, apps)
     except ReadError as e:
         print(f'bot_pull_request: {e}', file=sys.stderr)
         return 1
@@ -884,6 +930,10 @@ def selftest():
 
     repo = 'partsfoundry/example'
     workflows = 'partsfoundry/crate-workflows'
+    settings = organization.read_settings()
+    template = organization.template_from(settings)
+    apps = organization.app_logins(settings)
+    release_workflow = f"{template['repository']}/.github/workflows/release.yml@"
     base_sha, merge_base, head = 'a' * 40, 'b' * 40, 'c' * 40
     published, caller_pin = 'd' * 40, 'e' * 40
     pin_old, pin_new = '1' * 40, '2' * 40
@@ -937,7 +987,7 @@ def selftest():
         on_main(g, repo, published)
         g[f'/repos/{repo}/actions/runs/7'] = {
             'path': RELEASE_CALLER, 'head_sha': published,
-            'referenced_workflows': [{'path': RELEASE_WORKFLOW + caller_pin}]}
+            'referenced_workflows': [{'path': release_workflow + caller_pin}]}
         c = {f'/crates/{name}/owners': {'users': [{'login': x} for x in logins]},
              f'/crates/{name}/{version}': version_answer or {'version': {'trustpub_data': {
                  'provider': 'github', 'repository': repo, 'run_id': '7', 'sha': published}}}}
@@ -1184,7 +1234,8 @@ def selftest():
         reader = FixtureReader(github, crates)
         try:
             pull_request = read_pull_request(reader, repo, 1)
-            got_verdict, findings = classify(reader, repo, pull_request, bot_paths, ours_owners)
+            got_verdict, findings = classify(reader, repo, pull_request, bot_paths, ours_owners,
+                                             template, apps)
         except ReadError as e:
             fail(label, f'unexpected ReadError: {e}')
         if got_verdict != verdict:
@@ -1230,7 +1281,7 @@ def selftest():
          'a change needs a dependency review'),
     ]
     for label, arguments, action, text in decide_cases:
-        got_action, got_reason = decide(*arguments)
+        got_action, got_reason = decide(*arguments, apps=apps)
         if got_action != action or text not in got_reason:
             fail(label, f'expected {action} with {text!r}, got {got_action}: {got_reason}')
         checked += 1
@@ -1334,6 +1385,88 @@ def selftest():
         if code != 1 or 'has no position' not in err.getvalue():
             fail('decide, a queue entry without a position',
                  f'expected exit 1 naming the position, got {code}: {err.getvalue()!r}')
+        checked += 1
+    # A repository in another organization judges its own repositories as ours, treats the
+    # template organization's as third-party, and prints the mismatch notice once.
+    acme_repo = 'acme/example'
+    acme_sha = '9' * 40
+
+    def acme_world(git_owner):
+        g = {}
+        pull = f'/repos/{acme_repo}/pulls/1'
+        g[pull] = {'user': {'login': DEPENDABOT}, 'head': {'sha': head},
+                   'base': {'sha': base_sha}, 'commits': 1, 'changed_files': 1}
+        g[f'/repos/{acme_repo}/compare/{base_sha}...{head}'] = {
+            'merge_base_commit': {'sha': merge_base}}
+        g[f'{pull}/commits?per_page=100&page=1'] = [commit_entry(*dependabot)]
+        g[f'{pull}/files?per_page=100&page=1'] = [{'filename': 'Cargo.lock'}]
+        g[f'/repos/{acme_repo}/contents/Cargo.lock?ref={merge_base}'] = lock(workspace)
+        g[f'/repos/{acme_repo}/contents/Cargo.lock?ref={head}'] = lock(
+            workspace, ('lib', '1.0.0',
+                        f'git+https://github.com/{git_owner}/example#{acme_sha}', None))
+        on_main(g, f'{git_owner}/example', acme_sha)
+        return g
+
+    for git_owner, verdict, text, notice in (
+            ('acme', 'arm', "on acme/example's default branch", True),
+            ('partsfoundry', 'review', 'not one of our organizations', True)):
+        reader = FixtureReader(acme_world(git_owner), {})
+        try:
+            pull_request = read_pull_request(reader, acme_repo, 1)
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                got_verdict, findings = classify(reader, acme_repo, pull_request, [], ours_owners,
+                                                 template, apps)
+        except ReadError as e:
+            fail('adopter git source', f'unexpected ReadError: {e}')
+        if got_verdict != verdict or not any(text in f'{s}: {t}' for s, t in findings):
+            fail('adopter git source', f'expected {verdict} with {text!r}, got {got_verdict}: {findings}')
+        count = err.getvalue().count('this repository is owned by acme')
+        if count != (1 if notice else 0):
+            fail('adopter git source', f'expected notice {notice}, got {err.getvalue()!r}')
+        checked += 1
+    # A different organization and App pair: its app is trusted, its release workflow is the one
+    # trusted publishing must have called, and the shipped organization's App is not trusted.
+    example_settings = {
+        'template': {'organization': 'example', 'repository': 'example/crate-workflows',
+                     'repositories_elsewhere': []},
+        'app': {'slug': 'example-smelter'},
+        'owners': {},
+    }
+    example_template = organization.template_from(example_settings)
+    example_apps = organization.app_logins(example_settings)
+    if example_apps != {'example-smelter[bot]'}:
+        fail('adopter settings', f'expected one example app login, got {example_apps!r}')
+    example_repo = 'example/example'
+    example_published = 'd' * 40
+    g = {}
+    on_main(g, example_repo, example_published)
+    g[f'/repos/{example_repo}/actions/runs/7'] = {
+        'path': RELEASE_CALLER, 'head_sha': example_published,
+        'referenced_workflows': [
+            {'path': 'example/crate-workflows/.github/workflows/release.yml@' + caller_pin}]}
+    c = {f'/crates/ours/owners': {'users': [{'login': x} for x in ours_owners]},
+         '/crates/ours/0.2.0': {'version': {'trustpub_data': {
+             'provider': 'github', 'repository': example_repo, 'run_id': '7',
+             'sha': example_published}}}}
+    ok_crate, crate_text = check_crate(FixtureReader(g, c), 'ours', '0.2.0', ours_owners,
+                                       'example', example_template)
+    if not ok_crate:
+        fail('adopter trusted publishing', f'expected ours, got {crate_text}')
+    g[f'/repos/{example_repo}/actions/runs/7']['referenced_workflows'] = [
+        {'path': 'partsfoundry/crate-workflows/.github/workflows/release.yml@' + caller_pin}]
+    ok_crate, crate_text = check_crate(FixtureReader(g, c), 'ours', '0.2.0', ours_owners,
+                                       'example', example_template)
+    if ok_crate or 'did not call our release workflow' not in crate_text:
+        fail('adopter trusted publishing', f'expected the other workflow refused, got {crate_text}')
+    checked += 2
+    # Empty app logins disarm both apps rather than permitting them.
+    for login in ('nife-smelter[bot]', 'partsfoundry-smelter[bot]'):
+        g = world(login, [(login, login, True)], ['CHANGELOG.md'])
+        reader = FixtureReader(g, {})
+        got_verdict, findings = classify(reader, repo, read_pull_request(reader, repo, 1),
+                                         ['CHANGELOG.md'], ours_owners, template, frozenset())
+        if got_verdict != 'leave' or not any('is not a bot of ours' in t for _, t in findings):
+            fail('empty app logins', f'{login} should be left, got {got_verdict}: {findings}')
         checked += 1
     print(f'bot_pull_request selftest: {checked} cases passed')
     return 0
