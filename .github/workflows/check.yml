@@ -618,6 +618,11 @@ jobs:
             echo "  uses: <owner>/<repository>[/<path>]@<40-hex SHA> # v<N>"
             exit 1
           }
+      # The caller's own workflows keep a failure's status (helpers/workflow_shape.py): no
+      # continue-on-error on a job that calls a reusable workflow, and a tee pipeline names
+      # shell: bash or sets -o pipefail.
+      - name: caller workflows keep a failure's status
+        run: python3 .crate-workflows/helpers/workflow_shape.py --callers .github/workflows
       - uses: taiki-e/install-action@9f78f439ff4ba5688fff80825994fe9316579347 # v2.90.17
         with:
           tool: cargo-deny@0.20.2
