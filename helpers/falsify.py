@@ -51,7 +51,10 @@ the line and the distance. One whose text changed is refused, even when it would
 refusal names the region. A patch with no `Region:` line is held to its line numbers exactly as
 before, and warns. `--record` is the only writer of a header: it derives the patch from the source,
 repairs the hunk numbers, and stores nothing until the candidate has no region finding, applies with
-`git apply --check`, and, unless `--no-replay`, turns its harness red. proofs.yml's
+`git apply --check`, and, unless `--no-replay`, turns its harness red. A move-only weakening, whose
+removed and added lines are equal but whose post-image differs from its pre-image, is recorded like
+any other hunk: its `Region:` line digests the moved span's pre-image. A hunk whose post-image equals
+its pre-image weakens nothing and is refused. proofs.yml's
 `require-falsification-regions` input makes a missing or changed region fail.
 
 
@@ -685,8 +688,10 @@ def record(root, harness, patch_rel, weakening=None, dry_run=False, no_replay=Fa
     for n, (hint, body) in enumerate(hunks, 1):
         pre, removed, added = hunk_pre_image(body)
         if removed and [pre[i] for i in removed] == added:
-            print(f'hunk {n} weakens nothing: its + lines repeat its - lines', file=err)
-            return 1
+            post = [raw[1:] for raw in body if raw.startswith((' ', '+'))]
+            if post == pre:
+                print(f'hunk {n} weakens nothing: its post-image equals its pre-image', file=err)
+                return 1
         if not removed:
             print(f'hunk {n} only adds lines; a weakening replaces at least one line, so there is '
                   f'no region to name', file=err)
@@ -2219,6 +2224,20 @@ fn check_add() {
         after = (root / region_rel()).read_text()
         expect('a full patch text uses its own head', after.splitlines()[:5], new_head)
         expect('the stored head is replaced', stored_head[2] in after, False)
+
+        # 16. A move-only patch, whose removed and added lines are equal, records its Region: line.
+        reset()
+        move_only = ('diff --git a/src/one.rs b/src/one.rs\n--- a/src/one.rs\n+++ b/src/one.rs\n'
+                     '@@ -5,4 +5,4 @@\n fn first() {\n-    let unique = 1;\n     let keep = 0;\n'
+                     '+    let unique = 1;\n     let tail = 9;\n')
+        expect('record a move-only patch',
+               rec('h', move_only, 'falsifications/move.patch'), 0)
+        move_path = root / 'falsifications' / 'move.patch'
+        moved = move_path.read_text() if move_path.is_file() else ''
+        expect('the move-only patch carries a Region: line',
+               'Region: 1 src/one.rs first sha256:' in moved, True)
+        expect('the move-only patch has no finding',
+               region_findings(root, 'falsifications/move.patch'), ([], []))
 
     # 1 and 10: a headerless patch takes today's path, and the crate's switch changes the polarity.
     with tempfile.TemporaryDirectory() as tmp:
