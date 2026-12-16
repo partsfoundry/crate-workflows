@@ -36,8 +36,9 @@ runs the package build and the door by hand, with no credential, and publishes n
 
 ### Release secrets
 
-`release / tag` creates the tag as the nife-smelter app, because the tags ruleset refuses every
-other actor. Two organization secrets, visible to every crate repository, feed it:
+`release / tag` creates the tag as the release app named by `app.slug` in
+`settings/repository-settings.json`, because the tags ruleset refuses every other actor. Two
+organization secrets, visible to every crate repository, feed it:
 
 | secret | holds |
 |---|---|

@@ -44,8 +44,9 @@
   repository's default is approval for first-time outside contributors only.
 - Tag rules: the tags ruleset is a tag-target ruleset (`refs/tags/v*`: creation, update,
   deletion), because a push-target ruleset refuses ref_name conditions ("Target ref_name is not
-  supported for push rulesets"). Its only bypass actor is the nife-smelter app, which the release
-  workflow's `tag` job authenticates as. The GitHub Actions integration is refused as a bypass
+  supported for push rulesets"). Its only bypass actor is the release app named by `app.slug` in
+  `settings/repository-settings.json` (and an owner's overriding app slug and actor id), which the
+  release workflow's `tag` job authenticates as. The GitHub Actions integration is refused as a bypass
   actor ("must be part of the ruleset source or owner organization"), so `github.token` cannot
   tag. The app is accepted as a bypass actor only once it is installed on the repository. Measured
   on the canary 2026-10-17: a repository-level tag ruleset is accepted, a hand-made `v*` tag is

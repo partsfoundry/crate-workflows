@@ -1,8 +1,9 @@
 # crate-workflows
 
-One CI template for every crate repository under `partsfoundry`. A crate repository's own workflow files
-are a few lines each that call the reusable workflows here, pinned by commit SHA, the way nife pins
-every action it runs.
+One CI template for the crate repositories of `partsfoundry`, and for another organization that
+changes the template identity in `settings/repository-settings.json`. A crate repository's own
+workflow files are a few lines each that call the reusable workflows here, pinned by commit SHA,
+the way nife pins every action it runs.
 
 A repository of several crates calls each workflow once for each crate; see
 `scaffold-workspace/README.md`.
@@ -10,7 +11,7 @@ A repository of several crates calls each workflow once for each crate; see
 The ruling behind it: 857's Fork 1 put one repository per crate under the organization and said every one
 of them uses one shared CI template (Kani, lint, release) through reusable workflows. Fork 4 ruled
 the proof job and that a release refuses to publish while it is red. Fork 6 ruled trusted
-publishing from a `partsfoundry` workflow. This repository is where all three land.
+publishing from the template's release workflow. This repository is where all three land.
 
 ## The reusable workflows
 
@@ -98,7 +99,7 @@ Wednesday `.github/workflows/kani-bump.yml` compares it with the newest release 
 when that is newer, opens or updates a single pull request that changes only that file. This
 repository's own `selftest (proofs)` run is the verification, and the default is to merge. A crate
 repository receives the new Kani at its next weekly pin bump. The job authenticates
-as nife-smelter (`SMELTER_APP_ID`, `SMELTER_PRIVATE_KEY`, with contents and pull requests
+as the release app (`SMELTER_APP_ID`, `SMELTER_PRIVATE_KEY`, with contents and pull requests
 write here) and fails naming the secret when one is missing.
 
 ## Repository configuration
@@ -109,6 +110,10 @@ rulesets, the `crates-io` environment with a person as required reviewer, securi
 permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`; a setting the API refuses
 is reported and failed, never skipped. `script/check-settings` reads the live settings
 back and fails on any difference. A repository's description is its Cargo.toml `description`; a crate without one fails. The weekly `settings-drift` job runs it, so a hand edit is a red run.
+Its `template` block names the organization this template serves, the repository whose workflows
+callers pin, and the exact repositories elsewhere that count as ours. The `app` slugs name the
+trusted release Apps. `helpers/organization.py` (provisional name) reads both at run time, so a
+second organization changes the settings values and no helper.
 
 The architect rules a crate repository keeps: a dependency new to the crate's graph, and a
 breaking change cargo-semver-checks reports against the previous release tag. The semver rule holds
