@@ -18,3 +18,8 @@ pub fn first_name() -> u8 {
 pub fn second_name() -> u8 {
     2
 }
+
+/// A public module in its own file.
+///
+/// Name: ratified 2026-12-15 (calef, crate-workflows#300).
+pub mod bridge;
