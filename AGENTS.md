@@ -51,9 +51,14 @@ block is missing or does not read `ratified`, and `check / standalone` reports s
 refusing the merge.
 `standalone.py` accepts the block form. The naming rules still hold after a crate moves: `check / standalone` runs
 `helpers/spelled_out.py`, `unit_symbols.py`, `access_widths.py`, `register_names.py`,
-`british_spelling.py`, `service_model.py`, `contract_names.py` and `question_shape.py` over every
-name the crate defines, with the words in
-`helpers/naming_words.toml`, a ceiling of 0 and no baseline. A name that mirrors a
+`british_spelling.py`, `service_model.py`, `contract_names.py`, `question_shape.py` and
+`ordinals.py` (name provisional) over every name the crate defines, with the words in
+`helpers/naming_words.toml`, a ceiling of 0 and no baseline. `ordinals.py` refuses `first` or `last`
+immediately before a position noun (`word`, `register`, `argument`, `parameter`, `result`, `field`,
+`operand`, and the width compounds `dword`, `double_word` and `double word`), and any ordinal past
+`first` except `second` immediately after `per`; a name whose sense adjacency cannot read takes an
+exemption with its reason in the crate's `.github/name-exemptions` (`<module path>::<NAME>
+<reason>`), and an entry matching no name is reported without failing. A name that mirrors a
 datasheet, a specification or the standard library keeps its spelling by saying so at the item: its
 doc comment's first paragraph names it and its source as `(<name>, <source>)`, and a
 `#[doc(alias)]` carries the plain-English name. A package or program name, which has no item, is kept
