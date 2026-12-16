@@ -447,6 +447,9 @@ jobs:
       # change. Code another project owns, which a fork sends upstream and so keeps that project's
       # names, is listed in the caller's .github/naming-exempt-paths with a reason;
       # helpers/naming_exempt_paths.py drops those files here and fails on an entry that covers none.
+      # A name the register rules refuse is accepted only by one exact item with its reason in the
+      # caller's .github/register-name-exemptions (helpers/register_names.py reads it), and every
+      # other naming check still reads the file.
       - name: naming (spelled-out words, units, accessor widths, registers, spelling, service model, contracts, questions)
         run: |
           set -e
@@ -458,10 +461,13 @@ jobs:
             $(git ls-files -- "$crate_dir" | grep -v 'Cargo[.]lock$'))
           rs=$(printf '%s\n' "$files" | grep '[.]rs$' || true)
           if [ -n "$rs" ]; then
-            for check in spelled_out unit_symbols access_widths register_names british_spelling service_model contract_names question_shape; do
+            for check in spelled_out unit_symbols access_widths british_spelling service_model contract_names question_shape; do
               # shellcheck disable=SC2086
               python3 ".crate-workflows/helpers/$check.py" --manifest "$MANIFEST" $rs
             done
+            # shellcheck disable=SC2086
+            python3 .crate-workflows/helpers/register_names.py --manifest "$MANIFEST" \
+              --exemptions "$GITHUB_WORKSPACE/.github/register-name-exemptions" $rs
           fi
           # shellcheck disable=SC2086
           [ -z "$files" ] || python3 .crate-workflows/helpers/service_model.py --prose $files
