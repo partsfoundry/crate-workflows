@@ -1,8 +1,9 @@
 # The record of a name, and the reader that checks it
 
-*Provisional title, and provisional command names. `name_block`, `name-block:` and `public names`
-were minted by the lane that added the reader (`#300`, part one), and naming is an architect's. The
-names a crate publishes are the other half of this file, and they land with the parts below.*
+*Provisional title, and provisional command names. `name_block`, `name-block:`, `public names`,
+`name_census_json` and `name-census:` were minted by the lanes that added the reader and the census
+(`#300`), and naming is an architect's. The publish refusal below is the ruling of 2026-12-15: it is
+on for every crate at once, with no switch and no default-off.*
 
 ## The record is the block at the name
 
@@ -90,16 +91,17 @@ hurry.
 
 ```
 python3 helpers/name_block.py check --manifest Cargo.toml [--summary FILE] FILE...
+python3 helpers/name_block.py check --manifest Cargo.toml --census NAMES --ratified FILE...
 python3 helpers/name_block.py list  --manifest Cargo.toml --census NAMES
 python3 helpers/name_block.py --selftest
 ```
 
 `check` reads the crate's own block from the manifest's root docs and every `Name:` block in the
 files it was passed, prints each finding as two lines (the finding, then its fix), and ends with
-`name-block: 12 blocks read, every one well formed.` when there is nothing to report. It exits 0 on
-every finding, because it is a report and the only refusing mode is the publish's. It exits 2 when
-the call cannot be read: no `.rs` file was passed, a file named does not exist, or the manifest
-names no crate.
+`name-block: 12 blocks read, every one well formed.` when there is nothing to report. Without
+`--ratified` it exits 0 on every finding, because it is a report and the only refusing mode is the
+publish's. It exits 2 when the call cannot be read: no `.rs` file was passed, a file named does not
+exist, or the manifest names no crate.
 
 `--summary FILE` appends the same report to that file as Markdown, for `$GITHUB_STEP_SUMMARY`.
 
@@ -110,17 +112,67 @@ fails on a finding; it exits 2 only when the census cannot be read, holds no nam
 another crate.
 
 `NAMES` is one line per name, `<file>:<line>` then a tab, `<kind>` then a tab, and `<path>`, the
-name a client writes (`universal_serial_bus_host::report_values::MAXIMUM_VALUE_BITS`). Part one
-takes a hand-written file; the reader that writes it from rustdoc JSON is part three.
+name a client writes (`universal_serial_bus_host::report_values::MAXIMUM_VALUE_BITS`).
+`helpers/name_census_json.py census` writes it from the crate's rustdoc JSON.
 
-## What this reader does not do yet
+`--ratified` is the refusing mode, and it prints the whole list of unratified names rather than the
+first. `check` without it stays a report: `check / standalone` runs that mode in one step after the
+naming step and before the abbreviations report, writes the same report to the job summary, and
+refuses no merge.
 
-- No release calls it. `check / standalone` runs `check` in report mode, in one step after the
-  naming step and before the abbreviations report, and writes the same report to the job summary.
-  That step exits 0 on every finding and refuses no merge. The publish refusal is part four.
-- It reads no census and runs no build. The public surface comes from rustdoc JSON, in part three.
-- It never refuses a name, for any state. A release refuses an unratified name, and that is part
-  four.
+## The census is rustdoc JSON
+
+`cargo +nightly rustdoc --lib --all-features --target-dir DIR -- -Zunstable-options --output-format
+json` writes one document, and `helpers/name_census_json.py` walks it. The artifact is the only
+reader of visibility: a private module's item, a `pub(crate)` item and a `#[doc(hidden)]` item are
+absent, and the walk adds no second lexer. It lists every client-nameable name, not only top-level
+items: a public field, an enum variant and its named fields, a trait's required and provided items,
+and an inherent impl's public associated functions, constants and types. A method of `impl Trait for
+Type` is skipped because the trait owns the name. The crate's own name is the first line, kind
+`crate`, or `program` for a crate whose only target is a `[[bin]]`.
+
+The walk refuses rather than writing an empty or foreign file: a missing or malformed artifact, an
+unknown `format_version`, an artifact whose root names another crate, and an artifact holding no
+name beyond the crate's own all exit 2. A format change must never turn the census into an empty
+set.
+
+## The publish refusal
+
+`release.yml` runs one step, `every public name is ratified`, in `rehearse` and in `publish`, after
+the toolchain install and before the first cargo command that could upload. It opens with the
+`crate_info.py published` guard the stranger-test step already uses: a crate with `publish = false`
+prints one line and stays green, because no release publishes it. Otherwise it installs nightly,
+writes `NAMES`, and runs `name_block.py check --census NAMES --ratified` over the crate's `.rs`
+files.
+
+For every line of `NAMES` the gate finds the item's doc run, reads its first `Name:` block, and
+passes only `ratified` with a date that is a real day on or before the run. No block, `provisional`,
+`recorded`, `unrecorded` and a block the parse cannot read all stop the release. Every unratified
+name is printed, one finding and its fix per name, and the run ends with:
+
+```
+name-block: 55 public names, 55 unratified; this release publishes none of them.
+name-block: ratify each block above and dispatch the release again at this commit.
+```
+
+Exit 1 is the refusal. Exit 2 is a call that cannot be read: no `.rs` file was passed, the census
+is missing, holds no name, holds no name beyond the crate's own, or belongs to another crate. An
+empty set is never a pass.
+
+The gate has no per-crate switch and no default-off setting. Ruled 2026-12-15 (UTC): it arrives with
+the template and applies at the next pin bump, so a crate's next release is blocked until its record
+is complete. The remedy is to ratify the names and re-dispatch at the same commit, not to disable
+the step.
+
+A `dry-run: true` release goes to `rehearse`, which runs the same gate and publishes nothing: a
+refusal there is red and reports every unratified name, and a clean rehearsal only packages. A real
+publish that refuses has already made its tag in `tag`; crates.io has nothing, and a re-dispatch at
+the same commit after ratification resumes the publish (`helpers/existing_tag.py`). `tag` is never
+moved or deleted.
+
+`fixtures/release-names` is a fully ratified fixture. `selftest.yml` runs the census and the gate
+over it, removes one block from one file and requires exit 1 naming that one name, then restores
+the block and requires exit 0.
 
 ## Limits
 

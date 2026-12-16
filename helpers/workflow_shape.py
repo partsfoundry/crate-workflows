@@ -95,6 +95,60 @@ def jobs_without_permissions(text):
     return out
 
 
+# A job that can upload to crates.io carries the name gate before its first cargo command. The
+# order is the rule: a gate after the publish has judged nothing, and a job naming the step in a
+# comment has not run it.
+PUBLISHES = re.compile(r'\bcargo\s+(?:publish|package)\b')
+GATE = 'name_block.py'
+GATE_MODE = '--ratified'
+
+
+def job_spans(text):
+    """`[(job, start, end)]`, top-level `jobs:` entries only, as line indexes."""
+    spans, in_jobs, job, start = [], False, None, 0
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if re.match(r'^jobs:\s*$', line):
+            in_jobs = True
+            continue
+        if not in_jobs:
+            continue
+        if re.match(r'^\S', line) and not line.startswith('#'):
+            break
+        found = re.match(r'^  ([A-Za-z0-9_-]+):\s*$', line)
+        if found:
+            if job is not None:
+                spans.append((job, start, index))
+            job, start = found.group(1), index
+    if job is not None:
+        spans.append((job, start, len(lines)))
+    return spans
+
+
+def command_body(body):
+    """`[(index, line)]` with comments and YAML keys that only name a command dropped."""
+    keys = ('#', '- name:', 'name:', 'description:', 'if:', 'with:')
+    return [(index, line) for index, line in enumerate(body)
+            if not line.lstrip().startswith(keys)]
+
+
+def unguarded_publish_jobs(text):
+    """`[job]` that runs cargo publish or package without the name gate above its first command."""
+    out = []
+    lines = text.splitlines()
+    for job, start, end in job_spans(text):
+        body = command_body(lines[start:end])
+        first = next((position for position, (_index, line) in enumerate(body)
+                      if PUBLISHES.search(line)), None)
+        if first is None:
+            continue
+        before = [line for _index, line in body[:first]]
+        if not (any(GATE in line for line in before) and
+                any(GATE_MODE in line for line in before)):
+            out.append(job)
+    return out
+
+
 def problems(dirpath, subset=None):
     out = []
     root = Path(dirpath)
@@ -112,6 +166,10 @@ def problems(dirpath, subset=None):
             if bare:
                 out.append(f'{name}: no top-level permissions, and {", ".join(bare)} name none; '
                            'those jobs inherit the caller token\'s full reach')
+        for job in unguarded_publish_jobs(text):
+            out.append(f'{name}: the job {job!r} runs cargo publish or package with no '
+                       'name_block.py --ratified step before it; a release must refuse an '
+                       'unratified public name before it uploads')
         if name in LAG_FIRST:
             jobs = jobs_of(text)
             if not jobs or jobs[0] != 'lag':
@@ -153,6 +211,24 @@ def selftest():
         (root / 'check.yml').write_text(each.replace('mutation-issue', 'fmt'))
         got = problems(root, ('check.yml',))
         expect('the list is per workflow', (len(got), 'fmt' in got[0]), (1, True))
+
+        # A job that can upload carries the name gate before its first cargo command.
+        publishing = ('on: workflow_call: {}\npermissions: {}\njobs:\n'
+                      '  publish:\n    steps:\n      - run: cargo publish --dry-run\n')
+        (root / 'release.yml').write_text(publishing)
+        got = problems(root, ('release.yml',))
+        expect('a publish without the gate', (len(got), 'publish' in got[0]), (1, True))
+        (root / 'release.yml').write_text(publishing.replace(
+            '      - run: cargo publish --dry-run\n',
+            '      - run: python3 helpers/name_block.py check --ratified x.rs\n'
+            '      - run: cargo publish --dry-run\n'))
+        expect('a gate before the publish', problems(root, ('release.yml',)), [])
+        (root / 'release.yml').write_text(publishing.replace(
+            '      - run: cargo publish --dry-run\n',
+            '      - run: cargo publish --dry-run\n'
+            '      - run: python3 helpers/name_block.py check --ratified x.rs\n'))
+        got = problems(root, ('release.yml',))
+        expect('a gate after the publish', (len(got), 'publish' in got[0]), (1, True))
     print('workflow_shape selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 

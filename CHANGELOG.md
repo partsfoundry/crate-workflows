@@ -9,6 +9,7 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- A release refuses an unratified public name before anything is uploaded (#300).
 - `proofs.yml`'s `exact-falsification-patches` defaults to true, so a crate takes the exact check
   from the template revision it pins rather than opting in. A crate whose records have already
   drifted turns red at the revision that reaches it, which is the point: the gate catches the
