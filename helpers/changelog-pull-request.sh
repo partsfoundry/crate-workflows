@@ -238,9 +238,10 @@ open)
 			exit 1
 		fi
 	done
-	# `apply` is the one writer: it folds, trims, checks the prose caps on a copy, writes the
-	# changelog and deletes the fragments it shipped. A tag that already has a heading prints
-	# `done:` and writes nothing, which is not the release marker lagging behind.
+	# `apply` is the one writer: it folds, trims, measures the file it is about to write, moves the
+	# released sections that would take it over the prose cap to CHANGELOG-archive.md, writes both
+	# and deletes the fragments it shipped. A tag that already has a heading prints `done:` and
+	# writes nothing, which is not the release marker lagging behind.
 	if ! folded="$(python3 "$here/changelog_fold.py" apply CHANGELOG.md \
 		"$work/released-changelog.md" "$tag" "$released_on" \
 		--released-fragments "$released_fragments")"; then
@@ -256,6 +257,10 @@ open)
 	git config user.name 'nife-smelter[bot]'
 	git config user.email 'nife-smelter[bot]@users.noreply.github.com'
 	git add -- CHANGELOG.md
+	# The page exists only once a fold has crossed the cap; a fold that fits stages nothing more.
+	if [ -f CHANGELOG-archive.md ]; then
+		git add -- CHANGELOG-archive.md
+	fi
 	if [ -d changelog.d ]; then
 		git add -- changelog.d
 	fi
@@ -265,6 +270,9 @@ open)
 		echo "nothing under Unreleased shipped in $tag; no changelog pull request. An open pull request from changelog-$tag, if any, is left for a person to close."
 		exit 0
 	fi
+	# The word counts `apply` printed, one line: each file's words before and after, and the tags
+	# that moved to the page. It is the line the pull request body quotes.
+	printf '%s\n' "$folded"
 	git commit -q -m "Fold the entries shipped in $tag under its heading"
 	git remote set-url origin "${CHANGELOG_PULL_REQUEST_PUSH_URL:-https://x-access-token:${GH_TOKEN}@github.com/${repository}.git}"
 	git push --force origin "changelog-$tag"
@@ -289,7 +297,7 @@ open)
 	else
 		"$gh" pr create --base main --head "changelog-$tag" \
 			--title "Fold the entries shipped in $tag under its heading" \
-			--body "Automated by \`.github/workflows/release-weekly.yml\`. The entries of \`## Unreleased\` that were in $tag move under \`## $tag\`; later entries stay."
+			--body "Automated by \`.github/workflows/release-weekly.yml\`. The entries of \`## Unreleased\` that were in $tag move under \`## $tag\`; later entries stay. A release that would take \`CHANGELOG.md\` over the word cap moves released history to \`CHANGELOG-archive.md\`, which the top of the file links. $folded"
 	fi
 	;;
 esac

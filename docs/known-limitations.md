@@ -55,3 +55,14 @@
   timezone records that a ruling exists without saying who made it. Requiring `<who>, <where>` is a
   grammar change in `nifeos/record` and this repository does not make it. The same reads hold at
   the merge, where `check / standalone` reports the record and refuses nothing.
+- The census is the crate that the release runner's target compiles, with every feature on and no
+  `cfg(test)` and no `cfg(kani)`. A `pub` item behind `#[cfg(target_arch = ...)]` for another
+  architecture is outside it. A build per target is not in the release path.
+- Every crate that pins the template at or after the release that carries this gate refuses its
+  next publish until its public names carry `ratified` blocks. That is the ruling of 2026-12-15
+  working, not a defect: there is no per-crate switch and no default-off period, and the remedy is
+  to ratify the names the refusal lists and re-dispatch at the same commit. The retrofit is one
+  pull request per crate, in the exposure order the issue records.
+- A feature name, a `[[bin]]` name, a dependency's re-exported path and an item a macro emits into
+  another crate are not in this gate. The first two are ratified in the manifest's review, the
+  third is another crate's contract, and the fourth belongs to that crate's gate.

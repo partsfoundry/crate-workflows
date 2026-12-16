@@ -281,6 +281,36 @@ jobs:
       - name: move the template checkout out of the crate's tree
         run: mv .crate-workflows "$RUNNER_TEMP/crate-workflows"
       - run: rustup toolchain install stable --profile minimal
+      # The record every public name must carry before it can be published: rustdoc JSON is the
+      # census (helpers/name_census_json.py), and every name it lists must read `ratified` in its
+      # own `Name:` block (helpers/name_block.py). The refusal lists every unratified name, not the
+      # first, and exits 1. A crate with `publish = false` prints one line and leaves it green: no
+      # release publishes it. A refusal here in a dry run is still a refusal, and the rehearsal
+      # uploads nothing; `publish` runs the same step before its first cargo command, so a
+      # ratification and a re-dispatch at this commit are the whole remedy.
+      - name: every public name is ratified
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -e
+          published=$(python3 "$RUNNER_TEMP"/crate-workflows/helpers/crate_info.py published "$MANIFEST" || true)
+          if [ "$published" = no ]; then
+            echo "publish = false: no release publishes this crate, so no public name is judged"
+            exit 0
+          fi
+          if [ "$DRY_RUN" = true ]; then
+            echo "==> dry run: a refusal below reports and uploads nothing; publish runs this same gate before its first upload"
+          fi
+          rustup toolchain install nightly --profile minimal
+          names="$RUNNER_TEMP/public-names"
+          python3 "$RUNNER_TEMP"/crate-workflows/helpers/name_census_json.py census \
+            --manifest "$MANIFEST" --target-dir "$RUNNER_TEMP/name-census" --out "$names"
+          crate_dir=$(dirname "$MANIFEST")
+          rs=$(git ls-files -- "$crate_dir" | grep '[.]rs$' || true)
+          # One file per argument is the point; shellcheck wants quoting everywhere otherwise.
+          # shellcheck disable=SC2086
+          python3 "$RUNNER_TEMP"/crate-workflows/helpers/name_block.py check --manifest "$MANIFEST" \
+            --census "$names" --ratified $rs
       # A dependency on a crate of this organization that crates.io does not have yet (a git source
       # with a version) is stood in for by its git commit through a `[patch.crates-io]` file outside
       # the tree; helpers/unpublished_siblings.py says what that still checks and what it cannot.
@@ -349,6 +379,33 @@ jobs:
       - name: move the template checkout out of the crate's tree
         run: mv .crate-workflows "$RUNNER_TEMP/crate-workflows"
       - run: rustup toolchain install stable --profile minimal
+      # The same gate the rehearsal runs, here before the first cargo command that could upload.
+      # A name the census lists without a `ratified` block stops the release with exit 1 and every
+      # such name printed; nothing is uploaded, the tag made by `tag` stands, and a re-dispatch at
+      # this commit after ratification resumes the publish (helpers/existing_tag.py).
+      - name: every public name is ratified
+        env:
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          set -e
+          published=$(python3 "$RUNNER_TEMP"/crate-workflows/helpers/crate_info.py published "$MANIFEST" || true)
+          if [ "$published" = no ]; then
+            echo "publish = false: no release publishes this crate, so no public name is judged"
+            exit 0
+          fi
+          if [ "$DRY_RUN" = true ]; then
+            echo "==> dry run: a refusal below reports and uploads nothing; publish runs this same gate before its first upload"
+          fi
+          rustup toolchain install nightly --profile minimal
+          names="$RUNNER_TEMP/public-names"
+          python3 "$RUNNER_TEMP"/crate-workflows/helpers/name_census_json.py census \
+            --manifest "$MANIFEST" --target-dir "$RUNNER_TEMP/name-census" --out "$names"
+          crate_dir=$(dirname "$MANIFEST")
+          rs=$(git ls-files -- "$crate_dir" | grep '[.]rs$' || true)
+          # One file per argument is the point; shellcheck wants quoting everywhere otherwise.
+          # shellcheck disable=SC2086
+          python3 "$RUNNER_TEMP"/crate-workflows/helpers/name_block.py check --manifest "$MANIFEST" \
+            --census "$names" --ratified $rs
       - name: package builds (cargo publish --dry-run)
         run: cargo publish --manifest-path "$MANIFEST" --dry-run
       # A trusted publisher binds only to a crate that exists, so a crate's first publish uses the

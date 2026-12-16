@@ -28,6 +28,21 @@ date (UTC) it was read, a TOML date. `other-names` lists the words the section u
 crate names but are not crates it compares: a dependency of a compared crate, a feature or a
 function named in passing.
 
+The comparison section is in the crate's README unless a top-level key says where it is:
+
+    comparison-section-file = "docs/how-it-differs.md"
+
+`comparison-section-file` names the page that carries the `How it differs from ...` section, headed
+at either level, `#` or `##`, as a path relative to the crate's directory (the directory holding the
+README and this file). A page that is itself the comparison has no reason to carry a second heading
+above it, so its own title may be the section. It exists
+for the crate whose README splits under a prose cap: the comparison moves whole to a page of its
+own, the README keeps a sentence pointing there, and the check reads the names and versions where
+they now are instead of asking the README to carry them again. Absent, the section is read from
+`README.md`, so a crate that keeps its comparison in its README says nothing about it. A page named
+here that does not exist, or that has no such section, is a finding naming the page and the key:
+the check never falls back to the README.
+
 A project the section compares that is not on crates.io (a driver inside another system, a kernel,
 a system call's manual page) is a `[[project]]`, pinned to its source by git:
 
@@ -51,7 +66,9 @@ find.
 
 # THE CHECK (`check`, in `check / standalone`, offline; every finding fails)
 
-- A README with the section has the file, and a file has the section.
+- A page with the section has the file, and a file has the section in that page: the README, or the
+  page `comparison-section-file` names. A page that the key names and that is not there, or that has
+  no section, fails naming the page and the key, and the check never falls back to the README.
 - The file names at least one source: a `[[crate]]` at the version read, or a `[[project]]` at its
   revision. A section that compares with no crate records the kernel or project it read as a
   `[[project]]`, which is what dates the section and what the weekly run follows; `other-names`
@@ -61,10 +78,12 @@ find.
   workspace, the path from the repository root): a relative link is dead on docs.rs and
   crates.io, which render the README away from the repository, and `main` stays live as the file
   moves on while a tag would name the file as it was. Any ref is accepted, and so is the relative
-  form, which still works on GitHub; an absolute link to anywhere else is refused.
+  form, which still works on GitHub, and so is a link that reaches the file from the page's own
+  directory (`compared-crates.toml` on `docs/how-it-differs.md`); an absolute link to anywhere else
+  is refused.
 - Every `[[crate]]` appears in the section with its version beside its name at least once, as
   `fatfs 0.3.6`, `` `slots` 0.4.0 `` or `` [`x86_64`](https://crates.io/crates/x86_64) 0.15.5 ``.
-  The README therefore says which version each claim describes, and the file says when.
+  The page therefore says which version each claim describes, and the file says when.
 - Every name followed by a version in the section (`name 1.2.3`) is a `[[crate]]` at that same
   version, so a version changed in one place and not the other fails. A plain English word before a
   version (`version 0.68.0`, `is 2.5.0`) is prose, not a citation, unless it is in backticks or a
@@ -150,9 +169,14 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 
 FILE = 'docs/compared-crates.toml'
+# The key that says where the comparison section is, and the page read when it is absent.
+PAGE_KEY = 'comparison-section-file'
+PAGE_DEFAULT = 'README.md'
 # The file as GitHub serves it: https://github.com/<org>/<repo>/blob/<ref>/[<crate dir>/]docs/compared-crates.toml
 BLOB_LINK = re.compile(r'^https://github\.com/[\w.-]+/[\w.-]+/blob/[^/\s]+/(?:[^\s#]+/)?' + re.escape(FILE) + r'$')
 HEADING = 'How it differs from'
+# The heading as a writer may spell it: a page that is itself the comparison heads it at h1.
+HEADING_FORM = f'`# {HEADING} ...` or `## {HEADING} ...`'
 AGENT = 'crate-demand-check'
 API = 'https://crates.io/api/v1/crates/'
 PAUSE_SECONDS = 1.0  # crates.io's crawler policy asks for at most one request a second
@@ -213,7 +237,11 @@ def newer(a, b):
 # ------------------------------------------------------------------------------------- the README
 
 def readme_section(text):
-    """(heading text, [section lines]) for the comparison section, or None. Fenced code is skipped."""
+    """(heading text, [section lines]) for the comparison section, or None. Fenced code is skipped.
+
+    The section heads at either level, `#` or `##`: a page that is itself the comparison has no
+    reason to carry a second heading above it.
+    """
     lines, fence, out, heading = text.split('\n'), None, None, None
     for line in lines:
         mark = re.match(r'\s*(```|~~~)', line)
@@ -222,8 +250,9 @@ def readme_section(text):
         if not fence and re.match(r'#{1,2} ', line):
             if out is not None:
                 break
-            if line.startswith('## ' + HEADING + ' '):
-                heading, out = line[3:].strip(), []
+            head = re.match(r'(#{1,2}) ' + re.escape(HEADING) + ' ', line)
+            if head:
+                heading, out = line[len(head.group(1)) + 1:].strip(), []
                 continue
         if out is not None and not fence and not mark:
             out.append(line)
@@ -336,16 +365,24 @@ def load_project(i, p, today, problems):
 
 
 def load_file(path, today):
-    """(entries {name: (version, date)}, projects {name: {...}}, other-names [..], [problems])."""
+    """(entries, projects, other-names, the page holding the section [None when misnamed], [problems])."""
     problems = []
     try:
         data = tomllib.loads(Path(path).read_text())
     except (OSError, tomllib.TOMLDecodeError) as e:
-        return {}, {}, [], [f'{FILE} does not parse: {e}']
-    extra = set(data) - {'crate', 'project', 'other-names'}
+        return {}, {}, [], PAGE_DEFAULT, [f'{FILE} does not parse: {e}']
+    extra = set(data) - {'crate', 'project', 'other-names', PAGE_KEY}
     if extra:
         problems.append(f'{FILE}: unknown key(s) {", ".join(sorted(extra))}; only [[crate]], '
-                        '[[project]] and other-names belong here')
+                        f'[[project]], other-names and {PAGE_KEY} belong here')
+    page = data.get(PAGE_KEY, PAGE_DEFAULT)
+    if not isinstance(page, str) or not page or page.startswith('/') or '..' in page.split('/') \
+            or not page.endswith('.md'):
+        problems.append(f'{FILE}: {PAGE_KEY} {page!r} is not a path to a Markdown file inside the '
+                        'crate, such as docs/how-it-differs.md')
+        page = None
+    else:
+        page = page[2:] if page.startswith('./') else page
     entries = {}
     crates = data.get('crate', [])
     if not isinstance(crates, list):
@@ -402,7 +439,7 @@ def load_file(path, today):
         problems.append(f'{FILE} names no [[crate]] and no [[project]]; a comparison section dates '
                         'itself by one of them, so record what it read as a [[crate]] at the version '
                         'read or a [[project]] at its revision, or delete the file and the section')
-    return entries, projects, others, problems
+    return entries, projects, others, page, problems
 
 
 def cites_revision(revision, text):
@@ -414,68 +451,93 @@ def cites_revision(revision, text):
 
 
 def check(crate_dir, today, english=None):
-    """[findings] for one crate directory; empty when the README and the file agree."""
+    """[findings] for one crate directory; empty when the comparison and the file agree."""
     english = english if english is not None else load_english()
     crate_dir = Path(crate_dir)
     readme = crate_dir / 'README.md'
     listing = crate_dir / FILE
-    text = readme.read_text() if readme.is_file() else ''
-    section = readme_section(text)
-    if section is None:
-        if listing.exists():
-            return [f'{FILE} exists but the README has no `## {HEADING} ...` section; delete the file '
-                    'or restore the section']
-        return []
-    heading, lines = section
     if not listing.exists():
-        return [f'the README compares this crate with others (`## {heading}`) and {FILE} is missing: '
-                'list each crate it makes claims about with the version read and the date']
-    entries, projects, others, findings = load_file(listing, today)
+        section = readme_section(readme.read_text() if readme.is_file() else '')
+        if section is not None:
+            heading = section[0]
+            return [f'the README compares this crate with others (`## {heading}`) and {FILE} is missing: '
+                    'list each crate it makes claims about with the version read and the date']
+        return []
+    entries, projects, others, page, findings = load_file(listing, today)
+    if page is None:
+        return findings
+    source = crate_dir / page
+    if page != PAGE_DEFAULT and not source.is_file():
+        findings.append(f'{FILE}: {PAGE_KEY} names {page}, which is not in the crate; write that page '
+                        f'with a {HEADING_FORM} heading, or remove the key and keep the section in '
+                        'the README')
+        return findings
+    section = readme_section(source.read_text() if source.is_file() else '')
+    if section is None:
+        if page == PAGE_DEFAULT:
+            findings.append(f'{FILE} exists but the README has no {HEADING_FORM} section; delete the '
+                            'file or restore the section')
+        else:
+            findings.append(f'{FILE}: {PAGE_KEY} names {page}, but that page has no '
+                            f'{HEADING_FORM} section; write the comparison there, or remove the key')
+        return findings
+    heading, lines = section
     links, pairs, candidates, words = read_section(heading, lines, english)
     text = ' '.join(lines)
     pairs = [(n, v, w) for n, v, w in pairs if n in entries or not w]
+    section_name = 'the section' if page == PAGE_DEFAULT else f'the section in {page}'
+    here = os.path.dirname(page)
+
+    def reaches_file(t):
+        """True when a link target is the file, named from the crate root or from the page's directory."""
+        if t == FILE or BLOB_LINK.match(t):
+            return True
+        return bool(here) and not re.match(r'^[A-Za-z][A-Za-z0-9+.-]*:', t) \
+            and os.path.normpath(os.path.join(here, t)) == FILE
+
     targets = [t.split('#', 1)[0].rstrip('/') for t in links]
-    targets = [t for t in targets if t.endswith(FILE)]
+    targets = [t for t in targets if t.endswith(FILE) or reaches_file(t)]
     absolute = f'https://github.com/<org>/<repo>/blob/main/{FILE}'
+    relative = FILE if page == PAGE_DEFAULT else os.path.relpath(FILE, here)
     if not targets:
-        findings.append(f'the section does not link to {FILE}; add a sentence that does, such as '
-                        f'"The versions named here are the ones read, on the dates in [`{FILE}`]({absolute})."')
-    elif not any(t == FILE or BLOB_LINK.match(t) for t in targets):
-        findings.append(f'the section links to {FILE} as {targets[0]}, which is neither the relative '
-                        f'`{FILE}` nor a GitHub blob link; use `{absolute}`, which works on docs.rs and '
+        findings.append(f'{section_name} does not link to {FILE}; add a sentence that does, such as '
+                        f'"The versions named here are the ones read, on the dates in [`{relative}`]({absolute})."')
+    elif not any(reaches_file(t) for t in targets):
+        findings.append(f'{section_name} links to {FILE} as {targets[0]}, which is neither the relative '
+                        f'`{relative}` nor a GitHub blob link; use `{absolute}`, which works on docs.rs and '
                         'crates.io where a relative link is dead')
     seen_pairs = {(n, v) for n, v, _ in pairs}
     for name, (version, _) in sorted(entries.items()):
         if version and (name, version) not in seen_pairs:
-            findings.append(f'{name}: the section never names it with the version read, {version}, as '
+            findings.append(f'{name}: {section_name} never names it with the version read, {version}, as '
                             f'`{name} {version}`')
     for name, version, _ in pairs:
         if name in entries:
             want = entries[name][0]
             if want and version != want:
-                findings.append(f'{name} {version}: the section cites a version other than the one '
+                findings.append(f'{name} {version}: {section_name} cites a version other than the one '
                                 f'{FILE} records as read, {want}')
         elif name in others:
             findings.append(f'{name} {version}: a claim at a version; move {name} from other-names to '
                             'a [[crate]] entry')
         else:
-            findings.append(f'{name} {version}: the section cites a crate {FILE} does not list; add a '
+            findings.append(f'{name} {version}: {section_name} cites a crate {FILE} does not list; add a '
                             '[[crate]] entry')
     for name, p in sorted(projects.items()):
         if not re.search(r'(?<![\w-])' + re.escape(name) + r'(?![\w-])', text):
-            findings.append(f'{name}: listed as a [[project]] but the section never names it')
+            findings.append(f'{name}: listed as a [[project]] but {section_name} never names it')
         elif p['revision'] and not cites_revision(p['revision'], text):
             shown = p['revision'][:7] if COMMIT.match(p['revision']) else p['revision']
-            findings.append(f'{name}: the section never cites the revision read, {shown}; name it '
+            findings.append(f'{name}: {section_name} never cites the revision read, {shown}; name it '
                             'beside the project')
     cited = {n for n, _, _ in pairs}
     for name in sorted(candidates - set(entries) - set(projects) - set(others) - cited):
-        findings.append(f'{name}: the section names it and {FILE} lists it neither as a [[crate]] '
+        findings.append(f'{name}: {section_name} names it and {FILE} lists it neither as a [[crate]] '
                         'or [[project]] nor in other-names')
     present = words | candidates | cited
     for name in sorted(set(entries) | set(others)):
         if name not in present:
-            findings.append(f'{name}: listed in {FILE} but the section no longer names it; delete it')
+            findings.append(f'{name}: listed in {FILE} but {section_name} no longer names it; delete it')
     return findings
 
 
@@ -699,7 +761,7 @@ def weekly(args, fetch=crates_io, api=gh_api, pause=PAUSE_SECONDS, probe=None):
         print(f'==> compared crates: no {FILE}; the README compares with no other crate')
         return 0
     probe = probe or probe_project
-    entries, projects, _, problems = load_file(listing, datetime.datetime.now(datetime.timezone.utc).date())
+    entries, projects, _, _, problems = load_file(listing, datetime.datetime.now(datetime.timezone.utc).date())
     if problems:
         for p in problems:
             print(f'::warning::compared crates: {p}')
@@ -900,6 +962,64 @@ read = 2026-11-08
         good_file, 'neither the relative', 'an absolute link away from GitHub blob')
     one(good_readme.replace(rel, '[`docs/compared-crates.toml`](https://github.com/o/r/raw/main/docs/compared-crates.toml)'),
         good_file, 'neither the relative', 'a raw link')
+    # The comparison on a page of its own: `comparison-section-file` names it and the README is free
+    # to be a crate page. Absent, the README is read as before; misnamed, the page is refused.
+    page_path = 'docs/how-it-differs.md'
+    page_text = '''# How this crate differs
+
+## How it differs from fatfs, slab and slots
+
+fatfs 0.3.6 builds under `no_std` only through `core_io`, and `lamfat` 0.4.3 is its main branch.
+`slab` 0.4.12 has no generations; `slots` 0.4.0 has a `take` and a `try_read`. The stable
+[`x86_64`](https://crates.io/crates/x86_64) 0.15.5 has `VirtAddr`.
+
+The versions named here are the ones read, on the dates in [`docs/compared-crates.toml`](compared-crates.toml).
+'''
+    pointer_readme = '''# demo
+
+## How it differs from other crates
+
+The comparison moved whole to [a page of its own](docs/how-it-differs.md), where each crate is
+named at the version read.
+
+## License
+'''
+    keyed_file = f'{PAGE_KEY} = "{page_path}"\n' + good_file
+
+    def page_run(readme, listing, body=page_text):
+        d = crate(readme, listing)
+        (d / page_path).parent.mkdir(parents=True, exist_ok=True)
+        (d / page_path).write_text(body)
+        return check(d, today, english)
+
+    expect('no key: the README is read, not the page beside it',
+           [f for f in page_run(pointer_readme, good_file)
+            if 'never names it with the version read' in f] != [], True)
+    expect('the key: the page it names carries the comparison under h2',
+           page_run(pointer_readme, keyed_file), [])
+    # A page that is itself the comparison heads it at h1, with no second heading above it.
+    h1_page = page_text.replace('# How this crate differs\n\n', '')
+    expect('the key: the page reads the comparison headed at h1',
+           page_run(pointer_readme, keyed_file, body=h1_page), [])
+    expect('an h1 section ends at the next heading',
+           page_run(pointer_readme, keyed_file,
+                    body=h1_page + '\n## Later\n\n`latercrate` 1.0.0 appears past the section.\n'), [])
+    expect('a page with neither heading is refused, naming the page',
+           [f for f in page_run(pointer_readme, keyed_file, body='# Something else\n\nProse.\n')
+            if page_path in f and HEADING in f] != [], True)
+    expect('the key: the absolute link passes from the page too',
+           page_run(pointer_readme, keyed_file,
+                    body=page_text.replace('](compared-crates.toml)', f']({blob})')), [])
+    gone = page_run(pointer_readme, f'{PAGE_KEY} = "docs/gone.md"\n' + good_file)
+    expect('a page the key names and that is missing is refused, naming the page and the key',
+           (gone != [], [f for f in gone if 'docs/gone.md' in f and PAGE_KEY in f] != []), (True, True))
+    dropped = page_run(pointer_readme, keyed_file, body=page_text.replace('fatfs 0.3.6', 'fatfs'))
+    expect('a crate the file lists and the page drops is refused, naming the page',
+           [f for f in dropped if f.startswith('fatfs: ') and page_path in f
+            and 'never names it with the version read' in f] != [], True)
+    expect('a page outside the crate is refused',
+           [f for f in page_run(pointer_readme, f'{PAGE_KEY} = "/etc/passwd"\n' + good_file)
+            if PAGE_KEY in f and 'Markdown file' in f] != [], True)
     one(good_readme, good_file + '\n[[crate]]\nname = "gone"\nversion = "1.0.0"\nread = 2026-11-01\n',
         'no longer names it', 'an entry the README dropped')
     one(good_readme, good_file.replace('read = 2026-12-01', 'read = 2026-12-02'), 'after today',

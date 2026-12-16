@@ -578,9 +578,9 @@ fi
 [ -f CHANGELOG.md ] || fail "no CHANGELOG"
 echo "ok"
 
-echo "==> acronyms and banned figures (this repository's prose and the sample's doc comments)"
-"$py" helpers/prose_acronyms.py README.md CHANGELOG.md CHANGELOG-v15-and-earlier.md AGENTS.md CONTRIBUTING.md sample/README.md scaffold/*.md scaffold/docs/*.md sample/src/*.rs
-"$py" helpers/prose_figures.py README.md CHANGELOG.md CHANGELOG-v15-and-earlier.md AGENTS.md CONTRIBUTING.md sample/README.md scaffold/*.md scaffold/docs/*.md sample/src/*.rs
+echo "==> acronyms and banned figures (this repository's prose, docs included, and the sample's doc comments)"
+"$py" helpers/prose_acronyms.py README.md CHANGELOG.md CHANGELOG-v15-and-earlier.md AGENTS.md CONTRIBUTING.md docs/*.md sample/README.md scaffold/*.md scaffold/docs/*.md sample/src/*.rs
+"$py" helpers/prose_figures.py README.md CHANGELOG.md CHANGELOG-v15-and-earlier.md AGENTS.md CONTRIBUTING.md docs/*.md sample/README.md scaffold/*.md scaffold/docs/*.md sample/src/*.rs
 echo "ok"
 
 echo "==> README test counts (this repository's READMEs, and a bad and a good README)"
@@ -616,8 +616,11 @@ echo "==> markdown links resolve"
 "$py" helpers/check_links.py
 echo "ok"
 
-echo "==> prose caps (this repository's README and CHANGELOG)"
-"$py" helpers/prose_caps.py README.md CHANGELOG.md
+echo "==> prose caps (this repository's README, CHANGELOG and docs)"
+# This repository's own documents, not only the two at the root: docs/ is the first place a
+# maintainer reads how to adopt the template, and a cap it cannot pay today is a row with its
+# reason in .github/prose-caps-baseline rather than an unread file.
+"$py" helpers/prose_caps.py --baseline .github/prose-caps-baseline README.md CHANGELOG.md docs/*.md
 echo "ok"
 
 echo "==> changelog sections (Unreleased and the newest two releases)"

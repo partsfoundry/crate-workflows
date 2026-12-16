@@ -19,8 +19,16 @@ descending order, and a tie comes in ascending file name compared as bytes.
 
 `fold` is pure: it returns the new changelog text, with the shipped fragments and the released
 `## Unreleased` bullets under the tag's heading, and the shipped names. `apply` is its only writer:
-it folds, trims, checks the prose caps on a temporary copy, writes the changelog, and deletes the
+it folds, trims, measures the file it is about to write, writes the changelog, and deletes the
 shipped fragments. `shipped_left` names a fragment still in the directory.
+
+The prose cap judges the file the fold writes, not the file as it stood before: the released
+sections that would take the file over the cap, or within 10 per cent of it, move, oldest first, to
+`CHANGELOG-archive.md`, a page the fold creates on the first crossing and appends to after that.
+The live file keeps a link to the page at its top, so a reader looking for an old release is told
+where it is (ruled 2026-12-15 UTC, issue 325). A section is never cut to fit, and the cap is never
+raised. The page has no word cap, since a history has none; its sentences are judged as the live
+file's are, and a finding names the file it is in.
 
 `changelog.d` is a provisional name, as `AGENTS.md` asks beside a minted name, and its manual is
 `changelog.d/README.md`, the one `*.md` file there that is not a fragment.
@@ -44,6 +52,14 @@ POINTER = 'Changes for the next release are in changelog.d/.'
 DIRECTORY = 'changelog.d'
 MANUAL = 'README.md'
 SLUG_MAX = 40
+ARCHIVE = 'CHANGELOG-archive.md'
+ARCHIVE_TITLE = '# Changelog: released history'
+ARCHIVE_INTRO = (
+    'Dates are UTC. [CHANGELOG.md](CHANGELOG.md) holds `## Unreleased` and the releases that fit '
+    'the word cap; a release that would put the file over it moves here.')
+LINK = f'Released history is in [{ARCHIVE}]({ARCHIVE}).'
+LINK_SHAPE = re.compile('^' + re.escape(LINK) + '$')
+RELEASE = re.compile(r'^## (v\d+)(?:\s|$)')
 NUMBERED = re.compile(r'^([1-9]\d{0,5})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md$')
 PLUS = re.compile(r'^\+([a-z0-9]+(?:-[a-z0-9]+)*)\.md$')
 
@@ -167,6 +183,97 @@ def shipped_left(dir, names):
     return [name for name in names if name in present]
 
 
+def words(text):
+    """The prose word count `prose_caps` reads in `text`, the number the cap judges."""
+    return sum(prose_caps.prose(text))
+
+
+def fits(text):
+    """True when `text` clears the cap and the 10 per cent margin the near-cap rule holds it to."""
+    return words(text) * 10 < prose_caps.DEFAULTS['words'] * 9
+
+
+def parts(text):
+    """(header lines, [section]): the lines above the first `## ` heading, and each section whole.
+
+    A section is a `## ` heading and every line to the next one, with the blank lines that closed
+    it dropped, so `join_text` puts back the one blank line two sections share.
+    """
+    lines = text.split('\n')
+    starts = [index for index, line in enumerate(lines) if line.startswith('## ')]
+    if not starts:
+        return lines, []
+    blocks = []
+    for index, start in enumerate(starts):
+        end = starts[index + 1] if index + 1 < len(starts) else len(lines)
+        blocks.append('\n'.join(lines[start:end]).strip('\n'))
+    return lines[:starts[0]], blocks
+
+
+def join_text(header, blocks):
+    """The document `header` lines and `blocks` make, one blank line between sections."""
+    head = '\n'.join(header).rstrip('\n')
+    return head + ''.join('\n\n' + block for block in blocks) + '\n'
+
+
+def release_number(block):
+    """The tag a section's heading names, or None for `## Unreleased` and any other heading."""
+    match = RELEASE.match(block.split('\n', 1)[0])
+    return match.group(1) if match else None
+
+
+def linked(header):
+    """The header with one archive link as its first paragraph, the line a reader looks for.
+
+    A file that already carries the line keeps one, and a line left behind by a page since removed
+    is replaced rather than repeated.
+    """
+    lines = [line for line in header if not LINK_SHAPE.match(line)]
+    tidy = []
+    for line in lines:
+        if line == '' and tidy and tidy[-1] == '':
+            continue
+        tidy.append(line)
+    while tidy and tidy[-1] == '':
+        tidy.pop()
+    if len(tidy) >= 2 and tidy[0].startswith('# ') and tidy[1] == '':
+        return [tidy[0], '', LINK, ''] + tidy[2:]
+    return tidy + ['', LINK]
+
+
+def place_history(text, archive_text):
+    """(live, archive, moved): `text` with the released sections it cannot hold moved out.
+
+    The cap judges the file the fold writes, so the oldest released section moves to the archive
+    while the file is over the cap or within 10 per cent of it, and stops as soon as it fits: a
+    changelog that fits keeps every section, and a huge release leaves `## Unreleased` alone on a
+    page that links the rest. `archive_text` is the page as it stands, None when there is none, and
+    `moved` is the tags moved, newest first, so a caller knows whether it must write the page. A
+    text that moves nothing and links no page comes back byte for byte.
+    """
+    header, blocks = parts(text)
+
+    def rest(dropped):
+        return [block for index, block in enumerate(blocks) if index not in dropped]
+
+    held = [index for index, block in enumerate(blocks) if release_number(block)]
+    moved = []
+    while held and not fits(join_text(linked(header), rest(moved))):
+        index = min(held, key=lambda i: int(release_number(blocks[i])[1:]))
+        held.remove(index)
+        moved.append(index)
+    if not moved and archive_text is None:
+        return text, None, []
+    moved.sort(key=lambda i: int(release_number(blocks[i])[1:]), reverse=True)
+    page = None
+    if moved:
+        page = join_text([ARCHIVE_TITLE, '', ARCHIVE_INTRO],
+                         [blocks[index] for index in moved]
+                         + (parts(archive_text)[1] if archive_text is not None else []))
+    return (join_text(linked(header), rest(set(moved))), page,
+            [release_number(blocks[index]) for index in moved])
+
+
 def fold(changelog, released_changelog, released_fragments, current_fragments, tag, date,
          trim_to=2):
     """(text, names): the changelog with the release's fragments and bullets under a new heading.
@@ -204,7 +311,7 @@ def fold(changelog, released_changelog, released_fragments, current_fragments, t
 
 
 def apply(changelog_path, released_changelog_path, released_fragments, current_fragments, tag,
-          date, trim_to=2):
+          date, trim_to=2, archive_path=None):
     """0 with the changelog written, or 1 with one line naming what refused.
 
     The steps run in this order, and the first three write nothing. A changelog that already
@@ -213,8 +320,11 @@ def apply(changelog_path, released_changelog_path, released_fragments, current_f
     `current_fragments` returns 1 naming it, because a hand deletion or a conflict resolution has
     removed a whole entry. A name in both whose bytes differ returns 1 naming it, because shipping
     it would release new text under the old entry and deleting it would drop the change. `fold` and
-    `keep` build the text, a temporary copy beside the changelog is judged by `prose_caps.check`,
-    the changelog is written, the shipped names are deleted, and `shipped_left` is read again.
+    `keep` build the text, `place_history` moves the released sections the file cannot hold to
+    `archive_path` (`CHANGELOG-archive.md` beside the changelog by default), the file the fold
+    writes is judged by `prose_caps.check` and the page by its sentences alone, the changelog and
+    the page are written, the shipped names are deleted, and `shipped_left` is read again. A
+    finding names the file it is in, and `folded <tag>:` prints each file's words before and after.
     """
     current_path = Path(changelog_path)
     changelog = current_path.read_text(encoding='utf-8')
@@ -243,19 +353,37 @@ def apply(changelog_path, released_changelog_path, released_fragments, current_f
     new_text, names = fold(changelog, released, released_fragments, current_fragments, tag, date,
                            trim_to)
     new_text = keep(new_text, trim_to)
-    with tempfile.NamedTemporaryFile('w', dir=str(current_path.parent), delete=False,
-                                     encoding='utf-8', suffix='.md') as probe:
-        probe.write(new_text)
-        probe_path = probe.name
-    try:
-        _, found = prose_caps.check(probe_path, prose_caps.DEFAULTS)
-    finally:
-        os.unlink(probe_path)
+    page_path = Path(archive_path) if archive_path else current_path.parent / ARCHIVE
+    page_before = page_path.read_text(encoding='utf-8') if page_path.exists() else None
+    live_text, page_text, moved = place_history(new_text, page_before)
+    before = (words(changelog), words(page_before) if page_before is not None else 0)
+    after = (words(live_text), words(page_text) if page_text is not None else before[1])
+    found = []
+    # The live file is the document the word cap judges; the page is a history, judged on its
+    # sentences alone. Each finding carries the file it is in, so a writer opens one file.
+    for path, body, limits in ((changelog_path, live_text, prose_caps.DEFAULTS),
+                               (page_path, page_text, dict(prose_caps.DEFAULTS, words=0))):
+        if body is None:
+            continue
+        with tempfile.NamedTemporaryFile('w', dir=str(current_path.parent), delete=False,
+                                         encoding='utf-8', suffix='.md') as probe:
+            probe.write(body)
+            probe_path = probe.name
+        try:
+            _, page_found = prose_caps.check(probe_path, limits)
+        finally:
+            os.unlink(probe_path)
+        found.extend(f'{path}: {finding}' for finding in page_found)
     if found:
         for finding in found:
-            print(f'{changelog_path}: {finding}', file=sys.stderr)
+            print(finding, file=sys.stderr)
         return 1
-    current_path.write_text(new_text, encoding='utf-8')
+    current_path.write_text(live_text, encoding='utf-8')
+    if moved:
+        page_path.write_text(page_text, encoding='utf-8')
+    print(f'folded {tag}: {current_path.name} {before[0]} -> {after[0]} words; '
+          f'{page_path.name} {before[1]} -> {after[1]} words, moved {len(moved)}'
+          f'{"" if not moved else " (" + ", ".join(moved) + ")"}')
     for name in names:
         try:
             (directory / name).unlink()
@@ -615,6 +743,94 @@ def selftest():
         expect('18 a missing released name stops apply', (code, '272-alpha.md' in printed),
                (1, True))
         expect('18 nothing is written', eighteen_changelog.read_text(encoding='utf-8'), before)
+
+        # 19. fits: a release whose file stays clear of the cap moves nothing, creates no page and
+        # carries no link, so a short changelog is the file it always was.
+        def section(tag, count):
+            return f'## {tag} (2026-12-14)\n\n- ' + ' '.join(['A short entry sentence.'] * count)
+
+        nineteen_path, nineteen_changelog, nineteen_dir = tree(root, 'nineteen')
+        write(nineteen_dir, '272-alpha.md', '- ' + ' '.join(['A short entry sentence.'] * 25))
+        nineteen_pairs = read(str(nineteen_dir))
+        changelog(nineteen_changelog,
+                  '# C\n\nIntro.\n\n## Unreleased\n\nNothing yet.\n\n' + section('v25', 50) + '\n')
+        code = apply(str(nineteen_changelog), str(nineteen_changelog), nineteen_pairs,
+                     nineteen_pairs, 'v26', '2026-12-15')
+        folded = nineteen_changelog.read_text(encoding='utf-8')
+        expect('19 fits: apply writes', code, 0)
+        expect('19 fits: no page is written', (nineteen_path / ARCHIVE).exists(), False)
+        expect('19 fits: no link line', (LINK in folded, '## v25' in folded), (False, True))
+        expect('19 fits: the file is judged and passes',
+               prose_caps.check(nineteen_changelog, prose_caps.DEFAULTS)[1], [])
+
+        # 20. crosses by archiving: the file it would write is over the cap, so the oldest released
+        # section moves to a page that already holds one, the section that fits stays, and the live
+        # file links the page and passes the cap.
+        twenty_path, twenty_changelog, twenty_dir = tree(root, 'twenty')
+        write(twenty_dir, '272-alpha.md', '- ' + ' '.join(['A short entry sentence.'] * 600))
+        twenty_pairs = read(str(twenty_dir))
+        (twenty_path / ARCHIVE).write_text(
+            ARCHIVE_TITLE + '\n\n' + ARCHIVE_INTRO + '\n\n' + section('v23', 50) + '\n',
+            encoding='utf-8')
+        changelog(twenty_changelog,
+                  '# C\n\nIntro.\n\n## Unreleased\n\nNothing yet.\n\n' + section('v25', 50)
+                  + '\n\n' + section('v24', 50) + '\n')
+        code = apply(str(twenty_changelog), str(twenty_changelog), twenty_pairs, twenty_pairs,
+                     'v26', '2026-12-15', trim_to=3)
+        folded = twenty_changelog.read_text(encoding='utf-8')
+        page = (twenty_path / ARCHIVE).read_text(encoding='utf-8')
+        expect('20 crosses by archiving: apply writes', code, 0)
+        expect('20 crosses by archiving: the oldest section leaves the live file',
+               ('## v24' in folded, '## v25' in folded, '## v26' in folded),
+               (False, True, True))
+        expect('20 crosses by archiving: the link is at the top',
+               folded.split('\n')[2], LINK)
+        expect('20 crosses by archiving: the page takes the moved section above the one it held',
+               (page.index('## v24') < page.index('## v23'), '## v24' in page), (True, True))
+        expect('20 crosses by archiving: the live file passes the cap',
+               prose_caps.check(twenty_changelog, prose_caps.DEFAULTS)[1], [])
+
+        # 21. archive missing: the live file already carries the link and the page is gone, so the
+        # fold writes the page it links to rather than a link to nothing, one link line only.
+        twenty_one_path, twenty_one_changelog, twenty_one_dir = tree(root, 'twenty-one')
+        write(twenty_one_dir, '272-alpha.md', '- ' + ' '.join(['A short entry sentence.'] * 800))
+        twenty_one_pairs = read(str(twenty_one_dir))
+        changelog(twenty_one_changelog,
+                  '# C\n\n' + LINK + '\n\nIntro.\n\n## Unreleased\n\nNothing yet.\n\n'
+                  + section('v25', 50) + '\n')
+        expect('21 archive missing: the page is not there', (twenty_one_path / ARCHIVE).exists(),
+               False)
+        code = apply(str(twenty_one_changelog), str(twenty_one_changelog), twenty_one_pairs,
+                     twenty_one_pairs, 'v26', '2026-12-15')
+        folded = twenty_one_changelog.read_text(encoding='utf-8')
+        page = (twenty_one_path / ARCHIVE).read_text(encoding='utf-8')
+        expect('21 archive missing: apply writes', code, 0)
+        expect('21 archive missing: the page is created',
+               (page.startswith(ARCHIVE_TITLE), '## v26' in page, '## v25' in page),
+               (True, True, True))
+        expect('21 archive missing: the live file keeps one link line', folded.count(LINK), 1)
+        expect('21 archive missing: the live file passes the cap',
+               prose_caps.check(twenty_one_changelog, prose_caps.DEFAULTS)[1], [])
+
+        # 22. A finding names the file it is in: the release text is long enough to move to the
+        # page, and its one long sentence is found there, so the writer is sent to the page and
+        # nothing is written.
+        twenty_two_path, twenty_two_changelog, twenty_two_dir = tree(root, 'twenty-two')
+        write(twenty_two_dir, '272-alpha.md',
+              '- ' + ' '.join(['A short entry sentence.'] * 700) + ' ' + ' '.join(['word'] * 45)
+              + '.')
+        twenty_two_pairs = read(str(twenty_two_dir))
+        changelog(twenty_two_changelog,
+                  '# C\n\nIntro.\n\n## Unreleased\n\nNothing yet.\n\n' + section('v25', 50) + '\n')
+        before = twenty_two_changelog.read_text(encoding='utf-8')
+        code, printed = captured(apply, str(twenty_two_changelog), str(twenty_two_changelog),
+                                 twenty_two_pairs, twenty_two_pairs, 'v26', '2026-12-15')
+        expect('22 the finding names the page', (code, f'{twenty_two_path / ARCHIVE}: longest'
+                                                    in printed), (1, True))
+        expect('22 the finding does not name the live file',
+               f'{twenty_two_changelog}: ' in printed, False)
+        expect('22 nothing is written', twenty_two_changelog.read_text(encoding='utf-8'), before)
+        expect('22 no page is written', (twenty_two_path / ARCHIVE).exists(), False)
 
     print('changelog_fragments selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1

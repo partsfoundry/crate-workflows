@@ -86,6 +86,55 @@ jobs:
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
+  # The release path's own refusal, on a real rustdoc artifact. The fixture crate is fully
+  # ratified, so the gate passes it; one block removed from one file must turn the same command
+  # red with exit 1 and name that one name, and restoring the block must make it green again.
+  release-names:
+    name: selftest (a publish refuses an unratified name)
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly --profile minimal
+      - name: the gate passes a fully ratified crate and refuses exactly one missing block
+        run: |
+          set -e
+          cd fixtures/release-names
+          helpers=../../helpers
+          names="$RUNNER_TEMP/public-names"
+          python3 "$helpers/name_census_json.py" census --manifest Cargo.toml \
+            --target-dir "$RUNNER_TEMP/name-census" --out "$names"
+          rs=$(git ls-files -- . | grep '[.]rs$')
+          # shellcheck disable=SC2086
+          python3 "$helpers/name_block.py" check --manifest Cargo.toml --census "$names" --ratified $rs
+          sed -i '/#300, second/d' src/lib.rs
+          set +e
+          # shellcheck disable=SC2086
+          python3 "$helpers/name_block.py" check --manifest Cargo.toml --census "$names" \
+            --ratified $rs >"$RUNNER_TEMP/refusal" 2>&1
+          code=$?
+          set -e
+          cat "$RUNNER_TEMP/refusal"
+          [ "$code" = 1 ] || { echo "the gate exited $code, wanted 1"; exit 1; }
+          grep -q 'second_name' "$RUNNER_TEMP/refusal" ||
+            { echo "the refusal does not name the unratified name"; exit 1; }
+          grep -q '1 unratified' "$RUNNER_TEMP/refusal" ||
+            { echo "the refusal does not count one unratified name"; exit 1; }
+          git checkout -- src/lib.rs
+          # shellcheck disable=SC2086
+          python3 "$helpers/name_block.py" check --manifest Cargo.toml --census "$names" --ratified $rs
+          echo "==> the gate refused exactly the name whose block was removed, and passed once restored"
+      - name: budget
+        if: always()
+        run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
   check:
     name: selftest (check)
     needs: lint
