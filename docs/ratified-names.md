@@ -122,7 +122,7 @@ refuses no merge.
 
 ## The census is rustdoc JSON
 
-`cargo +nightly rustdoc --lib --all-features --target-dir DIR -- -Zunstable-options --output-format
+`cargo +nightly rustdoc --lib --all-features --target-dir <dir> -- -Zunstable-options --output-format
 json` writes one document, and `helpers/name_census_json.py` walks it. The artifact is the only
 reader of visibility: a private module's item, a `pub(crate)` item and a `#[doc(hidden)]` item are
 absent, and the walk adds no second lexer. It lists every client-nameable name, not only top-level

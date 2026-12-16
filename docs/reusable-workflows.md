@@ -20,7 +20,12 @@
 Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
 `targets` (space-separated bare-metal targets, default none), `toolchain`
 (`stable`), `coverage-floor` (85). `check.yml` takes `exclude-features` (all-features clippy skips them; default none), `mutation-diff-test-tool` (`cargo`), `mutation-diff-mutants-per-shard` (32), `mutation-diff-most-shards` (8) and `allow-unpublished` for
-fixture crates with `publish = false`. `proofs.yml` takes `kani-args`, `kani-shards` (1), `loom-max-preemptions`, `harnesses-per-shard` (3), `exact-falsification-patches` (true: a patch with no `Region:` line that applies at an offset or with fuzz fails; a crate whose records are not yet regenerated sets `exact-falsification-patches: false` in its own caller's `with:` block as a temporary exemption, and deletes that line once its records are regenerated with `git diff`).
+fixture crates with `publish = false`. `proofs.yml` takes `kani-args`, `kani-shards` (1),
+`loom-max-preemptions`, `harnesses-per-shard` (3) and `exact-falsification-patches` (true). With
+`true`, a patch with no `Region:` line that applies at an offset or with fuzz fails. A crate whose
+records are not yet regenerated sets `exact-falsification-patches: false` in its own caller's
+`with:` block as a temporary exemption, and deletes that line once its records are regenerated with
+`git diff`.
 `weekly.yml` takes `caller-checks` (settings drift, stranger, the compared-crates issue; off in the selftest). `mutation.yml` takes `mutants-per-shard` (200), `max-parallel` (2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (default false), `seconds-per-target` (default 300) and `total-seconds` (default
 1,200). `release.yml` takes `version` (required, e.g. `0.1.0`) and `dry-run`
 (default true).
