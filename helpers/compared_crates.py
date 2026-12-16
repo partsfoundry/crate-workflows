@@ -32,8 +32,10 @@ The comparison section is in the crate's README unless a top-level key says wher
 
     comparison-section-file = "docs/how-it-differs.md"
 
-`comparison-section-file` names the page that carries the `## How it differs from ...` section, as a
-path relative to the crate's directory (the directory holding the README and this file). It exists
+`comparison-section-file` names the page that carries the `How it differs from ...` section, headed
+at either level, `#` or `##`, as a path relative to the crate's directory (the directory holding the
+README and this file). A page that is itself the comparison has no reason to carry a second heading
+above it, so its own title may be the section. It exists
 for the crate whose README splits under a prose cap: the comparison moves whole to a page of its
 own, the README keeps a sentence pointing there, and the check reads the names and versions where
 they now are instead of asking the README to carry them again. Absent, the section is read from
@@ -173,6 +175,8 @@ PAGE_DEFAULT = 'README.md'
 # The file as GitHub serves it: https://github.com/<org>/<repo>/blob/<ref>/[<crate dir>/]docs/compared-crates.toml
 BLOB_LINK = re.compile(r'^https://github\.com/[\w.-]+/[\w.-]+/blob/[^/\s]+/(?:[^\s#]+/)?' + re.escape(FILE) + r'$')
 HEADING = 'How it differs from'
+# The heading as a writer may spell it: a page that is itself the comparison heads it at h1.
+HEADING_FORM = f'`# {HEADING} ...` or `## {HEADING} ...`'
 AGENT = 'crate-demand-check'
 API = 'https://crates.io/api/v1/crates/'
 PAUSE_SECONDS = 1.0  # crates.io's crawler policy asks for at most one request a second
@@ -233,7 +237,11 @@ def newer(a, b):
 # ------------------------------------------------------------------------------------- the README
 
 def readme_section(text):
-    """(heading text, [section lines]) for the comparison section, or None. Fenced code is skipped."""
+    """(heading text, [section lines]) for the comparison section, or None. Fenced code is skipped.
+
+    The section heads at either level, `#` or `##`: a page that is itself the comparison has no
+    reason to carry a second heading above it.
+    """
     lines, fence, out, heading = text.split('\n'), None, None, None
     for line in lines:
         mark = re.match(r'\s*(```|~~~)', line)
@@ -242,8 +250,9 @@ def readme_section(text):
         if not fence and re.match(r'#{1,2} ', line):
             if out is not None:
                 break
-            if line.startswith('## ' + HEADING + ' '):
-                heading, out = line[3:].strip(), []
+            head = re.match(r'(#{1,2}) ' + re.escape(HEADING) + ' ', line)
+            if head:
+                heading, out = line[len(head.group(1)) + 1:].strip(), []
                 continue
         if out is not None and not fence and not mark:
             out.append(line)
@@ -460,17 +469,17 @@ def check(crate_dir, today, english=None):
     source = crate_dir / page
     if page != PAGE_DEFAULT and not source.is_file():
         findings.append(f'{FILE}: {PAGE_KEY} names {page}, which is not in the crate; write that page '
-                        f'with a `## {HEADING} ...` section, or remove the key and keep the section in '
+                        f'with a {HEADING_FORM} heading, or remove the key and keep the section in '
                         'the README')
         return findings
     section = readme_section(source.read_text() if source.is_file() else '')
     if section is None:
         if page == PAGE_DEFAULT:
-            findings.append(f'{FILE} exists but the README has no `## {HEADING} ...` section; delete the '
+            findings.append(f'{FILE} exists but the README has no {HEADING_FORM} section; delete the '
                             'file or restore the section')
         else:
             findings.append(f'{FILE}: {PAGE_KEY} names {page}, but that page has no '
-                            f'`## {HEADING} ...` section; write the comparison there, or remove the key')
+                            f'{HEADING_FORM} section; write the comparison there, or remove the key')
         return findings
     heading, lines = section
     links, pairs, candidates, words = read_section(heading, lines, english)
@@ -986,7 +995,18 @@ named at the version read.
     expect('no key: the README is read, not the page beside it',
            [f for f in page_run(pointer_readme, good_file)
             if 'never names it with the version read' in f] != [], True)
-    expect('the key: the page it names carries the comparison', page_run(pointer_readme, keyed_file), [])
+    expect('the key: the page it names carries the comparison under h2',
+           page_run(pointer_readme, keyed_file), [])
+    # A page that is itself the comparison heads it at h1, with no second heading above it.
+    h1_page = page_text.replace('# How this crate differs\n\n', '')
+    expect('the key: the page reads the comparison headed at h1',
+           page_run(pointer_readme, keyed_file, body=h1_page), [])
+    expect('an h1 section ends at the next heading',
+           page_run(pointer_readme, keyed_file,
+                    body=h1_page + '\n## Later\n\n`latercrate` 1.0.0 appears past the section.\n'), [])
+    expect('a page with neither heading is refused, naming the page',
+           [f for f in page_run(pointer_readme, keyed_file, body='# Something else\n\nProse.\n')
+            if page_path in f and HEADING in f] != [], True)
     expect('the key: the absolute link passes from the page too',
            page_run(pointer_readme, keyed_file,
                     body=page_text.replace('](compared-crates.toml)', f']({blob})')), [])
