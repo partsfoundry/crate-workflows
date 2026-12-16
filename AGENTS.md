@@ -42,12 +42,13 @@ form, unless `helpers/prose_acronyms.toml` allows it; keep that allowlist short.
 there needs a plain replacement, which the failure prints. Both read doc comments through
 `helpers/prose_text.py`. `helpers/readme_test_counts.py` refuses a README sentence that states a count of tests and says to state the test command instead; its exemptions, each with a reason, are in `helpers/readme_test_counts.toml`. A new gate of this kind gets a selftest with a bad and a good fixture.
 
-A crate carries `Name:` provenance blocks: one in its `lib.rs` crate docs, the `crate` kind, and one
-at any public item whose state differs from the crate's. The grammar is nifeos's, in
-`design/naming/provenance.md` of `nifeos/record`: a state of `ratified`, `provisional`, `refused` or
-`unrecorded`, and on `ratified` the date, as `Name: ratified 2026-12-15 (UTC).` with no citation
-field. Git holds a name's history; it cannot hold a name's ratification state, which is what
-`helpers/name_block.py` reads and what the publish gate refuses an unratified public name on.
+A crate carries a `Name:` block at its own name in its crate root docs (the `crate` kind, or `program`
+in `src/main.rs`) and at every public interface name it publishes, in the grammar of
+`design/naming/provenance.md` in `nifeos/record`: a state of `provisional`, `unrecorded`, `recorded`
+or `ratified`, and on `ratified` the date, as `Name: ratified 2026-12-15 (UTC).` with no citation
+field. A release publishes `ratified` names only; the publish gate refuses any public name whose
+block is missing or does not read `ratified`, and `check / standalone` reports such names without
+refusing the merge.
 `standalone.py` accepts the block form. The naming rules still hold after a crate moves: `check / standalone` runs
 `helpers/spelled_out.py`, `unit_symbols.py`, `access_widths.py`, `register_names.py`,
 `british_spelling.py`, `service_model.py`, `contract_names.py` and `question_shape.py` over every
