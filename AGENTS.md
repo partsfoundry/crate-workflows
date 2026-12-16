@@ -88,10 +88,12 @@ skips that one judgment. A change to the row changes `scaffold/README-crate.md`,
 `sample/README.md` and the helper's header together.
 
 A README's `## How it differs from` section names each crate it compares at the version read, and
-`docs/compared-crates.toml` records that version and the date; `helpers/compared_crates.py` holds
-the two together in `check / standalone` (a finding fails) and asks crates.io weekly in
-`weekly / compared crates`, which keeps one issue per crate. A word that trips the check in plain
-prose joins `PROSE_WORDS` there only when no crate the README could mean goes by it.
+`docs/compared-crates.toml` records that version and the date; a crate whose comparison lives on
+another page names that page in `comparison-section-file` in that file, and absent the key the
+README is read. `helpers/compared_crates.py` holds the two together in `check / standalone` (a
+finding fails) and asks crates.io weekly in `weekly / compared crates`, which keeps one issue per
+crate. A word that trips the check in plain prose joins `PROSE_WORDS` there only when no crate the
+README could mean goes by it.
 
 Three README reports run beside it, also never a failure: `helpers/readme_acronyms.py` (an acronym
 used before the README or the crate root's doc comment defines it), `helpers/inflated_wording.py`
