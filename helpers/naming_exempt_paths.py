@@ -5,8 +5,8 @@
     python3 naming_exempt_paths.py --selftest
 
 The naming step of `check / standalone` hands every `.rs` file of the crate to the naming checks
-(spelled_out, unit_symbols, register_names, british_spelling, service_model, contract_names and
-question_shape), and every tracked file to service_model's prose pass. A repository that carries
+(spelled_out, unit_symbols, access_widths, register_names, british_spelling, service_model,
+contract_names and question_shape), and every tracked file to service_model's prose pass. A repository that carries
 another project's code, such as a fork that sends its fixes upstream, keeps that project's names:
 renaming them here would make every fix unmergeable upstream. It lists those paths in
 `.github/naming-exempt-paths`, one entry per line, `<path> <reason>`, where the path is a file or a
