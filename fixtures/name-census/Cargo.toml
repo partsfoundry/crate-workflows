@@ -1,0 +1,11 @@
+[package]
+name = "name_census_fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false            # a fixture for the census selftest, never released
+
+[features]
+default = []
+extra = []                 # the live case builds with --all-features, so the gated item is present
+
+[workspace]
