@@ -30,6 +30,6 @@ jobs:
       dry-run: ${{ inputs.dry-run }}
       publish: ${{ inputs.publish }}
     secrets:
-      NIFE_SMELTER_APP_ID: ${{ secrets.NIFE_SMELTER_APP_ID }}
-      NIFE_SMELTER_PRIVATE_KEY: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
+      SMELTER_APP_ID: ${{ secrets.SMELTER_APP_ID }}
+      SMELTER_PRIVATE_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
       CRATES_IO_FIRST_PUBLISH_TOKEN: ${{ secrets.CRATES_IO_FIRST_PUBLISH_TOKEN }}

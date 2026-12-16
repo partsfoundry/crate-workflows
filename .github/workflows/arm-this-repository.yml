@@ -19,5 +19,5 @@ jobs:
       # release-weekly.yml changes only the changelog; a Kani bump (.kani-version) is not ours to arm.
       bot-paths: CHANGELOG.md
     secrets:
-      NIFE_SMELTER_APP_ID: ${{ secrets.NIFE_SMELTER_APP_ID }}
-      NIFE_SMELTER_PRIVATE_KEY: ${{ secrets.NIFE_SMELTER_PRIVATE_KEY }}
+      SMELTER_APP_ID: ${{ secrets.SMELTER_APP_ID }}
+      SMELTER_PRIVATE_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
