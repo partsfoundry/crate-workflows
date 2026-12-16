@@ -92,7 +92,7 @@ Wednesday `.github/workflows/kani-bump.yml` compares it with the newest release 
 when that is newer, opens or updates a single pull request that changes only that file. This
 repository's own `selftest (proofs)` run is the verification, and the default is to merge. A crate
 repository receives the new Kani at its next weekly pin bump. The job authenticates
-as nife-smelter (`NIFE_SMELTER_APP_ID`, `NIFE_SMELTER_PRIVATE_KEY`, with contents and pull requests
+as nife-smelter (`SMELTER_APP_ID`, `SMELTER_PRIVATE_KEY`, with contents and pull requests
 write here) and fails naming the secret when one is missing.
 
 ## Repository configuration

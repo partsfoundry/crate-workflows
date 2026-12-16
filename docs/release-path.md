@@ -41,8 +41,15 @@ other actor. Two organization secrets, visible to every crate repository, feed i
 
 | secret | holds |
 |---|---|
-| `NIFE_SMELTER_APP_ID` | the nife-smelter app's ID |
-| `NIFE_SMELTER_PRIVATE_KEY` | a private key generated for the app (the whole Privacy-Enhanced Mail (PEM) file) |
+| `SMELTER_APP_ID` | the release app's ID |
+| `SMELTER_PRIVATE_KEY` | a private key generated for the app (the whole Privacy-Enhanced Mail (PEM) file) |
+
+The names carry no organization on purpose: each organization's store holds its own value under the
+same name, so `nifeos` keeps the `nife-smelter` app's ID there and `partsfoundry` keeps the other
+one's, and one workflow text reads either (`partsfoundry/crate-workflows#174`). Both are
+organization secrets, and neither may be defined at repository level: a repository secret of either
+name shadows the organization one silently, and the run then fails with a permission error that
+names nothing.
 
 The caller passes both (`scaffold/caller-workflows/release.yml` does). If either is missing the
 job fails naming it; it never falls back to `github.token`. The app must also be installed on the
