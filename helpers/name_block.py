@@ -4,15 +4,17 @@
 Name: provisional, minted 2026-12-15 (UTC) by lane/300-ratified-names.
 
     python3 name_block.py check --manifest Cargo.toml [--summary FILE] FILE...
+    python3 name_block.py check --manifest Cargo.toml --census NAMES --ratified FILE...
     python3 name_block.py list  --manifest Cargo.toml --census NAMES
     python3 name_block.py --selftest
 
 **Why this file exists.** A published name is a contract, so a release must read the record that
 says the name was ruled (`partsfoundry/crate-workflows#300`). The record is not a table and not a
 new format: it is the `Name:` block that `nifeos/record:design/naming/provenance.md` already
-defines, written in the doc comment of the thing it names. This module reads that block. It holds
-no census of the public surface (that is a rustdoc JSON reader, a later part) and it refuses
-nothing: `check` reports and exits 0 on every finding.
+defines, written in the doc comment of the thing it names. This module reads that block, and the
+release path's refusing mode joins it to the census `name_census_json.py` writes: every name that
+file lists must carry a `ratified` block before anything is uploaded. `check` alone reports and
+exits 0 on every finding; `check --census NAMES --ratified` is the one mode that refuses.
 
 **The grammar is nifeos's, unchanged**, and this module matches the shapes that
 `nifeos/nife:helpers/name_provenance.py` accepts rather than inventing any:
@@ -575,8 +577,12 @@ def item_block(text, file, line, path):
                  f'the census and the source disagree.')
 
 
-def list_states(manifest, census):
-    """Print `<file>:<line> <kind> <path> <state>`, the crate's own name first; exit 0."""
+def read_rows(manifest, census):
+    """`(crate, rows)` from a census the release may judge, or `Broken` naming the bad call.
+
+    The crate's own name is the first row. A census with no row at all is a broken build, and so
+    is one whose first row is another crate; both refuse.
+    """
     crate = crate_of(manifest)
     rows = read_census(census)
     if not rows:
@@ -585,18 +591,28 @@ def list_states(manifest, census):
     if rows[0]['path'] != crate['name']:
         raise Broken(f'`{crate["name"]}` is not in the census; the census is stale or belongs to '
                      f'another crate.')
+    return crate, rows
+
+
+def row_block(row, census, cache):
+    """`(header line, block)` for one census row, or None when the name carries no block."""
+    if row['file'] not in cache:
+        cache[row['file']] = read_text(row['file'])
+    text = cache[row['file']]
+    if row['kind'] in ('crate', 'program'):
+        return first_block(text, '//!')
+    if row['kind'] == 'item':
+        return item_block(text, row['file'], row['line'], row['path'])
+    raise Broken(f'the census at {census} names kind `{row["kind"]}` for {row["path"]}, '
+                 f'and this reader knows `crate`, `program` and `item`.')
+
+
+def list_states(manifest, census):
+    """Print `<file>:<line> <kind> <path> <state>`, the crate's own name first; exit 0."""
+    _crate, rows = read_rows(manifest, census)
     cache = {}
     for row in rows:
-        if row['file'] not in cache:
-            cache[row['file']] = read_text(row['file'])
-        text = cache[row['file']]
-        if row['kind'] in ('crate', 'program'):
-            found = first_block(text, '//!')
-        elif row['kind'] == 'item':
-            found = item_block(text, row['file'], row['line'], row['path'])
-        else:
-            raise Broken(f'the census at {census} names kind `{row["kind"]}` for {row["path"]}, '
-                         f'and this reader knows `crate`, `program` and `item`.')
+        found = row_block(row, census, cache)
         state = '-'
         if found:
             read_state, date, problem = classify(found[1])
@@ -607,6 +623,93 @@ def list_states(manifest, census):
             else:
                 state = read_state
         print(f'{row["file"]}:{row["line"]} {row["kind"]} {row["path"]} {state}')
+    return 0
+
+
+# ---- the publish refusal: every name in the census must read `ratified` ----------------------------
+
+_PROBLEM_PHRASE = {
+    NO_STATUS: 'it does not open with one of the four states',
+    NO_DATE: '`ratified` with no date',
+    NO_CALENDAR: '`ratified` on a day the calendar does not have',
+    NO_FUTURE: '`ratified` with a date after this run',
+    NO_CITATION: '`recorded` with no citation',
+}
+
+
+def absent_finding(row):
+    """The two lines for a census name whose item carries no block at all."""
+    where = f'{row["file"]}:{row["line"]}'
+    if row['kind'] in ('crate', 'program'):
+        return (f'{LABEL}: {where} `{row["path"]}` is the crate\'s own name and its `//!` header '
+                f'carries no Name: block.',
+                f'{LABEL}: add the block as the last paragraph of the crate docs:\n'
+                f'    //! Name: ratified <YYYY-MM-DD> (<who>, <where>).')
+    return (f'{LABEL}: {where} `{row["path"]}` is published by this release and carries no Name: '
+            f'block.',
+            f'{LABEL}: its block is a paragraph of its doc comment, after the prose:\n'
+            f'    /// Name: ratified <YYYY-MM-DD> (<who>, <where>).')
+
+
+def non_ratified_finding(row, line, state):
+    """The two lines for a block whose state is not `ratified`."""
+    where = f'{row["file"]}:{line}'
+    if state == 'provisional':
+        return (f'{LABEL}: {where} `{row["path"]}` is Name: provisional, so this release may not '
+                f'publish it.',
+                f'{LABEL}: ratify it and write `Name: ratified <YYYY-MM-DD> (<who>, <where>).`, '
+                f'or take the item out of this release.')
+    return (f'{LABEL}: {where} `{row["path"]}` is Name: {state}, and a release publishes '
+            f'`ratified` names only.',
+            f'{LABEL}: write `Name: ratified <YYYY-MM-DD> (<who>, <where>).` once the name is '
+            f'ruled.')
+
+
+def broken_finding(row, line, problem, date):
+    """The two lines for a block the parse cannot read, naming the item as well as the reason."""
+    where = f'{row["file"]}:{line}'
+    _first, second = state_finding(row['file'], line, problem, '', date)
+    return (f'{LABEL}: {where} `{row["path"]}` has a Name: block the parse cannot read: '
+            f'{_PROBLEM_PHRASE[problem]}.', second)
+
+
+def ratified_mode(manifest, census, files):
+    """Refuse a release while any name in the census lacks a `ratified` block; exit 1 and list all.
+
+    Every unratified name is printed, not the first: the remedy is a batch of blocks, and a run
+    that showed one name would need one dispatch per name. Exit 2 is a call that cannot be read,
+    which is not a finding and never a pass.
+    """
+    if not files:
+        raise Broken(f'no .rs file was passed for {manifest}, so nothing was judged; the step\'s '
+                     f'file list is broken.')
+    crate, rows = read_rows(manifest, census)
+    if len(rows) < 2:
+        raise Broken(f'the census at {census} holds no public surface beyond the crate\'s own '
+                     f'name, so nothing was judged; the rustdoc build or its output path is '
+                     f'broken.')
+    cache = {}
+    findings = []
+    for row in rows:
+        found = row_block(row, census, cache)
+        if found is None:
+            findings.append(absent_finding(row))
+            continue
+        state, date, problem = classify(found[1])
+        if problem:
+            findings.append(broken_finding(row, found[0], problem, date))
+        elif state != 'ratified':
+            findings.append(non_ratified_finding(row, found[0], state))
+    if findings:
+        for first, second in findings:
+            print(first)
+            print(second)
+        count = len(findings)
+        print(f'{LABEL}: {len(rows)} public names, {count} unratified; this release publishes '
+              f'none of them.')
+        print(f'{LABEL}: ratify each block above and dispatch the release again at this commit.')
+        return 1
+    print(f'{LABEL}: {len(rows)} public names, every one ratified.')
     return 0
 
 
@@ -783,6 +886,64 @@ def selftest():
          ['no doc run attaches to it'],
          extra=[('NAMES', names + 'src/lib.rs:3\titem\tfixture_crate::missing\n')])
 
+    # The publish refusal: every census name must carry a ratified block. The first case is the
+    # fully ratified crate the release must let through; the rest are the ways it refuses.
+    blocked = ('//! Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'   # 1
+               '//!\n'                                                       # 2
+               '//! A fixture crate.\n'                                      # 3
+               '\n'                                                          # 4
+               '/// First.\n'                                                # 5
+               '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'    # 6
+               'pub fn first() -> u8 {\n'                                    # 7
+               '    1\n'                                                     # 8
+               '}\n'                                                         # 9
+               '\n'                                                         # 10
+               '/// Second.\n'                                              # 11
+               '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\n'    # 12
+               'pub fn second() -> u8 {\n'                                   # 13
+               '    2\n'                                                    # 14
+               '}\n')                                                        # 15
+    blocked_names = ('src/lib.rs:1\tcrate\tfixture_crate\n'
+                     'src/lib.rs:7\titem\tfixture_crate::first\n'
+                     'src/lib.rs:13\titem\tfixture_crate::second\n')
+    short_names = blocked_names.replace('src/lib.rs:13', 'src/lib.rs:12')
+    refuse = ['check', '--manifest', 'Cargo.toml', '--census', 'NAMES', '--ratified', 'src/lib.rs']
+    case('every name ratified', {'src/lib.rs': blocked}, refuse, 0,
+         ['3 public names, every one ratified.'], extra=[('NAMES', blocked_names)])
+    case('a single unratified name', {'src/lib.rs': blocked.replace(
+              '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\npub fn second',
+              'pub fn second')}, refuse, 1,
+         ['`fixture_crate::second` is published by this release and carries no Name: block',
+          '3 public names, 1 unratified', 'dispatch the release again at this commit'],
+         absent=['`fixture_crate::first`'], extra=[('NAMES', short_names)])
+    case('a provisional name', {'src/lib.rs': blocked.replace(
+              '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\npub fn second',
+              '/// Name: provisional, minted 2026-12-15 (UTC) by a lane.\npub fn second')},
+         refuse, 1, ['`fixture_crate::second` is Name: provisional',
+                     'may not publish it'], extra=[('NAMES', blocked_names)])
+    case('a recorded name', {'src/lib.rs': blocked.replace(
+              '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\npub fn second',
+              '/// Name: recorded (milestone 96). The tree argues it.\npub fn second')},
+         refuse, 1, ['publishes `ratified` names only'], extra=[('NAMES', blocked_names)])
+    case('a block the parse cannot read', {'src/lib.rs': blocked.replace(
+              '/// Name: ratified 2026-12-15 (calef, fixture_crate#1).\npub fn second',
+              '/// Name: ratified (calef, fixture_crate#1).\npub fn second')},
+         refuse, 1, ['`fixture_crate::second` has a Name: block the parse cannot read',
+                     'with no date'], extra=[('NAMES', blocked_names)])
+    # A rustdoc artifact the build never wrote, and a census that names no public surface. Both
+    # are exit 2: a call that cannot be read is never a pass.
+    case('a missing rustdoc artifact', {'src/lib.rs': blocked},
+         ['check', '--manifest', 'Cargo.toml', '--census', 'ABSENT', '--ratified',
+          'src/lib.rs'], 2, ['cannot be read', 'nothing was judged'])
+    case('a census with no name', {'src/lib.rs': blocked}, refuse, 2,
+         ['holds no name', 'nothing was judged'], extra=[('NAMES', '\n')])
+    case('a census with no public surface', {'src/lib.rs': blocked}, refuse, 2,
+         ['holds no public surface beyond the crate\'s own name', 'nothing was judged'],
+         extra=[('NAMES', 'src/lib.rs:1\tcrate\tfixture_crate\n')])
+    case('no file list in the refusing mode', {'src/lib.rs': blocked},
+         ['check', '--manifest', 'Cargo.toml', '--census', 'NAMES', '--ratified'], 2,
+         ['no .rs file was passed', 'nothing was judged'], extra=[('NAMES', blocked_names)])
+
     if ok:
         print(f'{LABEL}: selftest ok')
         return 0
@@ -795,9 +956,12 @@ def main(argv):
         description='Read the `Name:` provenance block the naming grammar puts at a name.')
     parser.add_argument('--selftest', action='store_true', help='run the cases in this file')
     modes = parser.add_subparsers(dest='mode')
-    reporting = modes.add_parser('check', help='report every block in a crate and exit 0')
+    reporting = modes.add_parser('check', help='report every block in a crate, or refuse a publish')
     reporting.add_argument('--manifest', required=True, help="the crate's Cargo.toml")
     reporting.add_argument('--summary', help='a Markdown file to append the report to')
+    reporting.add_argument('--census', help='a NAMES file, for --ratified')
+    reporting.add_argument('--ratified', action='store_true',
+                           help='refuse a release while a name in the census is not ratified')
     reporting.add_argument('files', nargs='*', help="the crate's .rs files")
     listing = modes.add_parser('list', help='print each name in a census file with its state')
     listing.add_argument('--manifest', required=True, help="the crate's Cargo.toml")
@@ -807,6 +971,11 @@ def main(argv):
         return selftest()
     try:
         if args.mode == 'check':
+            if args.ratified:
+                if not args.census:
+                    raise Broken('`--ratified` reads the census the build wrote and was given no '
+                                 '`--census NAMES`.')
+                return ratified_mode(args.manifest, args.census, args.files)
             return check(args.manifest, args.files, args.summary)
         if args.mode == 'list':
             return list_states(args.manifest, args.census)

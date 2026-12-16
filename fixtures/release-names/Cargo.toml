@@ -1,0 +1,7 @@
+[package]
+name = "release_names_fixture"
+version = "0.1.0"
+edition = "2024"
+publish = false            # a fixture for the release's name gate, never released
+
+[workspace]

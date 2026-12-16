@@ -14,6 +14,14 @@ no tag is moved or deleted (`helpers/existing_tag.py`).
 through trusted publishing. `dry-run` defaults to true, so a rehearsal publishes nothing and needs
 no approval. With `publish=false` a real run tags and stops.
 
+`rehearse` and `publish` both run the public-name gate before their first cargo command: the crate's
+rustdoc JSON is the census (`helpers/name_census_json.py`), and every name it lists must carry a
+`ratified` `Name:` block, or the step prints every unratified name and exits 1
+(`helpers/name_block.py --ratified`). No switch enables it. A dry run refuses the same way and
+uploads nothing; a real publish that refuses leaves its tag, and a re-dispatch at the same commit
+after the blocks are ratified resumes it. [ratified-names.md](ratified-names.md) holds the record
+and the refusal.
+
 crates.io binds a trusted publisher only to a crate that already exists, so a crate's first publish
 uses a token instead. `helpers/publish_mode.py` picks the door by whether the crate is on crates.io:
 absent means the `crates-io` environment secret `CRATES_IO_FIRST_PUBLISH_TOKEN`. Its name is
