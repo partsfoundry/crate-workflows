@@ -16,9 +16,10 @@
 # - SHA pinning: the same grep nife runs. A floating `uses:` is a supply-chain hole in every caller
 #   at once.
 # - workflow shape: reusable workflows declare permissions; the lag check is the first job where a
-#   stale pin should fail (helpers/workflow_shape.py); the budget lint holds the clock steps
-#   (helpers/job_budget.py lint); and every caller grants each permission its called workflow names
-#   (helpers/caller_permissions.py), which is how a release caller gets actions: write.
+#   stale pin should fail; the swallow rule refuses continue-on-error on a reusable-workflow job
+#   and a tee pipeline without pipefail (helpers/workflow_shape.py); the budget lint holds the clock
+#   steps (helpers/job_budget.py lint); and every caller grants each permission its called workflow
+#   names (helpers/caller_permissions.py), which is how a release caller gets actions: write.
 # - prose: em-dashes and the banned words nife's style refuses; a template that teaches by example
 #   keeps the style.
 # - actionlint: lints every file in .github/workflows and the caller templates in
@@ -462,6 +463,8 @@ echo "ok"
 
 echo "==> workflow shape and budgets"
 "$py" helpers/workflow_shape.py
+# The swallow rule binds callers too: the scaffold's own are the source every crate copies.
+"$py" helpers/workflow_shape.py --callers scaffold/caller-workflows --callers scaffold-workspace
 # A caller grants every permission its called workflow names. The release gate dispatches
 # mutation.yml and waits for it, so a release caller without actions: write fails at the first
 # release it cuts, in every caller at once; the check reads the workflow, so a new permission
