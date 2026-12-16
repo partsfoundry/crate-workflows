@@ -1,8 +1,8 @@
 # The words the naming checks refuse in a Rust name, each with the word that replaces it.
 #
-# Read by helpers/spelled_out.py, helpers/unit_symbols.py and helpers/access_widths.py, whose
-# headers are the manual. A key is one component of a name: names split at `_`, at digits and at
-# CamelCase boundaries, and compare
+# Read by helpers/spelled_out.py, helpers/unit_symbols.py, helpers/access_widths.py and
+# helpers/ordinals.py, whose headers are the manual. A key is one component of a name: names split
+# at `_`, at digits and at CamelCase boundaries, and compare
 # in lowercase, so `rx` here refuses `rx_ring`, `RxRing` and `RX_RING` alike. A value is what the
 # failure message tells the author to write instead.
 #
@@ -77,6 +77,23 @@ dword = "double_word"
 # not `option` abbreviated.
 [spelled_out_before]
 opt = ["in", "out"]
+
+# Ordinal names. Read by helpers/ordinals.py, whose header is the manual. No name tells a position
+# or an instance apart by ordinal: `first` and `last` stay only as a range or sequence boundary,
+# and an ordinal past `first` names nothing.
+[position_nouns]
+# The nouns that name a position in an ordered group: `first_word`, `last_register`.
+words = ["word", "register", "argument", "parameter", "result", "field", "operand"]
+# The width compounds count as position nouns too: `first_dword` is refused, and so is
+# `first_double_word`. A compound matches as consecutive components, so `double word`,
+# `double_word` and `DoubleWord` are the same entry.
+compounds = ["dword", "double_word", "double word"]
+
+[ordinals]
+# Every ordinal past `first`. `first` itself stays only as a boundary (read above).
+words = ["second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+         "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth",
+         "seventeenth", "eighteenth", "nineteenth", "twentieth"]
 
 # Words refused everywhere but in the name of a test or a proof harness (`#[test]`,
 # `#[kani::proof]`), a sentence that only its own file reads: the id rule spells `id` in every name

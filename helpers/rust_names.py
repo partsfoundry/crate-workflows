@@ -4,9 +4,9 @@
     python3 rust_names.py FILE...      # every definition, path:line: kind name
     python3 rust_names.py --selftest
 
-helpers/spelled_out.py, unit_symbols.py, access_widths.py, service_model.py, contract_names.py,
-question_shape.py and british_spelling.py import this. It needs only the files it is given and
-helpers/naming_words.toml
+helpers/spelled_out.py, unit_symbols.py, access_widths.py, ordinals.py, service_model.py,
+contract_names.py, question_shape.py and british_spelling.py import this. It needs only the files
+it is given and helpers/naming_words.toml
 beside it, so it runs in any repository.
 
 **What a definition is.** A name the crate itself chooses: an item (`fn`, `const`, `static`,
