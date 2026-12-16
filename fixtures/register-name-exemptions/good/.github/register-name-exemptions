@@ -1,0 +1,2 @@
+# Fixture: the ruling made this location constant a location, not a register.
+src/lib.rs ROOT_PORT_CONFIGURATION_OFFSET PCE-11 ruled it the location of the root port's type 1 header, not a register
