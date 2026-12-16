@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Every caller grants each permission its called workflow names by name.
+
+    python3 caller_permissions.py [--workflows-dir .github/workflows]
+                                  [--callers DIR ...] [--workflow NAME ...] [--selftest]
+
+A called workflow's job asks for a permission by name: a job holds exactly what its `permissions:`
+grants, narrowed by the calling job's grant. A calling job that grants less than the called job
+asks for fails the caller's whole run at startup, before any step runs. The failure is deferred:
+nothing notices until a release is cut, and then every caller of the same stub fails at once.
+
+So the reusable workflow is the authority. This reads each job's `permissions:` and the
+top-level block from the reusable workflow, then requires the calling job to grant at least that
+level. A caller that grants `contents: read` where the workflow asks `contents: write` is a
+finding, and so is one that names the permission nowhere.
+
+The scaffold callers are the source a crate repository copies, so they are checked here by
+default. A crate repository can run the same command against its own `.github/workflows`.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+LEVEL = {'none': 0, 'read': 1, 'write': 2}
+
+# The workflows a caller must grant enough for. A new permission in release.yml needs no change
+# here or anywhere else: the requirement is read from the workflow itself.
+CHECKED = ('release.yml',)
+
+# The caller shapes the scaffold ships. Both are copied into a crate repository, one crate or
+# several, so both must grant what the called workflow asks.
+CALLERS = ('scaffold/caller-workflows', 'scaffold-workspace')
+
+
+def indent_of(line):
+    return len(line) - len(line.lstrip(' '))
+
+
+def mapping(lines, start, indent):
+    """The `key: value` pairs of the mapping that follows lines[start], at indent + 2."""
+    out = {}
+    i = start + 1
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped or stripped.startswith('#'):
+            i += 1
+            continue
+        if indent_of(line) <= indent:
+            break
+        m = re.match(r'^\s*([A-Za-z0-9_-]+):\s*(\S+)\s*$', line)
+        if m and indent_of(line) == indent + 2:
+            out[m.group(1)] = m.group(2).strip('"\'')
+        i += 1
+    return out
+
+
+def normalize(value):
+    """A permissions mapping as {name: level}; `write-all` grants every name at write."""
+    if isinstance(value, str):
+        if value == 'write-all':
+            return {'*': 'write'}
+        if value == 'read-all':
+            return {'*': 'read'}
+        if value in ('{}', ''):
+            return {}
+        return {}
+    return {k: v for k, v in value.items() if v in LEVEL}
+
+
+def block_after(lines, key, indent):
+    """(found, value): the `permissions:` at indent, as written or as a bare word."""
+    for i, line in enumerate(lines):
+        if indent_of(line) != indent:
+            continue
+        m = re.match(r'^\s*' + key + r':\s*(.*)$', line)
+        if not m:
+            continue
+        rest = m.group(1).strip()
+        if rest:
+            return True, rest
+        return True, mapping(lines, i, indent)
+    return False, None
+
+
+def jobs(text):
+    """[{'name', 'uses', 'permissions'}] in file order, from the top-level `jobs:` block."""
+    lines = text.splitlines()
+    out, inside, current = [], False, None
+    for i, line in enumerate(lines):
+        if re.match(r'^jobs:\s*$', line):
+            inside = True
+            continue
+        if not inside:
+            continue
+        if re.match(r'^\S', line) and not line.startswith('#'):
+            break
+        m = re.match(r'^  ([A-Za-z0-9_-]+):\s*$', line)
+        if m:
+            current = {'name': m.group(1), 'uses': None, 'permissions': None}
+            out.append(current)
+            continue
+        if current is None:
+            continue
+        if indent_of(line) != 4:
+            continue
+        mu = re.match(r'^    uses:\s*(.+?)\s*$', line)
+        if mu:
+            current['uses'] = mu.group(1).strip().strip('"\'')
+            continue
+        mp = re.match(r'^    permissions:\s*(.*)$', line)
+        if mp:
+            rest = mp.group(1).strip()
+            current['permissions'] = normalize(rest) if rest else normalize(mapping(lines, i, 4))
+    return out
+
+
+def parse(text):
+    lines = text.splitlines()
+    found, value = block_after(lines, 'permissions', 0)
+    return {'top': normalize(value) if found else None, 'jobs': jobs(text)}
+
+
+def required(text):
+    """{permission: level} every job of this reusable workflow asks for."""
+    parsed = parse(text)
+    out = {}
+    for grant in [parsed['top']] + [j['permissions'] for j in parsed['jobs']]:
+        for name, level in (grant or {}).items():
+            if LEVEL.get(level, 0) >= LEVEL.get(out.get(name, 'none'), 0):
+                out[name] = level
+    return out
+
+
+def workflow_of(uses, checked):
+    """The checked workflow name a `uses:` line calls, or None."""
+    for name in checked:
+        if re.search(r'/\.github/workflows/' + re.escape(name) + r'@', uses or ''):
+            return name
+    return None
+
+
+def granted(caller, job):
+    found = job['permissions'] if job['permissions'] is not None else caller['top']
+    return normalize(found) if found is not None else {}
+
+
+def check(callers, workflows_dir, checked=CHECKED):
+    """Findings for every caller job that grants less than its called workflow asks for."""
+    root = Path(workflows_dir)
+    needs = {}
+    for name in checked:
+        path = root / name
+        if not path.is_file():
+            needs[name] = None
+            continue
+        needs[name] = required(path.read_text())
+
+    findings = []
+    for directory in callers:
+        for path in sorted(Path(directory).glob('*.yml')):
+            text = path.read_text()
+            caller = parse(text)
+            for job in caller['jobs']:
+                name = workflow_of(job['uses'], checked)
+                if name is None:
+                    continue
+                need = needs[name]
+                if need is None:
+                    findings.append(f'{path}: {job["name"]!r} calls {name}, which is missing')
+                    continue
+                grant = granted(caller, job)
+                for permission, level in sorted(need.items()):
+                    got = grant.get(permission, grant.get('*'))
+                    if got is None or LEVEL[got] < LEVEL[level]:
+                        findings.append(
+                            f'{path}: the {job["name"]!r} job grants '
+                            f'{permission}: {got or "nothing"}, but {name} asks for '
+                            f'{permission}: {level}')
+    return findings
+
+
+def selftest():
+    import tempfile
+
+    ok = True
+
+    def expect(label, got, want):
+        nonlocal ok
+        if got != want:
+            ok = False
+            print(f'FAIL {label}: got {got!r} want {want!r}', file=sys.stderr)
+
+    def write(root, name, text):
+        (root / name).write_text(text)
+
+    workflow = ('on:\n  workflow_call:\npermissions:\n  contents: read\njobs:\n'
+                '  gate:\n    permissions:\n      contents: read\n      actions: write\n'
+                '  publish:\n    permissions:\n      contents: read\n      id-token: write\n')
+    uses = 'partsfoundry/crate-workflows/.github/workflows/release.yml@' + '0' * 40
+    good = ('name: release\non:\n  workflow_dispatch:\npermissions:\n  contents: read\n'
+            'jobs:\n  release:\n    permissions:\n      contents: read\n      actions: write\n'
+            '      id-token: write\n    uses: ' + uses + '\n')
+    bad = good.replace('      actions: write\n', '')
+    readonly = good.replace('actions: write', 'actions: read')
+    file_level = ('name: release\non:\n  workflow_dispatch:\npermissions:\n  contents: read\n'
+                  '  actions: write\n  id-token: write\njobs:\n  release:\n    uses: '
+                  + uses + '\n')
+    other = ('name: check\non:\n  workflow_call:\npermissions: {}\njobs:\n'
+             '  release:\n    uses: partsfoundry/crate-workflows/.github/workflows/check.yml@'
+             + '0' * 40 + '\n')
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        wf = root / 'workflows'
+        callers = root / 'callers'
+        wf.mkdir()
+        callers.mkdir()
+        write(wf, 'release.yml', workflow)
+        write(callers, 'good.yml', good)
+        write(callers, 'bad.yml', bad)
+        write(callers, 'readonly.yml', readonly)
+        write(callers, 'file-level.yml', file_level)
+        write(callers, 'other.yml', other)
+
+        found = check((str(callers),), wf)
+        expect('the bare caller and the read grant are the only findings', len(found), 2)
+        got = [f for f in found if 'bad.yml' in f]
+        expect('a caller that omits the permission fails', len(got), 1)
+        expect('the finding names the file', 'bad.yml' in got[0], True)
+        expect('the finding names the permission', 'actions: write' in got[0], True)
+        got = [f for f in found if 'readonly.yml' in f]
+        expect('a read grant does not satisfy write', len(got), 1)
+        expect('a caller that grants every permission passes',
+               [f for f in found if 'good.yml' in f], [])
+        expect('a file-level grant counts',
+               [f for f in found if 'file-level.yml' in f], [])
+        expect('a workflow not being checked is ignored',
+               [f for f in found if 'other.yml' in f], [])
+
+        # The requirement is read from the workflow, not written into this file: remove
+        # actions: write there and the same caller passes.
+        write(wf, 'release.yml', workflow.replace('      actions: write\n', ''))
+        expect('the requirement comes from the workflow',
+               [f for f in check((str(callers),), wf) if 'bad.yml' in f], [])
+
+    print('caller_permissions selftest: %s' % ('ok' if ok else 'FAILED'))
+    return 0 if ok else 1
+
+
+def main(argv):
+    args = argv[1:]
+    if '--selftest' in args:
+        return selftest()
+    callers = []
+    checked = []
+    workflows_dir = '.github/workflows'
+    i = 0
+    while i < len(args):
+        if args[i] == '--workflows-dir':
+            workflows_dir = args[i + 1]
+            i += 2
+        elif args[i] == '--callers':
+            callers.append(args[i + 1])
+            i += 2
+        elif args[i] == '--workflow':
+            checked.append(args[i + 1])
+            i += 2
+        else:
+            print(f'caller_permissions: unknown argument {args[i]!r}', file=sys.stderr)
+            return 2
+    findings = check(tuple(callers) or CALLERS, workflows_dir, tuple(checked) or CHECKED)
+    for finding in findings:
+        print(f'caller_permissions: {finding}', file=sys.stderr)
+    return 1 if findings else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))
