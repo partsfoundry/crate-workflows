@@ -1,0 +1,123 @@
+## Adopting this template from another organization
+
+This page works the whole path through for an organization called `example` and a crate repository
+called `example/example_thing`. The values it shows are the ones to change. The rules are in
+[the README](../README.md#adopting-this-template), and [the canary runbook](cross-organization-canary.md)
+applies them to a real repository.
+
+### The template block
+
+The shipped `template` block in `settings/repository-settings.json` reads:
+
+```json
+"template": {
+  "organization": "partsfoundry",
+  "repository": "partsfoundry/crate-workflows",
+  "repositories_elsewhere": ["nifeos/moho_abi"]
+}
+```
+
+`organization` names the organization the template serves. `repository` names the repository whose
+workflows callers pin. `repositories_elsewhere` lists the exact `owner/name` repositories in another
+organization that count as ours. The adopter leaves the block unchanged. The runtime repository
+owner is what makes `example`'s repositories ours: a repository is ours when its owner is the
+organization being judged, when it is `template.repository`, or when it is listed there.
+
+### The owners entry
+
+Add one entry to the `owners` table in `settings/repository-settings.json` in this repository:
+
+```json
+{
+  "owners": {
+    "example": {
+      "team": { "org": "example", "slug": "crate-maintainers", "permission": "maintain" },
+      "app": { "slug": "example-smelter" },
+      "environment": { "reviewers": ["example-maintainer"] },
+      "rulesets": [
+        {
+          "name": "tags: only the release workflow makes one",
+          "bypass_actors": [
+            { "actor_id": 1234567, "actor_type": "Integration", "bypass_mode": "always" }
+          ]
+        }
+      ]
+    }
+  }
+}
+```
+
+`1234567` is a stand-in. `gh api /apps/example-smelter --jq .id` prints the numeric ID to put there.
+`example-maintainer` is the GitHub login of the person who approves a publish in the `crates-io`
+environment. Only the `owners` entry is added. The shared labels, features, merging, security,
+Actions, and the `crates-io` environment name and wait timer stay as they are. `app.permission`
+stays `write`.
+
+### The App and the secrets
+
+Create the App `example-smelter` in `example`. It needs contents write, pull requests write and
+workflows write, and it is installed on `example/example_thing`. Read its numeric ID with
+`gh api /apps/example-smelter --jq .id`.
+
+| secret | scope | what it holds |
+|---|---|---|
+| `SMELTER_APP_ID` | organization | the App's numeric ID |
+| `SMELTER_PRIVATE_KEY` | organization | the App's whole Privacy-Enhanced Mail (PEM) private key |
+| `SETTINGS_TOKEN` | organization or repository | a fine-grained personal access token (PAT) with repository Administration read-only and Contents read and write, for `settings-drift`, because `GITHUB_TOKEN` cannot carry Administration |
+| `CRATES_IO_FIRST_PUBLISH_TOKEN` | the `crates-io` environment | a crate's first publish only, with the `publish-new` and `change-owners` scopes, for one day |
+
+A crate absent from crates.io takes the first-publish token. A crate already there uses OpenID
+Connect (OIDC) trusted publishing instead. A crate with `publish = false` needs no token. Never
+define `SMELTER_APP_ID` or `SMELTER_PRIVATE_KEY` at repository level: a secret of either name
+shadows the organization one silently. The release path is in
+[the release path](release-path.md).
+
+### The pin
+
+Each caller pins this template by a full 40-hex commit SHA with the release tag in a trailing
+comment:
+
+```yaml
+uses: partsfoundry/crate-workflows/.github/workflows/check.yml@<40-hex SHA> # v<N>
+```
+
+`git rev-parse v<N>^{commit}` in a checkout of this repository prints the SHA. Fill a copied
+scaffold with:
+
+```sh
+python3 helpers/scaffold_fill.py --name example_thing --pins <SHA> --tag v<N> .
+```
+
+After the copy, make three edits. `CODEOWNERS` names `@example/crate-maintainers`. `deny.toml`
+sets `github = ["example"]`. `README.md` comes from `scaffold/README-crate.md`, with `partsfoundry`
+replaced by `example` and every placeholder filled. The copy and the placeholders are described in
+[the scaffold](../scaffold/README.md).
+
+### Apply and check
+
+Run these from a Linux checkout of this repository, with `gh` authenticated. Run the first before
+the first push:
+
+```sh
+script/apply-settings example/example_thing --cargo-toml <path to Cargo.toml>
+script/check-settings example/example_thing
+```
+
+The first push must wait for `apply-settings`, because the Actions allowlist rejects a run that
+arrives before it. `--cargo-toml` reads a local manifest, since a new repository has no default
+branch yet. The check ends with:
+
+```text
+==> check-settings: example/example_thing matches the template
+```
+
+### The notice
+
+The template still names `partsfoundry` in `template.organization`, so every job that judges an
+`example` repository prints one informational notice:
+
+```text
+this repository is owned by example, and template.organization names partsfoundry: judging for example
+```
+
+The notice is informational, and the job judges the repository as `example`.
