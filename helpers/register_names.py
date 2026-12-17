@@ -44,7 +44,8 @@ repository root, the exact item name, and why the name stays. `#` starts a comme
 blank line is skipped. An entry with no reason exits 2; an entry that matches no refused name in
 the files judged fails, so it cannot outlive the code it was written for. It exempts this check's
 findings for that one item, and every other naming check still reads the file. `--exemptions PATH`
-reads another file; a missing file exempts nothing.
+reads another file; a missing file exempts nothing, and the verdict line says which it was:
+`exemptions none at <path>` or `exemptions <N> entries from <path>`.
 
 Rules 1, 2 and 5 have no kept form: an offset, a mask and a register constant are renamed, unless
 an entry in `.github/register-name-exemptions` accepts one exact name. Rules 3 and 4 take the kept
@@ -247,6 +248,16 @@ def stale_entries(entries, used, path):
     return out
 
 
+def exemptions_state(path, entries):
+    """How the exemptions file was read: absent, or how many entries it holds.
+
+    The path is the one the caller passed, so an adopter can see which file was read.
+    """
+    if not path or not os.path.isfile(path):
+        return f'exemptions none at {path}'
+    return f'exemptions {len(entries)} entries from {path}'
+
+
 def run(argv):
     import argparse
     parser = argparse.ArgumentParser(prog='register_names.py')
@@ -266,6 +277,7 @@ def run(argv):
         for error in errors:
             print(f'register_names: {error}', file=sys.stderr)
         return 2
+    state = exemptions_state(args.exemptions, entries)
     bad = []
     used = set()
     judged = 0
@@ -283,10 +295,11 @@ def run(argv):
         print(line, file=sys.stdout if args.report else sys.stderr)
     if args.report or len(bad) <= rust_names.CEILING:
         print(f'register_names: {judged} names judged, {len(bad)} refused '
-              f'(ceiling {rust_names.CEILING})')
+              f'(ceiling {rust_names.CEILING}; {state})')
         return 1 if stale else 0
     print(f'\nregister_names: {len(bad)} names break the register naming rules, over the ceiling '
           f'of {rust_names.CEILING}.', file=sys.stderr)
+    print(f'register_names: {state}', file=sys.stderr)
     return 1
 
 
@@ -345,6 +358,7 @@ pub fn count(len: usize) -> usize { let size = len; size }
     failed += selftest_size_named_opcode(words)
     failed += selftest_vocabulary(words)
     failed += selftest_exemptions(words)
+    failed += selftest_exemptions_state(words)
     if failed:
         return 1
     print('register_names selftest: ok')
@@ -550,6 +564,55 @@ pub const OTHER_OFFSET: usize = 0x1004;
         if not exemptions_file.load(str(path), ('path', 'name'))[1]:
             failed += 1
             print('register_names selftest: an entry with no reason must fail', file=sys.stderr)
+    return failed
+
+
+def selftest_exemptions_state(words):
+    """The verdict says whether an exemptions file was read, and how many entries it holds."""
+    import contextlib
+    import io
+    import tempfile
+    failed = 0
+
+    def expect(label, got, want):
+        nonlocal failed
+        if got != want:
+            failed += 1
+            print(f'register_names selftest: {label}: got {got!r}, wanted {want!r}',
+                  file=sys.stderr)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        Path(tmp, 'clean.rs').write_text('pub const CONTROL_REGISTER: u64 = 0;\n',
+                                         encoding='utf-8')
+        Path(tmp, 'bridge.rs').write_text('pub const OTHER_OFFSET: usize = 0x1004;\n',
+                                          encoding='utf-8')
+        absent = Path(tmp, 'register-name-exemptions')
+        present = Path(tmp, 'present')
+        present.write_text('bridge.rs OTHER_OFFSET PCE-11 ruled it a location\n',
+                           encoding='utf-8')
+        malformed = Path(tmp, 'malformed')
+        malformed.write_text('bridge.rs OTHER_OFFSET\n', encoding='utf-8')
+
+        def go(name, path):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = run([name, '--exemptions', str(path)])
+            return code, out.getvalue(), err.getvalue()
+
+        here = os.getcwd()
+        os.chdir(tmp)
+        try:
+            code, out, _ = go('clean.rs', absent)
+            expect('no file still passes', code, 0)
+            expect('no file says none at', f'exemptions none at {absent}' in out, True)
+            code, out, _ = go('bridge.rs', present)
+            expect('entries still pass', code, 0)
+            expect('entries count and path', f'exemptions 1 entries from {present}' in out, True)
+            code, _, err = go('clean.rs', malformed)
+            expect('a malformed entry still fails', code, 2)
+            expect('a malformed entry is named', 'wants path, name and a reason' in err, True)
+        finally:
+            os.chdir(here)
     return failed
 
 
