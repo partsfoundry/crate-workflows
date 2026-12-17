@@ -28,7 +28,11 @@ sections that would take the file over the cap, or within 10 per cent of it, mov
 The live file keeps a link to the page at its top, so a reader looking for an old release is told
 where it is (ruled 2026-12-15 UTC, issue 325). A section is never cut to fit, and the cap is never
 raised. The page has no word cap, since a history has none; its sentences are judged as the live
-file's are, and a finding names the file it is in.
+file's are, and a finding names the file it is in. A sentence no author can revise in the release
+is held by a row in the repository's `.github/prose-caps-baseline` under the page's own name
+(`CHANGELOG-archive.md <cap> <measured> <reason>`), applied the way `prose_caps.judge` applies
+rows to the files it reads: the row holds exactly its number, so a page that grows past it fails,
+and a row whose finding is gone fails too.
 
 `changelog.d` is a provisional name, as `AGENTS.md` asks beside a minted name, and its manual is
 `changelog.d/README.md`, the one `*.md` file there that is not a fragment.
@@ -44,6 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from changelog_fold import SPLIT_SHAPES, split  # noqa: E402
 from changelog_sections import check as sections_check  # noqa: E402
 from changelog_sections import keep  # noqa: E402
+import exemptions_file  # noqa: E402
 import prose_caps  # noqa: E402
 
 UNRELEASED = '## Unreleased'
@@ -53,6 +58,7 @@ DIRECTORY = 'changelog.d'
 MANUAL = 'README.md'
 SLUG_MAX = 40
 ARCHIVE = 'CHANGELOG-archive.md'
+BASELINE = Path('.github') / 'prose-caps-baseline'
 ARCHIVE_TITLE = '# Changelog: released history'
 ARCHIVE_INTRO = (
     'Dates are UTC. [CHANGELOG.md](CHANGELOG.md) holds `## Unreleased` and the releases that fit '
@@ -310,6 +316,34 @@ def fold(changelog, released_changelog, released_fragments, current_fragments, t
     return keep('\n'.join(before + block + after), trim_to), names
 
 
+def baseline_failures(path, key_path, found, rows):
+    """`[failure]` for one document's findings against the baseline rows under its name.
+
+    The rules are `prose_caps.judge`'s: a finding with no row fails, a finding whose row records
+    another number fails, and a row under this path that no finding used fails because the debt is
+    paid. Rows for other documents are left alone, since the run that reads them judges them.
+    """
+    bad = []
+    used = set()
+    for cap, number, text in found:
+        key = (key_path, cap)
+        row = rows.get(key)
+        if row is None:
+            bad.append(f'{path}: {text}')
+        elif row['measured'] != prose_caps.shown(cap, number):
+            used.add(key)
+            bad.append(f'{path}: {text}; its baseline row ({row["where"]}) records '
+                       f'{row["measured"]}, so the row changes in a reviewed diff')
+        else:
+            used.add(key)
+    for key in sorted(rows):
+        if key[0] == key_path and key not in used:
+            row = rows[key]
+            bad.append(f'{row["where"]}: {key[0]} {key[1]}: a row of {row["measured"]} and no '
+                       'such finding: the debt is paid: drop the row')
+    return bad
+
+
 def apply(changelog_path, released_changelog_path, released_fragments, current_fragments, tag,
           date, trim_to=2, archive_path=None):
     """0 with the changelog written, or 1 with one line naming what refused.
@@ -322,9 +356,10 @@ def apply(changelog_path, released_changelog_path, released_fragments, current_f
     it would release new text under the old entry and deleting it would drop the change. `fold` and
     `keep` build the text, `place_history` moves the released sections the file cannot hold to
     `archive_path` (`CHANGELOG-archive.md` beside the changelog by default), the file the fold
-    writes is judged by `prose_caps.check` and the page by its sentences alone, the changelog and
-    the page are written, the shipped names are deleted, and `shipped_left` is read again. A
-    finding names the file it is in, and `folded <tag>:` prints each file's words before and after.
+    writes is judged by `prose_caps.check` and the page by its sentences alone with the repository's
+    `.github/prose-caps-baseline` rows under the page's final name, the changelog and the page are
+    written, the shipped names are deleted, and `shipped_left` is read again. A finding names the
+    file it is in, and `folded <tag>:` prints each file's words before and after.
     """
     current_path = Path(changelog_path)
     changelog = current_path.read_text(encoding='utf-8')
@@ -360,9 +395,18 @@ def apply(changelog_path, released_changelog_path, released_fragments, current_f
     after = (words(live_text), words(page_text) if page_text is not None else before[1])
     found = []
     # The live file is the document the word cap judges; the page is a history, judged on its
-    # sentences alone. Each finding carries the file it is in, so a writer opens one file.
-    for path, body, limits in ((changelog_path, live_text, prose_caps.DEFAULTS),
-                               (page_path, page_text, dict(prose_caps.DEFAULTS, words=0))):
+    # sentences alone and held by the baseline rows under its final name. Each finding carries the
+    # file it is in, so a writer opens one file.
+    page_rows, page_problems = ({}, [])
+    if page_text is not None:
+        page_rows, page_problems = prose_caps.load_baseline(current_path.parent / BASELINE)
+    for problem in page_problems:
+        print(f'prose_caps: {problem}', file=sys.stderr)
+    if page_problems:
+        return 1
+    for path, body, limits, rows in (
+            (changelog_path, live_text, prose_caps.DEFAULTS, None),
+            (page_path, page_text, dict(prose_caps.DEFAULTS, words=0), page_rows)):
         if body is None:
             continue
         with tempfile.NamedTemporaryFile('w', dir=str(current_path.parent), delete=False,
@@ -370,10 +414,14 @@ def apply(changelog_path, released_changelog_path, released_fragments, current_f
             probe.write(body)
             probe_path = probe.name
         try:
-            _, page_found = prose_caps.check(probe_path, limits)
+            _, document_found = prose_caps.findings(probe_path, limits)
         finally:
             os.unlink(probe_path)
-        found.extend(f'{path}: {finding}' for finding in page_found)
+        if rows is None:
+            found.extend(f'{path}: {text}' for _, _, text in document_found)
+        else:
+            found.extend(baseline_failures(
+                path, exemptions_file.normal_path(str(path)), document_found, rows))
     if found:
         for finding in found:
             print(finding, file=sys.stderr)
@@ -831,6 +879,69 @@ def selftest():
                f'{twenty_two_changelog}: ' in printed, False)
         expect('22 nothing is written', twenty_two_changelog.read_text(encoding='utf-8'), before)
         expect('22 no page is written', (twenty_two_path / ARCHIVE).exists(), False)
+
+        # 23 to 25. The page's findings carry the page's final name and meet the baseline rows
+        # under it. A history whose median is 21 passes with a row that records 21; the same page
+        # fails when the row records another number, and a row that matches no finding fails too.
+        # The live file keeps its own full caps.
+        long_sentence = ' '.join(['word'] * 21) + '.'
+        short_sentence = 'A short entry sentence.'
+
+        def page_fixture(name, row):
+            path, changelog_file, directory = tree(root, name)
+            (path / '.github').mkdir()
+            write(directory, '272-alpha.md', '- ' + ' '.join([short_sentence] * 600))
+            (path / ARCHIVE).write_text(
+                ARCHIVE_TITLE + '\n\n' + ARCHIVE_INTRO + '\n\n## v23 (2026-12-14)\n\n- '
+                + ' '.join([long_sentence] * 5) + '\n', encoding='utf-8')
+            changelog(changelog_file,
+                      '# C\n\nIntro.\n\n## Unreleased\n\nNothing yet.\n\n'
+                      '## v25 (2026-12-14)\n\n- ' + ' '.join([short_sentence] * 50) + '\n\n'
+                      '## v24 (2026-12-14)\n\n- ' + ' '.join([long_sentence] * 50) + '\n')
+            (path / '.github' / 'prose-caps-baseline').write_text(row, encoding='utf-8')
+            return path, changelog_file, read(str(directory))
+
+        def fold_in_page_fixture(path, pairs):
+            here = os.getcwd()
+            os.chdir(path)
+            try:
+                return captured(apply, 'CHANGELOG.md', 'CHANGELOG.md', pairs, pairs, 'v26',
+                                '2026-12-15', 3)
+            finally:
+                os.chdir(here)
+
+        twenty_three_path, twenty_three_changelog, twenty_three_pairs = page_fixture(
+            'twenty-three',
+            'CHANGELOG-archive.md median 21 history written before the sentence caps\n')
+        code, printed = fold_in_page_fixture(twenty_three_path, twenty_three_pairs)
+        page = (twenty_three_path / ARCHIVE).read_text(encoding='utf-8')
+        expect('23 a row holds the page median', code, 0)
+        expect('23 the page took the long section', '## v24' in page, True)
+        expect('23 the live file keeps its own full caps',
+               prose_caps.check(twenty_three_changelog, prose_caps.DEFAULTS)[1], [])
+
+        twenty_four_path, twenty_four_changelog, twenty_four_pairs = page_fixture(
+            'twenty-four',
+            'CHANGELOG-archive.md median 22 history written before the sentence caps\n')
+        page_before = (twenty_four_path / ARCHIVE).read_text(encoding='utf-8')
+        changelog_before = twenty_four_changelog.read_text(encoding='utf-8')
+        code, printed = fold_in_page_fixture(twenty_four_path, twenty_four_pairs)
+        expect('24 a row whose number differs fails', code, 1)
+        expect('24 the finding names the page median',
+               'CHANGELOG-archive.md: median sentence 21 words over the 20 cap' in printed, True)
+        expect('24 the failure names the row it changes', 'records 22' in printed, True)
+        expect('24 nothing is written', twenty_four_changelog.read_text(encoding='utf-8'),
+               changelog_before)
+        expect('24 the page is unchanged', (twenty_four_path / ARCHIVE).read_text(encoding='utf-8'),
+               page_before)
+
+        twenty_five_path, twenty_five_changelog, twenty_five_pairs = page_fixture(
+            'twenty-five',
+            'CHANGELOG-archive.md median 21 history written before the sentence caps\n'
+            'CHANGELOG-archive.md longest 21 a row with no finding to hold\n')
+        code, printed = fold_in_page_fixture(twenty_five_path, twenty_five_pairs)
+        expect('25 a row that matches nothing fails', (code, 'drop the row' in printed),
+               (1, True))
 
     print('changelog_fragments selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1

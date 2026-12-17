@@ -6,6 +6,9 @@
 # These are debt, not exemptions: each reason names the sentence or the page shape that keeps the
 # row, so the next change splits it rather than guessing why the number is there.
 
+CHANGELOG-archive.md median 21 history written before the sentence caps
+CHANGELOG-archive.md longest 79 history written before the sentence caps
+
 docs/arming-bot-pull-requests.md longest 55 the merge-queue measurement on #284 is one record: enabled at 04:08, queued at 04:37, merged at 04:55 UTC
 docs/arming-bot-pull-requests.md median 22 the page's median across 42 sentences: paying it means splitting sentences throughout the incident record
 docs/ratified-names.md longest 55 the sentence lists the four ways a header line is not read; a split leaves the list without its subject
