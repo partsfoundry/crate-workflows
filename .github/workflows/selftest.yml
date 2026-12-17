@@ -8,6 +8,10 @@ on:
   push:
     branches: [main]
   pull_request:
+    # The draft gate reads the event's draft flag, and a re-run reuses that payload, so a run that
+    # started while the pull request was a draft fails the gate even after it is marked ready. This
+    # last type starts a fresh run at the same head when that happens.
+    types: [opened, reopened, synchronize, ready_for_review]
   # A merge queue builds each entry on the current main and asks the required checks to report on
   # that commit. A workflow without this trigger starts no run for an entry, which then waits for
   # checks that never arrive. `checks_requested` is the only activity type a merge group has, and
