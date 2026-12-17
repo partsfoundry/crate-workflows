@@ -1,0 +1,1 @@
+- `release-weekly.yml` derives the next tag from the highest `v<N>` tag in the repository instead of `releases/latest`, so a tag made without a GitHub release still advances the weekly release. `helpers/newest_tag.py` (provisional name) holds the selection rule and its selftest (#357).

@@ -72,10 +72,12 @@ jobs:
         id: choose
         run: |
           set -e
-          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          # The newest v<N> tag is the previous release, whether or not a GitHub release exists
+          # for it: a tag made directly still advances the next number.
+          refs="$(gh api --paginate "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --jq '.[].ref')"
+          latest="$(printf '%s\n' "$refs" | python3 helpers/newest_tag.py)"
           tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$latest" --jq .sha)"
           number="${latest#v}"
-          case "$number" in '' | *[!0-9]*) echo "the newest release $latest is not v<number>"; exit 1 ;; esac
           chosen=""
           for sha in $(gh api "repos/$GITHUB_REPOSITORY/commits?sha=main&per_page=100" --jq '.[].sha'); do
             if [ "$sha" = "$tag_sha" ]; then break; fi
