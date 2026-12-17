@@ -10,8 +10,14 @@ it and runs the steps.
 
 Create public `example/crate-workflows-test` outside partsfoundry, holding one crate like the
 reference canary. Copy [sample/](../sample) as the fixture crate, and set the package name to
-`crate_workflows_test` and `publish = false`. Add `docs/stranger-test.md` with a dated
-`Last run: YYYY-MM-DD` line. Add `allow-unpublished: true` under `with:` in the copied `ci.yml`.
+`crate_workflows_test` and `publish = false`. Add
+`description = "A throwaway canary crate that adopts the shared crate workflows."` to its
+`[package]` table. Add `docs/stranger-test.md` with a dated `Last run: YYYY-MM-DD` line. Add
+`allow-unpublished: true` under `with:` in the copied `ci.yml`.
+
+Add the `description` to the manifest, not a `descriptions` entry to
+`settings/repository-settings.json`: the text belongs to the canary's own manifest, and a shared
+entry would outlive a throwaway repository.
 
 ### The steps
 

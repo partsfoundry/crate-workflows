@@ -214,6 +214,9 @@ script/apply-settings <owner/name> [--cargo-toml PATH] [--member CRATE]... [--dr
 ```
 
 The first push must wait for this: the Actions allowlist rejects a run that arrives before it.
+Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
+`settings/repository-settings.json` needs a `descriptions` entry for its name, since a crate with
+neither is refused.
 `apply-settings` merges `settings/repository-settings.json` for the repository's owner, reports
 every API refusal, and exits 1 with the list of what a person still owes. It never skips a setting.
 `script/check-settings <owner/name> [--member CRATE]...` reads the live settings back and fails on
