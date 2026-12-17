@@ -122,6 +122,16 @@
       "name": "dependency-review",
       "color": "fbca04",
       "description": "A bot's pull request the arm workflow did not arm; a dependency review reads it before it is armed."
+    },
+    {
+      "name": "triaged",
+      "color": "fbca04",
+      "description": "Assessed, ordered and claimable unless a hold label says otherwise."
+    },
+    {
+      "name": "blocked",
+      "color": "bfd4f2",
+      "description": "Assessed, and waiting on the event or issue a comment names; the owner clears it when that lands."
     }
   ],
 
