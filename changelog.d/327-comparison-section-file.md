@@ -1,1 +1,0 @@
-- `AGENTS.md` states that a crate whose comparison lives on another page names that page in `comparison-section-file` in `docs/compared-crates.toml`, and that the README is read when the key is absent (#327).
