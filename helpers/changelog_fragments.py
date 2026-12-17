@@ -880,9 +880,10 @@ def selftest():
         expect('22 nothing is written', twenty_two_changelog.read_text(encoding='utf-8'), before)
         expect('22 no page is written', (twenty_two_path / ARCHIVE).exists(), False)
 
-        # 23 and 24. The page's findings carry the page's final name and meet the baseline rows
+        # 23 to 25. The page's findings carry the page's final name and meet the baseline rows
         # under it. A history whose median is 21 passes with a row that records 21; the same page
-        # fails when the row records another number, and the live file keeps its own full caps.
+        # fails when the row records another number, and a row that matches no finding fails too.
+        # The live file keeps its own full caps.
         long_sentence = ' '.join(['word'] * 21) + '.'
         short_sentence = 'A short entry sentence.'
 
@@ -933,6 +934,14 @@ def selftest():
                changelog_before)
         expect('24 the page is unchanged', (twenty_four_path / ARCHIVE).read_text(encoding='utf-8'),
                page_before)
+
+        twenty_five_path, twenty_five_changelog, twenty_five_pairs = page_fixture(
+            'twenty-five',
+            'CHANGELOG-archive.md median 21 history written before the sentence caps\n'
+            'CHANGELOG-archive.md longest 21 a row with no finding to hold\n')
+        code, printed = fold_in_page_fixture(twenty_five_path, twenty_five_pairs)
+        expect('25 a row that matches nothing fails', (code, 'drop the row' in printed),
+               (1, True))
 
     print('changelog_fragments selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
