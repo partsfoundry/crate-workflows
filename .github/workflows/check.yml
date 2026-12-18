@@ -129,15 +129,12 @@ jobs:
           path: .crate-workflows
           persist-credentials: false
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal --component rustfmt
-      - run: cargo +"$TOOLCHAIN" fmt --all --manifest-path "$MANIFEST" -- --check
-      # A crate's fuzz/ is its own workspace, so the check above does not reach it.
-      - name: fmt (fuzz crate)
-        run: |
-          set -e
-          fuzz="$(dirname "$MANIFEST")/fuzz/Cargo.toml"
-          if [ -f "$fuzz" ]; then
-            cargo +"$TOOLCHAIN" fmt --all --manifest-path "$fuzz" -- --check
-          fi
+      # Every workspace boundary in the caller's repository, derived rather than listed: the root
+      # manifest, a crate's `fuzz/`, and any tool or server workspace. `fixtures/` and `vendor/` are
+      # skipped; helpers/fmt.sh says why.
+      - run: sh .crate-workflows/helpers/fmt.sh --root . --check --exclude fixtures/ --exclude vendor/
+        env:
+          RUSTUP_TOOLCHAIN: ${{ env.TOOLCHAIN }}
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
