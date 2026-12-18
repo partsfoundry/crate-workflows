@@ -89,7 +89,11 @@
   "owners": {
     "_readme": "The values that differ by the organization that owns the repository, merged over the ones above by helpers/settings_owner.py: a dictionary key by key, rulesets by name, anything else replaced. A repository owned by template.organization takes the shared values as they are; an organization with an entry here takes that entry over them. A third organization adds an entry for its team, App slug and tag bypass actor, and changes nothing in a helper.",
     "nifeos": {
-      "_readme": "nifeos keeps the nife-smelter App (actor_id 5053502, read from GET /apps/nife-smelter) for the caller that still lives there, nifeos/moho_abi. Its tag ruleset bypasses as that App and the helpers trust it beside partsfoundry-smelter.",
+      "_readme": "nifeos keeps the nife-smelter App (actor_id 5053502, read from GET /apps/nife-smelter) for the caller that still lives there, nifeos/moho_abi. Its tag ruleset bypasses as that App and the helpers trust it beside partsfoundry-smelter. A team cannot be granted across organizations, so a repository in nifeos takes nifeos's crate-maintainers rather than partsfoundry's.",
+      "team": {
+        "org": "nifeos",
+        "slug": "crate-maintainers"
+      },
       "app": {
         "slug": "nife-smelter"
       },
