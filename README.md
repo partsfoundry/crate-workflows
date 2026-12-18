@@ -105,7 +105,8 @@ write here) and fails naming the secret when one is missing.
 ## Repository configuration
 
 `settings/repository-settings.json` is the one description of what a crate repository is
-configured to be. It covers features and merge behavior. It also covers the two
+configured to be, not of this template, whose own differences are written down in
+`docs/known-limitations.md`. It covers features and merge behavior. It also covers the two
 rulesets, the `crates-io` environment with a person as required reviewer, security features, Actions
 permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`; a setting the API refuses
 is reported and failed, never skipped. `script/check-settings` reads the live settings
