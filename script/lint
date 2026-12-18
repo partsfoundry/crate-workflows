@@ -291,19 +291,12 @@ echo "==> a merge that changes nothing fails"
 sh helpers/empty-diff-selftest.sh
 echo "ok"
 
-echo "==> the coverage floor reads exemptions relative to the repository root"
-# lcov names files by absolute path; an exemption names them from the repository root, and an
-# entry that no longer exempts anything fails.
-c="$fixtures/coverage"
-mkdir -p "$c"
-printf 'SF:%s/src/low.rs\nLF:10\nLH:5\nend_of_record\nSF:%s/src/high.rs\nLF:10\nLH:9\nend_of_record\n' "$c" "$c" >"$c/lcov.info"
-if (cd "$c" && sh "$OLDPWD/helpers/coverage-floor.sh" 85 lcov.info) >/dev/null 2>&1; then fail "coverage floor passed a file under it"; fi
-printf './src/low.rs # 50%%, upstream code, unchanged\n' >"$c/exempt"
-(cd "$c" && sh "$OLDPWD/helpers/coverage-floor.sh" 85 lcov.info exempt) >/dev/null || fail "coverage floor ignored a relative exemption"
-printf 'src/low.rs # 50%%\nsrc/gone.rs # 0%%\n' >"$c/exempt"
-if (cd "$c" && sh "$OLDPWD/helpers/coverage-floor.sh" 85 lcov.info exempt) >/dev/null 2>&1; then fail "coverage floor kept an exemption for a file not in the report"; fi
-printf 'src/low.rs # 50%%\nsrc/high.rs # 90%%\n' >"$c/exempt"
-if (cd "$c" && sh "$OLDPWD/helpers/coverage-floor.sh" 85 lcov.info exempt) >/dev/null 2>&1; then fail "coverage floor kept an exemption for a file at the floor"; fi
+echo "==> the coverage floor: its exemptions, its skips and its summary"
+# The floor, the exemptions written from the repository root, and the three options a caller's own
+# coverage run needs are fixtures in one selftest (helpers/coverage-floor-selftest.sh): a build
+# script's failure paths, a stale report entry, a derived path prefix, and the summary a metrics job
+# reads.
+sh helpers/coverage-floor-selftest.sh
 echo "ok"
 
 echo "==> the naming checks hold the template's own Rust"
