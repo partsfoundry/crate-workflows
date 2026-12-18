@@ -14,7 +14,8 @@
   },
 
   "descriptions": {
-    "_readme": "A repository's description is its Cargo.toml `description` on the default branch (helpers/settings_description.py reads it through the GitHub API), the same line crates.io shows. An entry here is used instead: it is the only source for a repository whose root is a virtual workspace, and it overrides a root package's own text. helpers/settings_description.py refuses an entry that names nife or runs past 350 characters; apply-settings writes it and check-settings reads it back."
+    "_readme": "A repository's description is its Cargo.toml `description` on the default branch (helpers/settings_description.py reads it through the GitHub API), the same line crates.io shows. An entry here is used instead: it is the only source for a repository whose root is a virtual workspace, and it overrides a root package's own text. helpers/settings_description.py refuses an entry that names nife or runs past 350 characters; apply-settings writes it and check-settings reads it back.",
+    "ext4": "An ext4 file server, its rsext4 adapter, and the host tool that writes a volume through it, with an oracle that judges the server against debugfs and e2fsck."
   },
 
   "extra_topics": {
@@ -23,6 +24,7 @@
     "designware_mobile_storage": ["emmc", "hardware", "riscv", "sd"],
     "device_tree_blob": ["device-tree"],
     "e1000e_ethernet": ["networking"],
+    "ext4": ["filesystem"],
     "extensible_host_controller_interface": ["driver", "embedded", "usb", "usb-host", "xhci"],
     "file_allocation_table": ["filesystem"],
     "generational_table": ["data-structures"],
