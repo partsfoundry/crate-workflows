@@ -13,8 +13,11 @@ entry survives a transfer). The table also overrides a root package's own descri
 no description anywhere is refused; no boilerplate stands in for it.
 
 A crate repository stands alone, so a description that names nife (nife, nifeos, nifefs) is refused,
-as is one longer than GitHub's limit of 350 characters. The selftest also reads the real settings
-file, so a refused entry fails `script/lint` before it reaches a repository.
+as is one longer than GitHub's limit of 350 characters. A program repository carries the descriptions
+of the program it holds, so its entry may name nife: `description(..., standalone=False)`, and
+`file_findings` reads the `kinds` table to exempt exactly the entries whose repository is a program.
+The selftest also reads the real settings file, so a refused entry fails `script/lint` before it
+reaches a repository.
 """
 
 import json
@@ -29,11 +32,12 @@ GITHUB_LIMIT = 350
 NAMES_NIFE = re.compile(r'\bnife', re.IGNORECASE)
 
 
-def refusal(text):
-    """Why `text` may not be a crate repository's description, or None."""
+def refusal(text, standalone=True):
+    """Why `text` may not be a repository's description, or None. `standalone` is the crate rule: a
+    crate repository stands alone, and a program repository holds the program it describes."""
     if not isinstance(text, str) or not text.strip():
         return 'is empty'
-    if NAMES_NIFE.search(text):
+    if standalone and NAMES_NIFE.search(text):
         return 'names nife; a crate repository stands alone'
     if len(text) > GITHUB_LIMIT:
         return f'is {len(text)} characters, over GitHub\'s limit of {GITHUB_LIMIT}'
@@ -61,10 +65,10 @@ def fetch_cargo_toml(repo):
     return run.stdout
 
 
-def description(settings, repo, cargo_toml):
+def description(settings, repo, cargo_toml, standalone=True):
     """The description for `repo` (owner/name or name), whose root Cargo.toml reads `cargo_toml`
     (a callable returning the text is accepted, so the file is read only when no entry overrides
-    it); ValueError when it has none or it is refused."""
+    it); ValueError when it has none or it is refused. `standalone` is the crate rule."""
     name = repo.split('/')[-1]
     text = (settings.get('descriptions') or {}).get(name)
     if text is None:
@@ -72,16 +76,24 @@ def description(settings, repo, cargo_toml):
     if text is None:
         raise ValueError(f'{name} has no description: add `description` to the [package] table of its '
                          'Cargo.toml (a repository with no root package takes a `descriptions` entry)')
-    why = refusal(text)
+    why = refusal(text, standalone)
     if why:
         raise ValueError(f'description of {name} {why}: {text!r}')
     return text
 
 
+def program_repositories(settings):
+    """The names whose `kinds` row is a program profile, so their descriptions may name nife."""
+    kinds = {k: v for k, v in (settings.get('kinds') or {}).items() if not k.startswith('_')}
+    return {full.split('/')[-1] for full, profile in kinds.items() if profile == 'program'}
+
+
 def file_findings(settings):
-    """Every refused description the settings file holds: each own entry."""
+    """Every refused description the settings file holds: each own entry, with the crate rule except
+    for the entries whose repository is a program."""
+    programs = program_repositories(settings)
     return [f'descriptions.{k} {why}' for k, v in (settings.get('descriptions') or {}).items()
-            if not k.startswith('_') for why in [refusal(v)] if why]
+            if not k.startswith('_') for why in [refusal(v, k not in programs)] if why]
 
 
 def selftest():
@@ -132,6 +144,14 @@ def selftest():
     refused('empty own entry', {'descriptions': {'x': ' '}}, 'org/x', '', 'is empty')
     expect('a bad own entry is a finding', file_findings({'descriptions': {'_readme': 'nife', 'x': 'nife'}}),
            ['descriptions.x names nife; a crate repository stands alone'])
+    program = {'descriptions': {'prog': 'The nife kernel'},
+               'kinds': {'o/prog': 'program', 'o/crate': 'published-crate'}}
+    expect('a program entry may name nife', file_findings(program), [])
+    expect('a program entry is read for a program', description(program, 'o/prog', '', standalone=False),
+           'The nife kernel')
+    expect('the same entry is refused under the crate rule', file_findings(
+        {'descriptions': {'prog': 'The nife kernel'}, 'kinds': {'o/prog': 'published-crate'}}),
+        ['descriptions.prog names nife; a crate repository stands alone'])
     real = file_findings(json.loads(SETTINGS.read_text()))
     expect('the real settings file', real, [])
     print('settings_description selftest: %s' % ('ok' if ok else 'FAILED'))

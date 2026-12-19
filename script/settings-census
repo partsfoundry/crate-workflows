@@ -1,0 +1,213 @@
+#!/usr/bin/env python3
+"""List every repository this template judges and report the ones it cannot, with the questions its
+own table raises.
+
+    script/settings-census [--org OWNER]... [--settings PATH]
+    script/settings-census --selftest
+
+`settings/repository-settings.json` names each public repository's profile in its `kinds` table. A
+repository the table lacks is unclassified, and this script fails for it: that is how "forgot to add
+a row" becomes a red run instead of a repository silently inherited as a crate. A private repository
+is counted and never named, because the settings file is public and the census runs in public logs.
+
+The table is declared, not derived (ruled 2026-12-19 UTC). Publishing is a state a repository moves
+through, so a `publish` flag in a default branch and the presence of release tags both give the wrong
+answer: every repository says `publish = false` until its release flips it, and `line_editor` carries
+`v0.1.0-pre.2` with no crate on crates.io. This script therefore asks crates.io whether a package
+exists and prints a contradiction as a question beside the row. It never changes a row: a person
+settles it, and a first release moves the row in the change that creates the environment.
+
+Exit 0 when every public repository has a row, 1 when one lacks it, 2 on bad usage.
+"""
+
+import json
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
+AGENT = 'partsfoundry-crate-workflows settings census'
+
+
+def gh(*args):
+    """The parsed answer of one `gh api` call, or None."""
+    run = subprocess.run(['gh', 'api', *args], capture_output=True, text=True)
+    if run.returncode != 0:
+        return None
+    try:
+        return json.loads(run.stdout)
+    except json.JSONDecodeError:
+        return None
+
+
+def repositories(org):
+    """[(name, is_private)] for one organization, or None when the list cannot be read."""
+    run = subprocess.run(['gh', 'repo', 'list', org, '--limit', '200', '--json', 'name,isPrivate'],
+                         capture_output=True, text=True)
+    if run.returncode != 0:
+        return None
+    return [(r['name'], bool(r['isPrivate'])) for r in json.loads(run.stdout)]
+
+
+def package_name(org, name):
+    """The root `[package]` name of a repository's Cargo.toml, '' when the root is a virtual
+    workspace, None when there is no root Cargo.toml."""
+    doc, err = gh(f'repos/{org}/{name}/contents/Cargo.toml'), None
+    if doc is None or 'content' not in (doc or {}):
+        return None
+    import base64
+    text = base64.b64decode(doc['content']).decode('utf-8', 'replace')
+    if '[package]' not in text:
+        return ''
+    for line in text.splitlines():
+        if line.strip().startswith('name ='):
+            return line.split('=', 1)[1].strip().strip('"')
+    return ''
+
+
+def on_crates(name):
+    """True when crates.io holds a crate of this name, False when it answers 404, None when the
+    question could not be asked. Trouble reaching crates.io is never an answer."""
+    request = urllib.request.Request(f'https://crates.io/api/v1/crates/{name}',
+                                     headers={'User-Agent': AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=20):
+            return True
+    except urllib.error.HTTPError as e:
+        return False if e.code == 404 else None
+    except (urllib.error.URLError, TimeoutError):
+        return None
+
+
+def unclassified(kinds, org, repos):
+    """Every public repository the `kinds` table does not name, as full names."""
+    return sorted(f'{org}/{name}' for name, private in repos
+                  if not private and f'{org}/{name}' not in kinds)
+
+
+def contradictions(kinds, org, repos, package_of, crates_has):
+    """The rows a reading disagrees with, each as a question naming the row and the measurement. It
+    never returns a row to change: publishing is a state, and a person settles it."""
+    out = []
+    for name, private in sorted(repos):
+        full = f'{org}/{name}'
+        if private:
+            continue
+        profile = kinds.get(full)
+        if profile not in ('published-crate', 'unpublished-crate'):
+            continue
+        package = package_of(org, name)
+        if not package:
+            continue
+        has = crates_has(package)
+        if has is None:
+            out.append(f'{full}: question: crates.io could not be asked about `{package}`; the row '
+                       f'stays {profile} and the reading is not a verdict')
+        elif profile == 'published-crate' and not has:
+            out.append(f'{full}: question: the row says {profile}, crates.io has no `{package}`; if '
+                       f'the release has not happened, the row is unpublished-crate')
+        elif profile == 'unpublished-crate' and has:
+            out.append(f'{full}: question: the row says {profile}, crates.io has `{package}`; a '
+                       f'release has published it, so the row is published-crate')
+    return out
+
+
+def selftest():
+    ok = True
+
+    def expect(name, got, want):
+        nonlocal ok
+        if got != want:
+            ok = False
+            print(f'FAIL {name}: expected {want!r}, got {got!r}')
+
+    repos = [('a', False), ('b', False), ('secret', True)]
+    kinds = {'o/a': 'published-crate', 'o/b': 'not-rust', 'o/secret': 'unpublished-crate'}
+    expect('a private repository is not judged here', unclassified(kinds, 'o', repos), [])
+    expect('a missing row is named', unclassified({'o/a': 'published-crate'}, 'o',
+                                                  [('a', False), ('b', False)]), ['o/b'])
+    expect('a private repository is never named', unclassified({}, 'o', [('x', True)]), [])
+
+    published = {'o/p': 'published-crate', 'o/u': 'unpublished-crate', 'o/n': 'not-rust',
+                 'o/prog': 'program'}
+    packages = {'p': 'has_one', 'u': 'none_yet', 'n': None, 'prog': ''}
+    answers = {'has_one': True, 'none_yet': False}
+    found = contradictions(published, 'o', [('p', False), ('u', False), ('n', False), ('prog', False),
+                                            ('x', True)],
+                           lambda org, name: packages[name],
+                           lambda pkg: answers.get(pkg))
+    expect('a matching table raises no question', found, [])
+    flip = dict(published, **{'o/p': 'unpublished-crate', 'o/u': 'published-crate'})
+    found = contradictions(flip, 'o', [('p', False), ('u', False), ('n', False), ('prog', False)],
+                           lambda org, name: packages[name], lambda pkg: answers.get(pkg))
+    expect('each disagreement is a question', len(found), 2)
+    expect('the question names the row', all('question' in f for f in found), True)
+    unreachable = contradictions(published, 'o', [('p', False)], lambda org, name: packages[name],
+                                 lambda pkg: None)
+    expect('an unreachable crates.io is not a verdict', 'not a verdict' in unreachable[0], True)
+    expect('a virtual workspace is not asked', contradictions(published, 'o', [('prog', False)],
+                                                              lambda org, name: '', lambda pkg: True), [])
+    print('settings-census selftest: %s' % ('ok' if ok else 'FAILED'))
+    return 0 if ok else 1
+
+
+def main(argv):
+    args = argv[1:]
+    if args == ['--selftest']:
+        return selftest()
+    settings = SETTINGS
+    if '--settings' in args:
+        i = args.index('--settings')
+        if i + 1 >= len(args):
+            print('settings-census: --settings wants a path', file=sys.stderr)
+            return 2
+        settings = Path(args[i + 1])
+        args = args[:i] + args[i + 2:]
+    orgs = []
+    while '--org' in args:
+        i = args.index('--org')
+        if i + 1 >= len(args):
+            print('settings-census: --org wants an owner', file=sys.stderr)
+            return 2
+        orgs.append(args[i + 1])
+        args = args[:i] + args[i + 2:]
+    if args:
+        print(__doc__, file=sys.stderr)
+        return 2
+    raw = json.loads(settings.read_text())
+    kinds = {k: v for k, v in (raw.get('kinds') or {}).items() if not k.startswith('_')}
+    if not orgs:
+        orgs = sorted(set(k.split('/')[0] for k in kinds) |
+                      {o for o in (raw.get('owners') or {}) if not o.startswith('_')})
+    missing, questions, private_count, unreadable = [], [], 0, []
+    for org in orgs:
+        repos = repositories(org)
+        if repos is None:
+            unreadable.append(f'{org}: could not list the repositories (a token without the scope?)')
+            continue
+        private_count += sum(1 for _, private in repos if private)
+        missing += unclassified(kinds, org, repos)
+        questions += contradictions(kinds, org, repos, package_name, on_crates)
+
+    print(f'settings-census: {len(orgs)} organization(s), '
+          f'{len(kinds)} row(s), {private_count} private repository(ies) not named here')
+    for line in unreadable:
+        print(f'  - {line}')
+    if questions:
+        print(f'{len(questions)} question(s) beside the table, each settled by a person:')
+        for line in questions:
+            print(f'  - {line}')
+    if missing:
+        print(f'settings-census: {len(missing)} unclassified repository(ies); add a row to `kinds` '
+              f'in {settings}:')
+        for name in missing:
+            print(f'  - {name}')
+        return 1
+    print('settings-census: every public repository has a profile')
+    return 0 if not unreadable else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv))

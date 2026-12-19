@@ -38,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
 import settings_members  # noqa: E402
 import settings_description  # noqa: E402
 import settings_owner  # noqa: E402
+import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
 
 SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
@@ -194,9 +195,18 @@ def main(argv):
     ap.add_argument('--dry-run', action='store_true')
     ap.add_argument('--settings', default=str(SETTINGS))
     args = ap.parse_args(argv[1:])
+    raw = json.loads(open(args.settings).read())
+    try:
+        profile, by_profile, declined = settings_profile.for_repository(raw, args.repo)
+    except settings_profile.Unclassified as e:
+        print(f'apply-settings: {e}', file=sys.stderr)
+        return 1
+    print(f'profile: {profile}')
+    for section, sentence in declined.items():
+        print(f'{section}: not applied; {sentence}')
+    standalone = profile != 'program'
     s = settings_members.expand(
-        settings_owner.for_owner(json.loads(open(args.settings).read()), args.repo.split('/')[0]),
-        args.member)
+        settings_owner.for_owner(by_profile, args.repo.split('/')[0]), args.member)
     refusals = []
 
     def step(label, *api, **kw):
@@ -211,50 +221,59 @@ def main(argv):
 
     repo = args.repo
     crate = args.crate or repo.split('/')[-1]
-    body = dict(s['metadata'])
-    try:
-        body['description'] = settings_description.description(
-            s, repo, (lambda: open(args.cargo_toml).read()) if args.cargo_toml
-            else (lambda: settings_description.fetch_cargo_toml(repo)))
-    except (ValueError, OSError) as e:
-        print(f'apply-settings: {e}', file=sys.stderr)
-        return 1
-    body['homepage'] = f'https://docs.rs/{crate}'
-    body.update(s['features'])
-    body.update(s['merging'])
-    step('features, merging and metadata', f'repos/{repo}', method='PATCH', json_body=body)
+    body = {}
+    if settings_profile.judged(declined, 'metadata'):
+        body.update(s['metadata'])
+        try:
+            body['description'] = settings_description.description(
+                s, repo, (lambda: open(args.cargo_toml).read()) if args.cargo_toml
+                else (lambda: settings_description.fetch_cargo_toml(repo)), standalone)
+        except (ValueError, OSError) as e:
+            print(f'apply-settings: {e}', file=sys.stderr)
+            return 1
+        body['homepage'] = f'https://docs.rs/{crate}'
+    for section in ('features', 'merging'):
+        if settings_profile.judged(declined, section):
+            body.update(s[section])
+    if body:
+        step('features, merging and metadata', f'repos/{repo}', method='PATCH', json_body=body)
 
     # The security block: the PATCH that security_and_analysis applies, then each key that only its
     # own endpoint applies (security_plan states which, and why).
-    sec_body, sec_calls = security_plan(repo, s['security'])
-    step('security features', f'repos/{repo}', method='PATCH', json_body=sec_body)
-    for label, path, method in sec_calls:
-        step(label, path, method=method)
+    if settings_profile.judged(declined, 'security'):
+        sec_body, sec_calls = security_plan(repo, s['security'])
+        step('security features', f'repos/{repo}', method='PATCH', json_body=sec_body)
+        for label, path, method in sec_calls:
+            step(label, path, method=method)
 
-    a = s['actions']
-    step('actions enabled, selected actions', f'repos/{repo}/actions/permissions',
-         method='PUT', json_body={'enabled': a['enabled'], 'allowed_actions': a['allowed_actions'],
-                    'sha_pinning_required': a['sha_pinning_required']})
-    step('fork pull request approval policy',
-         f'repos/{repo}/actions/permissions/fork-pr-contributor-approval',
-         method='PUT', json_body={'approval_policy': a['approval_policy']})
-    step('actions allowlist', f'repos/{repo}/actions/permissions/selected-actions',
-         method='PUT', json_body={'github_owned_allowed': a['github_owned_allowed'],
-                                  'verified_allowed': a['verified_allowed'],
-                                  'patterns_allowed': a['patterns_allowed']})
-    step('default token read-only', f'repos/{repo}/actions/permissions/workflow',
-         method='PUT', json_body={'default_workflow_permissions': a['default_workflow_permissions'],
-                                  'can_approve_pull_request_reviews': a['can_approve_pull_request_reviews']})
+    if settings_profile.judged(declined, 'actions'):
+        a = s['actions']
+        step('actions enabled, selected actions', f'repos/{repo}/actions/permissions',
+             method='PUT', json_body={'enabled': a['enabled'], 'allowed_actions': a['allowed_actions'],
+                        'sha_pinning_required': a['sha_pinning_required']})
+        step('fork pull request approval policy',
+             f'repos/{repo}/actions/permissions/fork-pr-contributor-approval',
+             method='PUT', json_body={'approval_policy': a['approval_policy']})
+        step('actions allowlist', f'repos/{repo}/actions/permissions/selected-actions',
+             method='PUT', json_body={'github_owned_allowed': a['github_owned_allowed'],
+                                      'verified_allowed': a['verified_allowed'],
+                                      'patterns_allowed': a['patterns_allowed']})
+        step('default token read-only', f'repos/{repo}/actions/permissions/workflow',
+             method='PUT', json_body={'default_workflow_permissions': a['default_workflow_permissions'],
+                                      'can_approve_pull_request_reviews': a['can_approve_pull_request_reviews']})
 
-    env = s['environment']
-    reviewers = []
-    for login in env['reviewers']:
-        out = call(f'environment reviewer id ({login})', f'users/{login}', method='GET')
-        if out:
-            reviewers.append({'type': 'User', 'id': json.loads(out).get('id')})
-    step(f'environment {env["name"]} (a person approves every publish)',
-         f'repos/{repo}/environments/{env["name"]}', method='PUT',
-         json_body={'wait_timer': env['wait_timer'], 'reviewers': reviewers})
+    env = s.get('environment')
+    if settings_profile.judged(declined, 'environment') and env is None:
+        print('apply-settings: environment: none by this repository profile; nothing to apply')
+    elif settings_profile.judged(declined, 'environment'):
+        reviewers = []
+        for login in env['reviewers']:
+            out = call(f'environment reviewer id ({login})', f'users/{login}', method='GET')
+            if out:
+                reviewers.append({'type': 'User', 'id': json.loads(out).get('id')})
+        step(f'environment {env["name"]} (a person approves every publish)',
+             f'repos/{repo}/environments/{env["name"]}', method='PUT',
+             json_body={'wait_timer': env['wait_timer'], 'reviewers': reviewers})
 
     team = s['team']
     out = call(f'team {team["slug"]}: read', f'orgs/{team["org"]}/teams/{team["slug"]}', method='GET')
@@ -284,18 +303,19 @@ def main(argv):
              json_body={'permission': app['permission']})
 
     existing = set()
-    if not args.dry_run:
-        out = call('read existing labels', f'repos/{repo}/labels?per_page=100', method='GET')
-        if out:
-            existing = {l['name'] for l in json.loads(out)}
-    for label in s['labels']:
-        if label['name'] in existing:
-            step(f'label {label["name"]}', f'repos/{repo}/labels/{label["name"]}',
-                 method='PATCH', json_body=label)
-        else:
-            step(f'label {label["name"]}', f'repos/{repo}/labels', method='POST', json_body=label)
+    if settings_profile.judged(declined, 'labels'):
+        if not args.dry_run:
+            out = call('read existing labels', f'repos/{repo}/labels?per_page=100', method='GET')
+            if out:
+                existing = {l['name'] for l in json.loads(out)}
+        for label in s['labels']:
+            if label['name'] in existing:
+                step(f'label {label["name"]}', f'repos/{repo}/labels/{label["name"]}',
+                     method='PATCH', json_body=label)
+            else:
+                step(f'label {label["name"]}', f'repos/{repo}/labels', method='POST', json_body=label)
 
-    for rs in s['rulesets']:
+    for rs in (s['rulesets'] if settings_profile.judged(declined, 'rulesets') else []):
         payload = {'name': rs['name'], 'target': rs['target'], 'enforcement': rs['enforcement'],
                    'conditions': rs['conditions'], 'bypass_actors': rs['bypass_actors'],
                    # A flag rule goes without parameters. An empty object is not the same: the
@@ -323,10 +343,11 @@ def main(argv):
             except json.JSONDecodeError:
                 pass
 
-    body = topics_body(s, repo, args.topic)
-    if args.dry_run:
-        print(f'apply-settings: (dry run) topics will be {body["names"]}')
-    step('topics', f'repos/{repo}/topics', method='PUT', json_body=body)
+    if settings_profile.judged(declined, 'metadata'):
+        body = topics_body(s, repo, args.topic)
+        if args.dry_run:
+            print(f'apply-settings: (dry run) topics will be {body["names"]}')
+        step('topics', f'repos/{repo}/topics', method='PUT', json_body=body)
 
     if refusals:
         print(f'\napply-settings: {len(refusals)} setting(s) refused; a person owes these:')

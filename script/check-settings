@@ -4,9 +4,13 @@
     script/check-settings <owner/name> [--settings PATH] [--member CRATE]...
 
 The weekly `settings-drift` job runs this against the pinned template's own settings file, so the
-comparison is always against the version of the template the caller actually runs. The values that
-differ by organization come from the file's `owners` entry for the repository's owner
-(helpers/settings_owner.py). A setting
+comparison is always against the version of the template the caller actually runs. The profile comes
+from the file's `kinds` table and merges over the shared values (helpers/settings_profile.py), and
+the values that differ by organization come from the file's `owners` entry for the repository's
+owner (helpers/settings_owner.py). The run prints `profile: <name>` first, and a section the profile
+declines prints the sentence naming who judges it, so a declined section cannot read as a pass. An
+unlisted repository exits 2 as unclassified: this template judges a repository only after a person
+says what it delivers. A setting
 changed by hand in the web interface is a red run, not a surprise; the run's output names the
 setting, the value the file rules, and the value the repository now has.
 
@@ -34,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
 import settings_members  # noqa: E402
 import settings_description  # noqa: E402
 import settings_owner  # noqa: E402
+import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
 
 SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
@@ -110,24 +115,35 @@ def ruleset_diffs(rs, detail):
     return out
 
 
-def description_diffs(repo, live, s, cargo_toml=None):
+def description_diffs(repo, live, s, cargo_toml=None, standalone=True):
     """The live description against the repository's Cargo.toml `description` (read from the default
-    branch when `cargo_toml` is None), or its entry in the file's `descriptions` table. A crate with
-    no description is a finding, never a fallback."""
+    branch when `cargo_toml` is None), or its entry in the file's `descriptions` table. A repository
+    with no description is a finding, never a fallback. `standalone` is the crate rule that a
+    description may not name nife; a program's description may."""
     try:
         want = settings_description.description(
             s, repo, cargo_toml if cargo_toml is not None
-            else (lambda: settings_description.fetch_cargo_toml(repo)))
+            else (lambda: settings_description.fetch_cargo_toml(repo)), standalone)
     except ValueError as e:
         return [f'metadata.description: {e}']
     got = live.get('description')
     return [] if got == want else [f'metadata.description: file says {want!r}, repository has {got!r}']
 
 
-def metadata_diffs(repo, live, s, cargo_toml=None):
+def metadata_diffs(repo, live, s, cargo_toml=None, standalone=True):
     """The description and the topics of the live repository read against the file."""
-    return (description_diffs(repo, live, s, cargo_toml)
+    return (description_diffs(repo, live, s, cargo_toml, standalone)
             + settings_topics.differences(s, repo, live.get('topics')))
+
+
+def absent_environment_diffs(name, environments):
+    """The finding for a `crates-io` environment the profile says a repository has none of: an
+    environment is where a publish waits for its reviewer, and a repository that publishes nothing
+    has no use for one."""
+    have = {e.get('name') for e in environments or []}
+    if name in have:
+        return [f'environment {name}: the profile says this repository has none; remove it']
+    return []
 
 
 def forbidden(err):
@@ -262,6 +278,21 @@ def selftest():
     if not omitted or 'Contents' not in omitted[0] or 'None' in omitted[0]:
         ok = False
         print(f'FAIL omitted-field finding does not name the scope: {omitted}')
+    for name, declined, section, want in (
+            ('a profile that declines a section', {'rulesets': 'its own record'}, 'rulesets', False),
+            ('a profile that judges a section', {'rulesets': 'its own record'}, 'actions', True),
+            ('a profile that declines nothing', {}, 'metadata', True)):
+        if settings_profile.judged(declined, section) != want:
+            ok = False
+            print(f'FAIL {name}: judged({section}) is not {want}')
+    for name, envs, n in (
+            ('no environment', [{'name': 'automation'}], 0),
+            ('the environment the profile refuses', [{'name': 'crates-io'}], 1),
+            ('an unreadable list is no finding', None, 0)):
+        found = absent_environment_diffs('crates-io', envs)
+        if len(found) != n:
+            ok = False
+            print(f'FAIL environment, {name}: expected {n} finding(s), got {found}')
     print('check-settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -290,109 +321,136 @@ def main(argv):
         print(__doc__, file=sys.stderr)
         return 2
     repo = args[0]
+    raw = json.loads(settings.read_text())
+    try:
+        profile, by_profile, declined = settings_profile.for_repository(raw, repo)
+    except settings_profile.Unclassified as e:
+        print(f'check-settings: {e}', file=sys.stderr)
+        return 2
     s = settings_members.expand(
-        settings_owner.for_owner(json.loads(settings.read_text()), repo.split('/')[0]), members)
+        settings_owner.for_owner(by_profile, repo.split('/')[0]), members)
+    print(f'profile: {profile}')
+    for section, sentence in declined.items():
+        print(f'{section}: declined; {sentence}')
+    standalone = profile != 'program'
     diffs = []
 
     live, err = api(f'repos/{repo}')
     if live is None:
         print(f'check-settings: could not read {repo}: {err}', file=sys.stderr)
         return 2
-    diffs.extend(repo_read_diffs(repo, live, {**s['features'], **s['merging']}))
-    diffs.extend(metadata_diffs(repo, live, s))
+    wanted = {}
+    for section in ('features', 'merging'):
+        if settings_profile.judged(declined, section):
+            wanted.update(s[section])
+    diffs.extend(repo_read_diffs(repo, live, wanted))
+    if settings_profile.judged(declined, 'metadata'):
+        diffs.extend(metadata_diffs(repo, live, s, standalone=standalone))
 
-    ssa = (live.get('security_and_analysis') or {})
-    if not ssa:
-        diffs.append('security/security_and_analysis: the API returns no block for this token, so '
-                     'the four toggles are unverifiable by read here; they were verified at '
-                     'apply time, and an organization token would make this row readable')
-    else:
-        for key, want in (('secret_scanning', s['security']['secret_scanning']),
-                          ('secret_scanning_push_protection', s['security']['secret_scanning_push_protection'])):
-            status = (ssa.get(key) or {}).get('status')
-            got = {'enabled': True, 'disabled': False, None: None}.get(status, status)
-            if got != want:
-                diffs.append(f'security/{key}: file says {want}, repository has {got}')
+    if settings_profile.judged(declined, 'security'):
+        ssa = (live.get('security_and_analysis') or {})
+        if not ssa:
+            diffs.append('security/security_and_analysis: the API returns no block for this token, so '
+                         'the four toggles are unverifiable by read here; they were verified at '
+                         'apply time, and an organization token would make this row readable')
+        else:
+            for key, want in (('secret_scanning', s['security']['secret_scanning']),
+                              ('secret_scanning_push_protection',
+                               s['security']['secret_scanning_push_protection'])):
+                status = (ssa.get(key) or {}).get('status')
+                got = {'enabled': True, 'disabled': False, None: None}.get(status, status)
+                if got != want:
+                    diffs.append(f'security/{key}: file says {want}, repository has {got}')
+        diffs.extend(security_endpoint_diffs(repo, s))
 
-    diffs.extend(security_endpoint_diffs(repo, s))
+    if settings_profile.judged(declined, 'actions'):
+        perms, err = api(f'repos/{repo}/actions/permissions')
+        if perms is None:
+            diffs.append(f'actions/permissions unreadable: {err}')
+        else:
+            if perms.get('sha_pinning_required') != s['actions']['sha_pinning_required']:
+                diffs.append(f"actions sha_pinning_required: file says {s['actions']['sha_pinning_required']}, "
+                             f'repository has {perms.get("sha_pinning_required")}')
+            if perms.get('enabled') != s['actions']['enabled'] or \
+                    perms.get('allowed_actions') != s['actions']['allowed_actions']:
+                diffs.append(f"actions: file says {s['actions']['enabled']}/{s['actions']['allowed_actions']}, "
+                             f'repository has {perms.get("enabled")}/{perms.get("allowed_actions")}')
+        fork, err = api(f'repos/{repo}/actions/permissions/fork-pr-contributor-approval')
+        if fork is None:
+            diffs.append(f'actions fork pull request approval policy unreadable: {err}')
+        elif fork.get('approval_policy') != s['actions']['approval_policy']:
+            diffs.append(f"actions approval_policy: file says {s['actions']['approval_policy']}, "
+                         f'repository has {fork.get("approval_policy")}')
+        wf, err = api(f'repos/{repo}/actions/permissions/workflow')
+        if wf is None:
+            diffs.append(f'actions/workflow unreadable: {err}')
+        else:
+            if wf.get('default_workflow_permissions') != s['actions']['default_workflow_permissions']:
+                diffs.append(f"default_workflow_permissions: file says {s['actions']['default_workflow_permissions']}, "
+                             f"repository has {wf.get('default_workflow_permissions')}")
 
-    perms, err = api(f'repos/{repo}/actions/permissions')
-    if perms is None:
-        diffs.append(f'actions/permissions unreadable: {err}')
-    else:
-        if perms.get('sha_pinning_required') != s['actions']['sha_pinning_required']:
-            diffs.append(f"actions sha_pinning_required: file says {s['actions']['sha_pinning_required']}, "
-                         f'repository has {perms.get("sha_pinning_required")}')
-        if perms.get('enabled') != s['actions']['enabled'] or \
-                perms.get('allowed_actions') != s['actions']['allowed_actions']:
-            diffs.append(f"actions: file says {s['actions']['enabled']}/{s['actions']['allowed_actions']}, "
-                         f'repository has {perms.get("enabled")}/{perms.get("allowed_actions")}')
-    fork, err = api(f'repos/{repo}/actions/permissions/fork-pr-contributor-approval')
-    if fork is None:
-        diffs.append(f'actions fork pull request approval policy unreadable: {err}')
-    elif fork.get('approval_policy') != s['actions']['approval_policy']:
-        diffs.append(f"actions approval_policy: file says {s['actions']['approval_policy']}, "
-                     f'repository has {fork.get("approval_policy")}')
-    wf, err = api(f'repos/{repo}/actions/permissions/workflow')
-    if wf is None:
-        diffs.append(f'actions/workflow unreadable: {err}')
-    else:
-        if wf.get('default_workflow_permissions') != s['actions']['default_workflow_permissions']:
-            diffs.append(f"default_workflow_permissions: file says {s['actions']['default_workflow_permissions']}, "
-                         f"repository has {wf.get('default_workflow_permissions')}")
+        sel, err = api(f'repos/{repo}/actions/permissions/selected-actions')
+        if sel is None:
+            diffs.append(f'actions allowlist unreadable: {err}')
+        else:
+            for key in ('github_owned_allowed', 'verified_allowed'):
+                if sel.get(key) != s['actions'][key]:
+                    diffs.append(f"actions {key}: file says {s['actions'][key]}, repository has {sel.get(key)}")
+            want_p, got_p = set(s['actions']['patterns_allowed']), set(sel.get('patterns_allowed') or [])
+            if want_p != got_p:
+                diffs.append(f'actions patterns_allowed differ; missing {sorted(want_p - got_p)}, '
+                             f'extra {sorted(got_p - want_p)}')
 
-    sel, err = api(f'repos/{repo}/actions/permissions/selected-actions')
-    if sel is None:
-        diffs.append(f'actions allowlist unreadable: {err}')
-    else:
-        for key in ('github_owned_allowed', 'verified_allowed'):
-            if sel.get(key) != s['actions'][key]:
-                diffs.append(f"actions {key}: file says {s['actions'][key]}, repository has {sel.get(key)}")
-        want_p, got_p = set(s['actions']['patterns_allowed']), set(sel.get('patterns_allowed') or [])
-        if want_p != got_p:
-            diffs.append(f'actions patterns_allowed differ; missing {sorted(want_p - got_p)}, '
-                         f'extra {sorted(got_p - want_p)}')
+    if settings_profile.judged(declined, 'environment'):
+        if s.get('environment') is None:
+            environments, err = api(f'repos/{repo}/environments')
+            if environments is None:
+                diffs.append(f'environments unreadable: {err}')
+            else:
+                diffs.extend(absent_environment_diffs('crates-io', environments.get('environments')))
+        else:
+            env, err = api(f'repos/{repo}/environments/{s["environment"]["name"]}')
+            if env is None:
+                diffs.append(rulesets_unreadable(repo, f'environment {s["environment"]["name"]}: {err}'))
+            else:
+                # protection_rules is a list of rule objects; the reviewers ride the one of type
+                # required_reviewers (measured live on the exit-test repository).
+                got = set()
+                for rule in env.get('protection_rules') or []:
+                    if rule.get('type') == 'required_reviewers':
+                        got |= {r.get('reviewer', {}).get('login') for r in rule.get('reviewers', [])}
+                want = set(s['environment']['reviewers'])
+                if got != want:
+                    diffs.append(f'environment reviewers: file says {sorted(want)}, repository has {sorted(got)}')
 
-    env, err = api(f'repos/{repo}/environments/{s["environment"]["name"]}')
-    if env is None:
-        diffs.append(rulesets_unreadable(repo, f'environment {s["environment"]["name"]}: {err}'))
-    else:
-        # protection_rules is a list of rule objects; the reviewers ride the one of type
-        # required_reviewers (measured live on the exit-test repository).
-        got = set()
-        for rule in env.get('protection_rules') or []:
-            if rule.get('type') == 'required_reviewers':
-                got |= {r.get('reviewer', {}).get('login') for r in rule.get('reviewers', [])}
-        want = set(s['environment']['reviewers'])
-        if got != want:
-            diffs.append(f'environment reviewers: file says {sorted(want)}, repository has {sorted(got)}')
+    if settings_profile.judged(declined, 'rulesets'):
+        live_rulesets, err = api(f'repos/{repo}/rulesets?per_page=100')
+        if live_rulesets is None:
+            diffs.append(rulesets_unreadable(repo, err))
+        else:
+            by_name = {r['name']: r for r in live_rulesets}
+            for rs in s['rulesets']:
+                got = by_name.get(rs['name'])
+                if got is None:
+                    diffs.append(f'ruleset "{rs["name"]}": missing')
+                    continue
+                if got.get('enforcement') != rs['enforcement']:
+                    diffs.append(f'ruleset "{rs["name"]}": enforcement is {got.get("enforcement")}')
+                detail, err = api(f'repos/{repo}/rulesets/{got["id"]}')
+                if detail is None:
+                    diffs.append(f'ruleset "{rs["name"]}": could not read the detail: {err}')
+                    continue
+                diffs.extend(ruleset_diffs(rs, detail))
 
-    live_rulesets, err = api(f'repos/{repo}/rulesets?per_page=100')
-    if live_rulesets is None:
-        diffs.append(rulesets_unreadable(repo, err))
-    else:
-        by_name = {r['name']: r for r in live_rulesets}
-        for rs in s['rulesets']:
-            got = by_name.get(rs['name'])
-            if got is None:
-                diffs.append(f'ruleset "{rs["name"]}": missing')
-                continue
-            if got.get('enforcement') != rs['enforcement']:
-                diffs.append(f'ruleset "{rs["name"]}": enforcement is {got.get("enforcement")}')
-            detail, err = api(f'repos/{repo}/rulesets/{got["id"]}')
-            if detail is None:
-                diffs.append(f'ruleset "{rs["name"]}": could not read the detail: {err}')
-                continue
-            diffs.extend(ruleset_diffs(rs, detail))
-
-    labels, err = api(f'repos/{repo}/labels?per_page=100')
-    if labels is None:
-        diffs.append(f'labels unreadable: {err}')
-    else:
-        have = {l['name'] for l in labels}
-        for label in s['labels']:
-            if label['name'] not in have:
-                diffs.append(f'label {label["name"]}: missing')
+    if settings_profile.judged(declined, 'labels'):
+        labels, err = api(f'repos/{repo}/labels?per_page=100')
+        if labels is None:
+            diffs.append(f'labels unreadable: {err}')
+        else:
+            have = {l['name'] for l in labels}
+            for label in s['labels']:
+                if label['name'] not in have:
+                    diffs.append(f'label {label["name"]}: missing')
 
     if diffs:
         print(f'check-settings: {len(diffs)} difference(s) between the template and {repo}:')

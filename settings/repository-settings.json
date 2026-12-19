@@ -15,11 +15,13 @@
 
   "descriptions": {
     "_readme": "A repository's description is its Cargo.toml `description` on the default branch (helpers/settings_description.py reads it through the GitHub API), the same line crates.io shows. An entry here is used instead: it is the only source for a repository whose root is a virtual workspace, and it overrides a root package's own text. helpers/settings_description.py refuses an entry that names nife or runs past 350 characters; apply-settings writes it and check-settings reads it back.",
-    "ext4": "An ext4 file server, its rsext4 adapter, and the host tool that writes a volume through it, with an oracle that judges the server against debugfs and e2fsck."
+    "ext4": "An ext4 file server, its rsext4 adapter, and the host tool that writes a volume through it, with an oracle that judges the server against debugfs and e2fsck.",
+    "nife": "A capability microkernel in Rust for aarch64, riscv64 and x86_64, with machine-checked proofs of the capability core. Built from the first instruction; benchmarked against Linux, macOS, and seL4."
   },
 
   "extra_topics": {
     "_readme": "A crate's own topics, keyed by the repository's name (without the owner, as in descriptions), set after the shared topics in metadata.topics. Setting topics replaces the whole list, so a topic that is not here or in metadata.topics is removed by script/apply-settings, and script/check-settings reports any difference between this file and the live list (helpers/settings_topics.py). A topic here must not repeat a shared one. The key name is provisional until calef's naming pass.",
+    "nife": ["aarch64", "capability-based-security", "microkernel", "operating-system", "osdev", "riscv", "x86-64"],
     "designware_ethernet_quality_of_service": ["networking"],
     "designware_mobile_storage": ["emmc", "hardware", "riscv", "sd"],
     "device_tree_blob": ["device-tree"],
@@ -211,5 +213,102 @@
         "deletion": true
       }
     }
-  ]
+  ],
+  "profiles": {
+    "_readme": "What a repository is judged to be, chosen by what it delivers rather than by the organization that owns it (ruled 2026-12-19 UTC). A profile merges over the shared values and under the organization's owners entry, key by key, rulesets by name. A declined section names what the profile does not judge, with the sentence that says who does; check-settings prints it, and printing the profile name first keeps the basis of every line visible. A repository's first release moves its row from unpublished-crate to published-crate in the same change that creates the crates-io environment.",
+    "published-crate": {
+      "_readme": "A Rust repository that delivers libraries and publishes them: every crate value, including the crates-io environment."
+    },
+    "unpublished-crate": {
+      "_readme": "A Rust repository that delivers libraries and has not published: every crate value except the crates-io environment, which a repository that publishes nothing has no use for. The environment is named for removal, and the release that publishes moves this row.",
+      "environment": null
+    },
+    "program": {
+      "_readme": "A Rust repository that delivers a program: the description comes from its descriptions entry, its topics from extra_topics, which actions may run from actions, and its merge and tag rules are its own.",
+      "environment": null,
+      "declined": {
+        "rulesets": "judged by the repository's own record, not this template"
+      }
+    },
+    "not-rust": {
+      "_readme": "A repository with no Rust at the root: the security toggles and the actions reading are judged here, and the rest is the repository's own.",
+      "declined": {
+        "features": "judged by the repository's own record, not this template",
+        "merging": "judged by the repository's own record, not this template",
+        "metadata": "judged by the repository's own record, not this template",
+        "environment": "judged by the repository's own record, not this template",
+        "rulesets": "judged by the repository's own record, not this template",
+        "labels": "judged by the repository's own record, not this template"
+      }
+    }
+  },
+  "kinds": {
+    "_readme": "The profile each public repository is judged by. A repository with no row is unclassified: check-settings exits non-zero rather than judge it as a crate, and script/settings-census fails for every row this table lacks. A private repository is never named here, because this file is public; the census counts those and says how many it skipped. Two rows are not what the name suggests: nifeos/nife is a program because its programs ship in the image, and nifeos/ext4 is a crate repository whose four packages say publish = false, so it carries no crates-io environment until its first release moves the row. nifeos/kani has no row: it holds the Kani verifier's own tree and workflows, and its kind is an open question beside this table rather than a guess made here.",
+    "nifeos/agent_workflow": "not-rust",
+    "nifeos/basalt": "not-rust",
+    "nifeos/basalt-backup": "not-rust",
+    "nifeos/capability_manifest_note": "unpublished-crate",
+    "nifeos/caretaker_start_conventions": "unpublished-crate",
+    "nifeos/domain_name_resolution_contract": "unpublished-crate",
+    "nifeos/ext4": "unpublished-crate",
+    "nifeos/file_system_fixture": "unpublished-crate",
+    "nifeos/fuzz-host": "not-rust",
+    "nifeos/inter_process_communication": "unpublished-crate",
+    "nifeos/memory_region_heap": "unpublished-crate",
+    "nifeos/moho_abi": "unpublished-crate",
+    "nifeos/nife": "program",
+    "nifeos/nifefs": "unpublished-crate",
+    "nifeos/nifeos.org": "not-rust",
+    "nifeos/record": "not-rust",
+    "nifeos/subtree_scope": "unpublished-crate",
+    "nifeos/user_mode_runtime": "unpublished-crate",
+    "nifeos/write_log_damage": "unpublished-crate",
+    "partsfoundry/byte_glob": "unpublished-crate",
+    "partsfoundry/capability_table": "published-crate",
+    "partsfoundry/crate-workflows": "not-rust",
+    "partsfoundry/crate-workflows-test": "unpublished-crate",
+    "partsfoundry/designware_ethernet_quality_of_service": "unpublished-crate",
+    "partsfoundry/designware_mobile_storage": "unpublished-crate",
+    "partsfoundry/device_tree_blob": "published-crate",
+    "partsfoundry/domain_name_stub_resolver": "unpublished-crate",
+    "partsfoundry/e1000e_ethernet": "unpublished-crate",
+    "partsfoundry/ethernet_link_state": "unpublished-crate",
+    "partsfoundry/extensible_host_controller_interface": "unpublished-crate",
+    "partsfoundry/file_allocation_table": "published-crate",
+    "partsfoundry/generational_table": "published-crate",
+    "partsfoundry/globally_unique_id_partition_table": "unpublished-crate",
+    "partsfoundry/intrusive_queue": "unpublished-crate",
+    "partsfoundry/jh7110_audio_output": "unpublished-crate",
+    "partsfoundry/jh7110_clock_and_reset": "published-crate",
+    "partsfoundry/jh7110_clock_and_reset_devices": "unpublished-crate",
+    "partsfoundry/jh7110_entropy": "unpublished-crate",
+    "partsfoundry/jh7110_pci_express": "published-crate",
+    "partsfoundry/jh7110_watchdog": "published-crate",
+    "partsfoundry/line_editor": "unpublished-crate",
+    "partsfoundry/master_boot_record": "unpublished-crate",
+    "partsfoundry/memory_address_kinds": "unpublished-crate",
+    "partsfoundry/network_time_protocol": "unpublished-crate",
+    "partsfoundry/non_volatile_memory_express": "unpublished-crate",
+    "partsfoundry/page_frames": "unpublished-crate",
+    "partsfoundry/page_tables": "unpublished-crate",
+    "partsfoundry/pci_configuration_space": "published-crate",
+    "partsfoundry/rsext4": "published-crate",
+    "partsfoundry/sha256_digest": "unpublished-crate",
+    "partsfoundry/static_elf": "unpublished-crate",
+    "partsfoundry/test_and_set_lock": "unpublished-crate",
+    "partsfoundry/universal_serial_bus_host": "published-crate"
+  },
+  "overrides": {
+    "_readme": "What one repository needs beyond its profile, keyed by full name and merged after it, with the reason beside the entry. Nife's two own reusable workflows are the first: they are true of that repository and of no other program, and a pattern without the @* suffix matches no reference (measured on the canary: startup_failure with empty referenced_workflows).",
+    "nifeos/nife": {
+      "actions": {
+        "patterns_allowed": [
+          "taiki-e/install-action@*",
+          "partsfoundry/crate-workflows/.github/workflows/*@*",
+          "nifeos/nife/.github/workflows/*@*",
+          "nifeos/agent_workflow/.github/workflows/*@*"
+        ]
+      }
+    }
+  }
 }
