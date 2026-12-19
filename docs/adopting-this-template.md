@@ -103,7 +103,7 @@ add the repository's full name to its `kinds` table and name one of four profile
 | `published-crate` | Rust libraries that reach crates.io, so the `crates-io` environment with its reviewers is required |
 | `unpublished-crate` | Rust libraries that have not reached crates.io: every crate value except that environment, which is named for removal if it exists |
 | `program` | a Rust program: the description comes from a `descriptions` entry, the topics from `extra_topics`, `actions` states which actions may run, and the merge and tag rules belong to the repository |
-| `not-rust` | no Rust at the root: the security toggles, the actions reading and the queue's labels |
+| `not-rust` | no Rust at the root: the description comes from a `descriptions` entry, which is required rather than optional, and the security toggles, the actions reading and the queue's labels are judged; the topics stay the repository's own, since the shared ones name Rust crates |
 
 A fork is not one of these repositories at all (ruled 2026-12-19 UTC): the organization holds what it
 governs, and a fork carries a project it does not. A carried fork lives in the personal account, which is

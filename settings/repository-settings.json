@@ -14,9 +14,16 @@
   },
 
   "descriptions": {
-    "_readme": "A repository's description is its Cargo.toml `description` on the default branch (helpers/settings_description.py reads it through the GitHub API), the same line crates.io shows. An entry here is used instead: it is the only source for a repository whose root is a virtual workspace, and it overrides a root package's own text. helpers/settings_description.py refuses an entry that names nife or runs past 350 characters; apply-settings writes it and check-settings reads it back.",
+    "_readme": "A repository's description is its Cargo.toml `description` on the default branch (helpers/settings_description.py reads it through the GitHub API), the same line crates.io shows. An entry here is used instead: it is the only source for a repository whose root is a virtual workspace, it is required for a `not-rust` repository, which has no Cargo.toml to read, and it overrides a root package's own text. helpers/settings_description.py refuses an entry that names nife when the repository is a crate, or one that runs past 350 characters; a program's entry and a `not-rust` repository's entry may name nife, because both say what the organization is for rather than what a standalone library is. apply-settings writes the entry and check-settings reads it back.",
+    "agent_workflow": "Agent definitions and workflow skills for working on the nifeos repositories",
+    "basalt": "The first-party nife distribution: nife pinned at a commit, gated by its own system test, bumped daily.",
+    "basalt-backup": "basalt's index at its second address, basalt.crickertech.com (GitHub Pages). Filled by nifeos/basalt's publish; do not commit here.",
+    "crate-workflows": "Shared CI for Rust crate repositories: reusable check, proofs, weekly, mutation, fuzz and release workflows, caller scaffolds, and settings apply/check; the reference host is partsfoundry, and its canary is partsfoundry/crate-workflows-test",
     "ext4": "An ext4 file server, its rsext4 adapter, and the host tool that writes a volume through it, with an oracle that judges the server against debugfs and e2fsck.",
-    "nife": "A capability microkernel in Rust for aarch64, riscv64 and x86_64, with machine-checked proofs of the capability core. Built from the first instruction; benchmarked against Linux, macOS, and seL4."
+    "fuzz-host": "Tooling for the continuous fuzz host",
+    "nife": "A capability microkernel in Rust for aarch64, riscv64 and x86_64, with machine-checked proofs of the capability core. Built from the first instruction; benchmarked against Linux, macOS, and seL4.",
+    "nifeos.org": "The website at nifeos.org, built from the design record.",
+    "record": "The design record of nife: its decisions, roadmap, tenets and notes, with their history."
   },
 
   "extra_topics": {
@@ -231,11 +238,11 @@
       }
     },
     "not-rust": {
-      "_readme": "A repository with no Rust at the root: the security toggles, the actions reading and the queue's labels are judged here, and the rest is the repository's own. The labels are judged because they belong to the owner role rather than to what the repository holds: an issue is claimable only by carrying `triaged`, so a repository whose label set is its own would offer no work to its own owner. apply-settings adds the template's labels and patches a label of the same name, and removes none, so a repository's own scheme survives beside them.",
+      "_readme": "A repository with no Rust at the root: the description, the security toggles, the actions reading and the queue's labels are judged here, and the rest is the repository's own. The description comes from this file's `descriptions` entry, because there is no Cargo.toml to read, and an absent entry is a failure rather than a pass: silence reading as 'no answer' is what left the site's description naming the wrong domain for months. The topics stay the repository's own, since the shared ones name Rust crates. The labels are judged because they belong to the owner role rather than to what the repository holds: an issue is claimable only by carrying `triaged`, so a repository whose label set is its own would offer no work to its own owner.",
       "declined": {
         "features": "judged by the repository's own record, not this template",
         "merging": "judged by the repository's own record, not this template",
-        "metadata": "judged by the repository's own record, not this template",
+        "topics": "judged by the repository's own record, not this template",
         "environment": "judged by the repository's own record, not this template",
         "rulesets": "judged by the repository's own record, not this template"
       }

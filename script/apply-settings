@@ -208,7 +208,7 @@ def main(argv):
         print(f'apply-settings: nothing to apply; profile {profile} leaves every setting to the '
               f'repository')
         return 0
-    standalone = profile != 'program'
+    standalone = profile in ('published-crate', 'unpublished-crate')
     s = settings_members.expand(
         settings_owner.for_owner(by_profile, args.repo.split('/')[0]), args.member)
     refusals = []
@@ -227,7 +227,6 @@ def main(argv):
     crate = args.crate or repo.split('/')[-1]
     body = {}
     if settings_profile.judged(declined, 'metadata'):
-        body.update(s['metadata'])
         try:
             body['description'] = settings_description.description(
                 s, repo, (lambda: open(args.cargo_toml).read()) if args.cargo_toml
@@ -235,7 +234,10 @@ def main(argv):
         except (ValueError, OSError) as e:
             print(f'apply-settings: {e}', file=sys.stderr)
             return 1
-        body['homepage'] = f'https://docs.rs/{crate}'
+        # A homepage is a crate's docs.rs page. A repository that is not a crate has no such page,
+        # so its entry point stays the one its owner set, not a docs.rs URL that answers 404.
+        if standalone:
+            body['homepage'] = f'https://docs.rs/{crate}'
     for section in ('features', 'merging'):
         if settings_profile.judged(declined, section):
             body.update(s[section])
@@ -347,7 +349,7 @@ def main(argv):
             except json.JSONDecodeError:
                 pass
 
-    if settings_profile.judged(declined, 'metadata'):
+    if settings_profile.judged(declined, 'topics'):
         body = topics_body(s, repo, args.topic)
         if args.dry_run:
             print(f'apply-settings: (dry run) topics will be {body["names"]}')
