@@ -332,6 +332,9 @@ def main(argv):
     print(f'profile: {profile}')
     for section, sentence in declined.items():
         print(f'{section}: declined; {sentence}')
+    if not settings_profile.judges_anything(declined):
+        print(f'check-settings: {repo} is not judged by this template (profile: {profile})')
+        return 0
     standalone = profile != 'program'
     diffs = []
 

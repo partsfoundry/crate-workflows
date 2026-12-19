@@ -240,10 +240,23 @@
         "rulesets": "judged by the repository's own record, not this template",
         "labels": "judged by the repository's own record, not this template"
       }
+    },
+    "upstream-fork": {
+      "_readme": "A repository that carries someone else's project, which we contribute to instead of governing: its settings follow that project's own conventions, and this template judges nothing here. Whether such a fork belongs in this organization at all is a separate question, recorded beside this table rather than answered by it.",
+      "declined": {
+        "features": "the upstream project's own settings, not this template",
+        "merging": "the upstream project's own settings, not this template",
+        "metadata": "the upstream project's own settings, not this template",
+        "security": "the upstream project's own settings, not this template",
+        "actions": "the upstream project's own settings, not this template",
+        "environment": "the upstream project's own settings, not this template",
+        "rulesets": "the upstream project's own settings, not this template",
+        "labels": "the upstream project's own settings, not this template"
+      }
     }
   },
   "kinds": {
-    "_readme": "The profile each public repository is judged by. A repository with no row is unclassified: check-settings exits non-zero rather than judge it as a crate, and script/settings-census fails for every row this table lacks. A private repository is never named here, because this file is public; the census counts those and says how many it skipped. Two rows are not what the name suggests: nifeos/nife is a program because its programs ship in the image, and nifeos/ext4 is a crate repository whose four packages say publish = false, so it carries no crates-io environment until its first release moves the row. nifeos/kani has no row: it holds the Kani verifier's own tree and workflows, and its kind is an open question beside this table rather than a guess made here.",
+    "_readme": "The profile each public repository is judged by. A repository with no row is unclassified: check-settings exits non-zero rather than judge it as a crate, and script/settings-census fails for every row this table lacks. A private repository is never named here, because this file is public; the census counts those and says how many it skipped. Two rows are not what the name suggests: nifeos/nife is a program because its programs ship in the image, and nifeos/ext4 is a crate repository whose four packages say publish = false, so it carries no crates-io environment until its first release moves the row. nifeos/kani is an upstream-fork: it carries the Kani verifier's own tree and workflows, so its settings follow that project and this template judges nothing there. Whether a carried fork belongs in this organization at all is a question for the architect, not one a profile settles.",
     "nifeos/agent_workflow": "not-rust",
     "nifeos/basalt": "not-rust",
     "nifeos/basalt-backup": "not-rust",
@@ -254,6 +267,7 @@
     "nifeos/file_system_fixture": "unpublished-crate",
     "nifeos/fuzz-host": "not-rust",
     "nifeos/inter_process_communication": "unpublished-crate",
+    "nifeos/kani": "upstream-fork",
     "nifeos/memory_region_heap": "unpublished-crate",
     "nifeos/moho_abi": "unpublished-crate",
     "nifeos/nife": "program",
