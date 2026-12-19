@@ -27,9 +27,6 @@ The four profiles, ruled 2026-12-19 (UTC):
 - `not-rust` judges the description, the security toggles, the actions reading and the queue's
   labels, and declines the rest. It requires a `descriptions` entry: with no Cargo.toml to read,
   an absent entry would read as a description nobody checked.
-- `upstream-fork` judges nothing: the repository carries someone else's project, and its settings
-  follow that project. Whether such a fork belongs in this organization is a question beside the
-  table, not one a profile settles.
 
 The kinds table names public repositories only. A private repository is never named in this public
 file; the census counts those and says how many it skipped.
@@ -46,7 +43,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings_owner  # noqa: E402
 
-PROFILES = ('published-crate', 'unpublished-crate', 'program', 'not-rust', 'upstream-fork')
+PROFILES = ('published-crate', 'unpublished-crate', 'program', 'not-rust')
 SECTIONS = ('features', 'merging', 'metadata', 'topics', 'security', 'actions',
             'environment', 'rulesets', 'labels')
 TABLES = ('kinds', 'profiles', 'overrides')
