@@ -313,13 +313,22 @@
     "partsfoundry/universal_serial_bus_host": "published-crate"
   },
   "overrides": {
-    "_readme": "What one repository needs beyond its profile, keyed by full name and merged after it, with the reason beside the entry. Nife's two own reusable workflows are the first: they are true of that repository and of no other program, and a pattern without the @* suffix matches no reference (measured on the canary: startup_failure with empty referenced_workflows).",
+    "_readme": "What one repository needs beyond its profile, keyed by full name and merged after it, with the reason beside the entry. Nife's two own reusable workflows are the first: they are true of that repository and of no other program, and a pattern without the @* suffix matches no reference (measured on the canary: startup_failure with empty referenced_workflows). The second entry is a `not-rust` repository that calls one reusable workflow of `nifeos/agent_workflow` on a schedule, which the shared patterns do not admit: the first sweep found it before the allowlist was applied, not after the daily run went red. A list inside an override replaces the shared one, so an entry repeats every pattern its repository needs.",
     "nifeos/nife": {
       "actions": {
         "patterns_allowed": [
           "taiki-e/install-action@*",
           "partsfoundry/crate-workflows/.github/workflows/*@*",
           "nifeos/nife/.github/workflows/*@*",
+          "nifeos/agent_workflow/.github/workflows/*@*"
+        ]
+      }
+    },
+    "nifeos/nifeos.org": {
+      "actions": {
+        "patterns_allowed": [
+          "taiki-e/install-action@*",
+          "partsfoundry/crate-workflows/.github/workflows/*@*",
           "nifeos/agent_workflow/.github/workflows/*@*"
         ]
       }
