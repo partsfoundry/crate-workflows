@@ -93,6 +93,31 @@ sets `github = ["example"]`. `README.md` comes from `scaffold/README-crate.md`, 
 replaced by `example` and every placeholder filled. [The scaffold](../scaffold/README.md) describes
 the copy and the placeholders.
 
+### The kinds row
+
+`settings/repository-settings.json` judges a repository by what it delivers. Before anything else,
+add the repository's full name to its `kinds` table and name one of four profiles:
+
+| profile | what the repository delivers |
+|---|---|
+| `published-crate` | Rust libraries that reach crates.io, so the `crates-io` environment with its reviewers is required |
+| `unpublished-crate` | Rust libraries that have not reached crates.io: every crate value except that environment, which is named for removal if it exists |
+| `program` | a Rust program: the description comes from a `descriptions` entry, the topics from `extra_topics`, `actions` states which actions may run, and the merge and tag rules belong to the repository |
+| `not-rust` | no Rust at the root: the security toggles and the actions reading, nothing else |
+
+A repository with no row is refused, not judged as a crate: `check-settings` exits 2 as
+`unclassified`, and `script/apply-settings` refuses to apply anything. The refusal names the table,
+because silence reading as "crate" is what put a `crates-io` environment on a repository whose
+packages all say `publish = false`.
+
+The first release that publishes a crate moves its row to `published-crate` in the same change that
+creates the environment, so the first green reading includes it. Nothing else moves a row: the census
+asks crates.io and reports a disagreement as a question, and a person settles it.
+
+`script/settings-census` lists each organization's repositories and fails for every public one the
+table lacks. It never names a private repository, because this file is public; it counts them and says
+how many it skipped.
+
 ### Apply and check
 
 Run these from a Linux checkout of this repository, with `gh` authenticated. Run the first before
