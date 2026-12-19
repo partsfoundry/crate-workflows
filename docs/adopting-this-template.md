@@ -133,6 +133,11 @@ script/apply-settings example/example_thing --cargo-toml <path to Cargo.toml>
 script/check-settings example/example_thing
 ```
 
+A repository whose caller workflows do not yet name `merge_group` passes `--defer merge_queue`. The
+queue rule is then left out of the payload and the reading keeps showing it missing, which is honest;
+the alternative is a queue whose entries start no check and drop after the ruleset's timeout. The flag
+takes only a deferrable rule name, so a typo fails rather than deferring nothing.
+
 The first push must wait for `apply-settings`, because the Actions allowlist rejects a run that
 arrives before it. Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
 `settings/repository-settings.json` needs a `descriptions` entry for the repository's name;

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply settings/repository-settings.json to a crate repository, with gh api.
 
-    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--dry-run]
+    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--defer RULE]... [--dry-run]
 
 `--crate` fills the docs.rs homepage; `--topic` appends one more topic.
 The topics set are the shared ones, the repository's own entry in the file's `extra_topics` table
@@ -19,6 +19,14 @@ Every step reports what it did and what the API refused. A refusal is a
 finding, never a silent skip: some settings (organization teams, app installation permissions, the
 org Actions allowlist) need scopes a repository-scoped token does not carry, and the honest output
 is the list of what a person still owes. Exit 1 when anything was refused.
+
+`--defer merge_queue` leaves the merge-queue rule out of the ruleset payload, for a repository whose
+caller workflows do not yet name `merge_group`: a queue builds each entry and asks the required
+checks to report on that commit, and a workflow without the trigger starts no run for an entry, so
+the entry waits out `check_response_timeout_minutes` and drops. The deferral is declared on the
+command line, printed, and left visible by check-settings, which keeps reporting the missing rule
+until a later apply without the flag writes it. `--defer` takes only a name in `DEFERRABLE`, so a
+typo fails instead of quietly deferring nothing.
 """
 
 import argparse
@@ -128,6 +136,22 @@ def selftest():
         if got != want:
             ok = False
             print(f'FAIL {name}: expected {want}, got {got}')
+    rs = {'name': 'main', 'target': 'branch', 'enforcement': 'active', 'conditions': {},
+          'bypass_actors': [], 'rules': {'deletion': True, 'non_fast_forward': True,
+                                         'merge_queue': {'merge_method': 'MERGE'}}}
+    whole, dropped = ruleset_payload(rs)
+    deferred, was = ruleset_payload(rs, ('merge_queue',))
+    for name, got, want in (
+            ('nothing deferred drops nothing', (dropped, len(whole['rules'])), ([], 3)),
+            ('a deferred rule is named', was, ['merge_queue']),
+            ('a deferred rule leaves the payload',
+             sorted(r['type'] for r in deferred['rules']), ['deletion', 'non_fast_forward']),
+            ('every other rule keeps its parameters', deferred['rules'],
+             [{'type': 'deletion'}, {'type': 'non_fast_forward'}])):
+        if got != want:
+            ok = False
+            print(f'FAIL ruleset payload, {name}: expected {want!r}, got {got!r}')
+
     cfg = {'metadata': {'topics': ['rust']}, 'extra_topics': {'own': ['usb']}}
     for name, got, want in (('own topics are kept', topics_body(cfg, 'o/own', []), {'names': ['rust', 'usb']}),
                             ('a repository with none', topics_body(cfg, 'o/plain', []), {'names': ['rust']}),
@@ -183,6 +207,26 @@ def selftest():
     return 0 if ok else 1
 
 
+DEFERRABLE = ('merge_queue',)
+
+
+def ruleset_payload(rs, defer=()):
+    """The ruleset API payload for `rs` with each rule named in `defer` left out, and the rules
+    actually dropped. A rule is deferrable only when it depends on something the apply cannot
+    change: `merge_queue` needs every caller workflow to name `merge_group`, which is a code change
+    in the repository, not a setting."""
+    rules = {t: v for t, v in rs['rules'].items() if t not in defer}
+    dropped = sorted(set(rs['rules']) & set(defer))
+    payload = {'name': rs['name'], 'target': rs['target'], 'enforcement': rs['enforcement'],
+               'conditions': rs['conditions'], 'bypass_actors': rs['bypass_actors'],
+               # A flag rule goes without parameters. An empty object is not the same: the
+               # tag ruleset's `update` rule has its own parameter schema, and GitHub answers
+               # {} with a 422 (measured on the canary, 2026-10-22).
+               'rules': [{'type': t, 'parameters': v} if isinstance(v, dict) else {'type': t}
+                         for t, v in rules.items()]}
+    return payload, dropped
+
+
 def main(argv):
     if argv[1:] == ['--selftest']:
         return selftest()
@@ -193,6 +237,9 @@ def main(argv):
     ap.add_argument('--topic', action='append', default=[])
     ap.add_argument('--cargo-toml')
     ap.add_argument('--dry-run', action='store_true')
+    ap.add_argument('--defer', action='append', default=[], choices=DEFERRABLE, metavar='RULE',
+                    help='leave a rule out of the ruleset payload, when what it needs is a code '
+                         'change in the repository rather than a setting')
     ap.add_argument('--settings', default=str(SETTINGS))
     args = ap.parse_args(argv[1:])
     raw = json.loads(open(args.settings).read())
@@ -212,6 +259,7 @@ def main(argv):
     s = settings_members.expand(
         settings_owner.for_owner(by_profile, args.repo.split('/')[0]), args.member)
     refusals = []
+    deferred_any = set()
 
     def step(label, *api, **kw):
         if args.dry_run:
@@ -322,13 +370,12 @@ def main(argv):
                 step(f'label {label["name"]}', f'repos/{repo}/labels', method='POST', json_body=label)
 
     for rs in (s['rulesets'] if settings_profile.judged(declined, 'rulesets') else []):
-        payload = {'name': rs['name'], 'target': rs['target'], 'enforcement': rs['enforcement'],
-                   'conditions': rs['conditions'], 'bypass_actors': rs['bypass_actors'],
-                   # A flag rule goes without parameters. An empty object is not the same: the
-                   # tag ruleset's `update` rule has its own parameter schema, and GitHub answers
-                   # {} with a 422 (measured on the canary, 2026-10-22).
-                   'rules': [{'type': t, 'parameters': v} if isinstance(v, dict) else {'type': t}
-                             for t, v in rs['rules'].items()]}
+        payload, deferred = ruleset_payload(rs, args.defer)
+        deferred_any.update(deferred)
+        for rule in deferred:
+            print(f'apply-settings: deferred: rule {rule} of ruleset "{rs["name"]}" '
+                  f'(--defer {rule}); a queue entry starts no check for a caller without '
+                  f'merge_group')
         made = None
         live_rulesets = call(f'rulesets of {repo}: read', f'repos/{repo}/rulesets?per_page=100', method='GET')
         existing_id = None
@@ -354,6 +401,10 @@ def main(argv):
         if args.dry_run:
             print(f'apply-settings: (dry run) topics will be {body["names"]}')
         step('topics', f'repos/{repo}/topics', method='PUT', json_body=body)
+
+    if deferred_any:
+        print(f'\napply-settings: deferred by declaration: {", ".join(sorted(deferred_any))}; the '
+              f'repository ledger records why, and check-settings keeps reporting the rule missing')
 
     if refusals:
         print(f'\napply-settings: {len(refusals)} setting(s) refused; a person owes these:')
