@@ -62,7 +62,7 @@ census are in [docs/ratified-names.md](docs/ratified-names.md).
 
 ## What each nife gate became
 
-Each gate nife runs maps to a job here, or was dropped with a reason. The table of all of them is
+Each gate nife runs maps to a job here, or appears with a reason for dropping it. The table of all of them is
 in [docs/nife-gates.md](docs/nife-gates.md).
 
 ## When a shared engine grows
@@ -104,12 +104,11 @@ write here) and fails naming the secret when one is missing.
 
 ## Repository configuration
 
-`settings/repository-settings.json` is the one description of what a crate repository is
-configured to be, not of this template, whose own differences are written down in
-`docs/known-limitations.md`. It covers features and merge behavior. It also covers the two
+`settings/repository-settings.json` holds the configuration of a crate repository, not of this
+template, whose own differences live in `docs/known-limitations.md`. It covers features and merge
+behavior. It also covers the two
 rulesets, the `crates-io` environment with a person as required reviewer, security features, Actions
-permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`; a setting the API refuses
-is reported and failed, never skipped. `script/check-settings` reads the live settings
+permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`. When the API refuses a setting, the script reports it and fails, never skipping it. `script/check-settings` reads the live settings
 back and fails on any difference. A repository's description is its Cargo.toml `description`; a crate without one fails. The weekly `settings-drift` job runs it, so a hand edit is a red run.
 Its `template` block names the organization this template serves, the repository whose workflows
 callers pin, and the exact repositories elsewhere that count as ours. The `app` slugs name the
@@ -118,8 +117,8 @@ second organization changes the settings values and no helper.
 
 The architect rules a crate repository keeps: a dependency new to the crate's graph, and a
 breaking change cargo-semver-checks reports against the previous release tag. The semver rule holds
-only a break the pull request introduces. It checks the merge base against the same tag, and a
-break already on the base branch was ruled in its own pull request, so it does not hold a later
+only a break the pull request introduces. It checks the merge base against the same tag; a break
+already on the base branch had its own pull request and ruling, so the rule does not hold a later
 one. A diff that touches no `.rs` file (build scripts included) and no `Cargo.toml` does not run
 the tool. `Cargo.lock` is not in that filter: a dependent resolves its own lockfile, and the tool
 reads only the crate's own items. Everything else
@@ -130,15 +129,15 @@ tree) lives in nife and stays there.
 
 A crate under the fixed limits never needs this, and `check.yml` does not call it. A caller whose debt is too large to pay at once may hold it with `helpers/ratchet.py`.
 
-It reads `<measure>`, `<key>` and `<count>` lines, tab separated, on standard input. A count above its row, or above 0 with no row, fails. Each row is a ceiling: a count below it passes, and `bank` lowers it. A row whose count is 0 fails until `bank` drops it. With `--base REF`, no row may be added or raised. `--base-counts FILE`: the caller's counts at the base; a count above its count there fails.
+It reads `<measure>`, `<key>` and `<count>` lines, tab separated, on standard input. A count above its row, or above 0 with no row, fails. Each row is a ceiling: a count below it passes, and `bank` lowers it. A row whose count is 0 fails until `bank` drops it. With `--base REF`, a change cannot add or raise a row. `--base-counts FILE`: the caller's counts at the base; a count above its count there fails.
 
 Three counters print that format: `passive_voice.py --counts`, `typos_counts.py` and `in_body_comments.py`. Each file's header is its manual.
 
 ## Required checks
 
 The ruleset on `main` requires eleven checks through a merge queue: the seven `check /` jobs, the
-three `proofs /` jobs, and the hold. The queue builds each entry on current `main`, so no branch
-update is needed first. Each reporting workflow takes `merge_group`, the check workflows
+three `proofs /` jobs, and the hold. The queue builds each entry on current `main`, so the entry
+needs no branch update first. Each reporting workflow takes `merge_group`, the check workflows
 with `types: [checks_requested]` and the hold without one; without it an entry waits for checks that
 never start.
 
@@ -188,7 +187,7 @@ cp -R ../crate-workflows/scaffold/. .
 python3 ../crate-workflows/helpers/scaffold_fill.py --name <repository> --pins <SHA> --tag v<N> .
 ```
 
-The caller job ids are fixed, so `check / fmt` and the other required-check names resolve. In a
+Each caller fixes its job ids, so `check / fmt` and the other required-check names resolve. In a
 workspace, `settings_members.py` expands the checks to `check-<crate> / ...` and
 `proofs-<crate> / ...`, and the tags become `<crate>-v<version>`. The `label`, `hold`, `ruled`,
 `arm` and `stale` callers copy unchanged from `scaffold/caller-workflows/`. An adopter in another
@@ -216,8 +215,8 @@ script/apply-settings <owner/name> [--cargo-toml PATH] [--member CRATE]... [--dr
 
 The first push must wait for this: the Actions allowlist rejects a run that arrives before it.
 Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
-`settings/repository-settings.json` needs a `descriptions` entry for its name, since a crate with
-neither is refused.
+`settings/repository-settings.json` needs a `descriptions` entry for its name; `apply-settings`
+refuses a crate with neither.
 `apply-settings` merges `settings/repository-settings.json` for the repository's owner, reports
 every API refusal, and exits 1 with the list of what a person still owes. It never skips a setting.
 `script/check-settings <owner/name> [--member CRATE]...` reads the live settings back and fails on
@@ -236,12 +235,12 @@ The shipped `template` block is:
 
 `organization` names the organization the template serves. `repository` names the repository whose
 workflows callers pin. `repositories_elsewhere` lists exact `owner/name` entries that count as ours;
-a glob is refused at load. An adopter in another organization leaves the block unchanged. It adds
+the loader refuses a glob. An adopter in another organization leaves the block unchanged. It adds
 one `owners.<org>` entry to `settings/repository-settings.json` in this repository, merged before
 apply and check. The entry carries its `team`, `app.slug`, `environment.reviewers`, and the tags
 ruleset `bypass_actors` naming its App's numeric `actor_id`. `helpers/settings_owner.py` merges a
 dictionary key by key and rulesets by name, and replaces any other value, lists included. A `_` key
-is a comment. An override of a ruleset the file does not name is refused. The shared
+is a comment. The loader refuses an override of a ruleset the file does not name. The shared
 `actions.patterns_allowed` keeps `partsfoundry/crate-workflows/.github/workflows/*@*`, because every
 caller pins this template. `helpers/organization.py` derives the trusted `{slug}[bot]` logins from
 the shared `app.slug` and every owners entry's `app.slug`. No helper changes. The exact JSON is in
@@ -273,7 +272,7 @@ release path is in [docs/release-path.md](docs/release-path.md).
 The merge queue on `main` requires the eleven checks listed under
 [Required checks](#required-checks). Each caller takes `merge_group`, so a queue entry runs them. A
 workspace repository names each crate's checks `check-<crate> / ...` and `proofs-<crate> / ...`. The
-caller job ids are fixed, and that is what makes these names resolve.
+Each caller fixes its job ids, and that is what makes these names resolve.
 
 ### The label set
 
@@ -305,14 +304,15 @@ The adopter owns its crate code, tests, proofs, falsification patches, README, C
 copied configuration and exemption lists. It owns its pin-bump pull requests and its responses to a
 lag or settings-drift failure. Its organization owns the App, the secrets, the team, the `crates-io`
 environment reviewer, the fork approval policy, the crates.io trusted publisher, the first-publish
-token and the crates.io owner list. An entry in this repository's shared data lists
-(`helpers/own-crates.txt`, `helpers/crates-io-owners.txt`, `extra_topics`, `descriptions`) is
-requested by pull request here. This repository's releases, canary, settings and description remain
+token and the crates.io owner list. An adopter requests an entry in this repository's shared data
+lists (`helpers/own-crates.txt`, `helpers/crates-io-owners.txt`, `extra_topics`, `descriptions`)
+by pull request here. This repository's releases, canary, settings and description remain
 `partsfoundry`'s.
 
 ## EXAMPLES
 
-Adopt the template for a crate called `example_thing`:
+Adopt the template for a crate called `example_thing`. The new repository starts empty, so push the
+first commit by [the empty-repository bootstrap order](docs/adopting-this-template.md#the-first-push-to-an-empty-repository):
 
 ```sh
 gh repo create partsfoundry/example_thing --public --clone
@@ -323,7 +323,7 @@ python3 ../crate-workflows/helpers/scaffold_fill.py --name example_thing --pins 
 # put the crate under src/, its proofs under src/ with #[kani::proof],
 # its falsification patches under falsifications/
 git add -A && git commit -m "adopt the shared crate workflows"
-git push
+# push the first commit by the bootstrap order named above
 gh workflow run release.yml -f version=0.1.0 -f dry-run=true
 gh workflow run release.yml -f version=0.1.0 -f dry-run=false -f publish=false  # tag only
 gh workflow run release.yml -f version=0.1.0 -f dry-run=false -f publish=true   # publish

@@ -30,7 +30,7 @@ entry would outlive a throwaway repository.
    to the canary. Never create repository-level secrets of either name. Create `SETTINGS_TOKEN`
    with Administration read-only and Contents read and write on the canary. Create the `crates-io`
    environment reviewer through `apply-settings` or by hand. Set the organization fork approval
-   policy in organization settings. No `CRATES_IO_FIRST_PUBLISH_TOKEN` is needed while
+   policy in organization settings. The canary needs no `CRATES_IO_FIRST_PUBLISH_TOKEN` while
    `publish = false`.
 4. From a checkout of this repository with that entry on `main`, run the settings apply before the
    first push:
@@ -46,6 +46,9 @@ entry would outlive a throwaway repository.
    script/check-settings example/crate-workflows-test
    ```
 
+   Run both before the first push; step 5 pushes the first commit by
+   [the empty-repository bootstrap order](adopting-this-template.md#the-first-push-to-an-empty-repository).
+
 5. Copy `scaffold/` into the canary and fill the pins:
 
    ```sh
@@ -54,7 +57,10 @@ entry would outlive a throwaway repository.
    ```
 
    Make the post-copy edits in
-   [the worked example](adopting-this-template.md#the-pin). Commit and push.
+   [the worked example](adopting-this-template.md#the-pin). Commit, then push the first commit by
+   [the empty-repository bootstrap order](adopting-this-template.md#the-first-push-to-an-empty-repository).
+   The canary starts as an empty repository, so a direct first push to `main` fails once
+   `apply-settings` has installed the ruleset.
 
 ### What green looks like
 
