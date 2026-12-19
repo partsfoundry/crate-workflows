@@ -12,10 +12,12 @@ settings/repository-settings.json under the repository's name (the name without 
 entry survives a transfer). The table also overrides a root package's own description. A crate with
 no description anywhere is refused; no boilerplate stands in for it.
 
-A crate repository stands alone, so a description that names nife (nife, nifeos, nifefs) is refused,
-as is one longer than GitHub's limit of 350 characters. A program repository carries the descriptions
-of the program it holds, so its entry may name nife: `description(..., standalone=False)`, and
-`file_findings` reads the `kinds` table to exempt exactly the entries whose repository is a program.
+A crate repository stands alone, so a description that names nife (nife, nifeos, nifefs) is
+refused, as is one longer than GitHub's limit of 350 characters. The rule is a crate's rule: a program
+carries the descriptions of the program it holds, and a `not-rust` repository is the organization's own
+site, manifest or record, which says what it is for in its own words. `description(...,
+standalone=False)` takes the exemption, and `file_findings` reads the `kinds` table to exempt exactly the
+repositories whose profile is not a crate's.
 The selftest also reads the real settings file, so a refused entry fails `script/lint` before it
 reaches a repository.
 """
@@ -72,7 +74,15 @@ def description(settings, repo, cargo_toml, standalone=True):
     name = repo.split('/')[-1]
     text = (settings.get('descriptions') or {}).get(name)
     if text is None:
-        text = cargo_description(cargo_toml() if callable(cargo_toml) else cargo_toml)
+        try:
+            text = cargo_description(cargo_toml() if callable(cargo_toml) else cargo_toml)
+        except (ValueError, OSError) as e:
+            if standalone:
+                raise
+            raise ValueError(
+                f'{name} has no entry in `descriptions`: a repository whose profile is not a '
+                f"crate's declares its description there, and its Cargo.toml cannot be read ({e})"
+            ) from e
     if text is None:
         raise ValueError(f'{name} has no description: add `description` to the [package] table of its '
                          'Cargo.toml (a repository with no root package takes a `descriptions` entry)')
@@ -82,18 +92,21 @@ def description(settings, repo, cargo_toml, standalone=True):
     return text
 
 
-def program_repositories(settings):
-    """The names whose `kinds` row is a program profile, so their descriptions may name nife."""
+def non_crate_repositories(settings):
+    """The names whose `kinds` row is not a crate profile, so their descriptions may name nife: a
+    program holds its own program, and a `not-rust` repository is the organization's own site,
+    manifest or record."""
     kinds = {k: v for k, v in (settings.get('kinds') or {}).items() if not k.startswith('_')}
-    return {full.split('/')[-1] for full, profile in kinds.items() if profile == 'program'}
+    return {full.split('/')[-1] for full, profile in kinds.items()
+            if profile in ('program', 'not-rust')}
 
 
 def file_findings(settings):
     """Every refused description the settings file holds: each own entry, with the crate rule except
-    for the entries whose repository is a program."""
-    programs = program_repositories(settings)
+    for the entries whose repository's profile is not a crate's."""
+    own = non_crate_repositories(settings)
     return [f'descriptions.{k} {why}' for k, v in (settings.get('descriptions') or {}).items()
-            if not k.startswith('_') for why in [refusal(v, k not in programs)] if why]
+            if not k.startswith('_') for why in [refusal(v, k not in own)] if why]
 
 
 def selftest():
@@ -147,8 +160,23 @@ def selftest():
     program = {'descriptions': {'prog': 'The nife kernel'},
                'kinds': {'o/prog': 'program', 'o/crate': 'published-crate'}}
     expect('a program entry may name nife', file_findings(program), [])
+    not_rust = {'descriptions': {'site': 'The website at nifeos.org'},
+                'kinds': {'o/site': 'not-rust'}}
+    expect('a not-rust entry may name nife', file_findings(not_rust), [])
     expect('a program entry is read for a program', description(program, 'o/prog', '', standalone=False),
            'The nife kernel')
+    expect('a not-rust entry needs no Cargo.toml',
+           description(not_rust, 'o/site', lambda: 1 / 0, standalone=False), 'The website at nifeos.org')
+    try:
+        description({'descriptions': {}}, 'o/site',
+                    lambda: (_ for _ in ()).throw(ValueError('gh: Not Found (HTTP 404)')),
+                    standalone=False)
+        ok = False
+        print('FAIL a not-rust repository without an entry: accepted')
+    except ValueError as e:
+        if 'has no entry in `descriptions`' not in str(e):
+            ok = False
+            print(f'FAIL a not-rust repository without an entry: refused for another reason: {e}')
     expect('the same entry is refused under the crate rule', file_findings(
         {'descriptions': {'prog': 'The nife kernel'}, 'kinds': {'o/prog': 'published-crate'}}),
         ['descriptions.prog names nife; a crate repository stands alone'])
