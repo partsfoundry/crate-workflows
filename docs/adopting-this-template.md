@@ -104,11 +104,11 @@ add the repository's full name to its `kinds` table and name one of four profile
 | `unpublished-crate` | Rust libraries that have not reached crates.io: every crate value except that environment, which is named for removal if it exists |
 | `program` | a Rust program: the description comes from a `descriptions` entry, the topics from `extra_topics`, `actions` states which actions may run, and the merge and tag rules belong to the repository |
 | `not-rust` | no Rust at the root: the security toggles, the actions reading and the queue's labels |
-| `upstream-fork` | someone else's project that we carry and contribute to: its settings follow that project, and this template judges nothing here |
 
-A carried fork is a fork's question before it is a settings question: whether such a repository belongs
-in this organization at all is for the organization's owner to rule, and this file records the ruling
-rather than making it.
+A fork is not one of these repositories at all (ruled 2026-12-19 UTC): the organization holds what it
+governs, and a fork carries a project it does not. A carried fork lives in the personal account, which is
+where `nifeos/kani` went when its riscv64 patch series moved to `calef/kani`. A fork that reappears here
+has no row in `kinds`, so the census names it and no profile hides it.
 
 A repository with no row is refused, not judged as a crate: `check-settings` exits 2 as
 `unclassified`, and `script/apply-settings` refuses to apply anything. The refusal names the table,
