@@ -109,7 +109,7 @@ template, whose own differences live in `docs/known-limitations.md`. It covers f
 behavior. It also covers the two
 rulesets, the `crates-io` environment with a person as required reviewer, security features, Actions
 permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`. When the API refuses a setting, the script reports it and fails, never skipping it. `script/check-settings` reads the live settings
-back and fails on any difference. A repository's description is its Cargo.toml `description`; a crate without one fails. The weekly `settings-drift` job runs it, so a hand edit is a red run.
+back and fails on any difference. A repository's description is its Cargo.toml `description`; a crate without one fails. Its homepage follows one rule: an entry in the file's `own_sites` table is used as it stands; otherwise a package on crates.io whose `repository` field names this repository takes `https://docs.rs/<package>`; every other repository has the empty homepage. A first publish does not set it yet; [docs/known-limitations.md](docs/known-limitations.md) says what to run. The weekly `settings-drift` job runs the check, so a hand edit is a red run.
 Its `template` block names the organization this template serves, the repository whose workflows
 callers pin, and the exact repositories elsewhere that count as ours. The `app` slugs name the
 trusted release Apps. `helpers/organization.py` (provisional name) reads both at run time, so a
@@ -210,7 +210,7 @@ Run both scripts from a Linux checkout of this repository, with `gh` authenticat
 first push, run:
 
 ```sh
-script/apply-settings <owner/name> [--cargo-toml PATH] [--member CRATE]... [--dry-run]
+script/apply-settings <owner/name> [--crate NAME] [--cargo-toml PATH] [--member CRATE]... [--dry-run]
 ```
 
 The first push must wait for this: the Actions allowlist rejects a run that arrives before it.
@@ -219,9 +219,17 @@ Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
 refuses a crate with neither.
 `apply-settings` merges `settings/repository-settings.json` for the repository's owner, reports
 every API refusal, and exits 1 with the list of what a person still owes. It never skips a setting.
-`script/check-settings <owner/name> [--member CRATE]...` reads the live settings back and fails on
-any difference. The weekly `settings-drift` job runs the same check with `SETTINGS_TOKEN`. Neither
-script reads team membership, App installation or the organization fork approval policy.
+`script/check-settings <owner/name> [--member CRATE]... [--crate NAME]` reads the live settings
+back and fails on any difference. The weekly `settings-drift` job runs the same check with
+`SETTINGS_TOKEN`.
+The homepage rule applies to every profile that judges metadata, which is all four. `--crate NAME`
+names the package whose crates.io entry decides it, defaulting to the repository name.
+`apply-settings` sets the homepage, including the empty string that clears a wrong docs.rs link,
+and `check-settings` reports any difference. When crates.io cannot be asked, both print a notice
+and skip the homepage for that run rather than guess.
+[docs/known-limitations.md](docs/known-limitations.md) records that a first publish does not set
+the homepage yet. Neither script reads team membership, App installation or the organization fork
+approval policy.
 
 ### The template block and the owners entry
 

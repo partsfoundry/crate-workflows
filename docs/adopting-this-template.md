@@ -123,6 +123,23 @@ asks crates.io and reports a disagreement as a question, and a person settles it
 table lacks. It never names a private repository, because this file is public; it counts them and says
 how many it skipped.
 
+### The homepage rule
+
+A repository's homepage follows one rule (ruled 2026-12-19 UTC). An entry in the `own_sites` table
+in `settings/repository-settings.json` is used as it stands; the table is keyed by the repository
+name without the owner, as in `descriptions`, and an entry is declared there and never parsed from
+a description. The shipped entry is `basalt`, at `https://basalt.nifeos.org`; `nifeos.org` and
+`basalt-backup` stay empty until a ruling names them. Otherwise a package on crates.io whose
+`repository` field names this repository takes `https://docs.rs/<package>`. Every other repository
+has the empty homepage.
+
+`script/check-settings` and `script/apply-settings` apply the rule for every profile that judges
+metadata, which is all four. `--crate NAME` names the package looked up, defaulting to the
+repository name, and the empty string clears a wrong docs.rs link. When crates.io cannot be asked,
+both print a notice and skip the homepage for that run. `script/settings-census` asks about each
+crate-profile row's package and reports a crates.io `repository` field that names another
+repository as a question beside the row, never a change.
+
 ### Apply and check
 
 Run these from a Linux checkout of this repository, with `gh` authenticated. Run the first before
