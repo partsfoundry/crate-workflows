@@ -14,8 +14,11 @@ The table is declared, not derived (ruled 2026-12-19 UTC). Publishing is a state
 through, so a `publish` flag in a default branch and the presence of release tags both give the wrong
 answer: every repository says `publish = false` until its release flips it, and `line_editor` carries
 `v0.1.0-pre.2` with no crate on crates.io. This script therefore asks crates.io whether a package
-exists and prints a contradiction as a question beside the row. It never changes a row: a person
-settles it, and a first release moves the row in the change that creates the environment.
+exists and prints a contradiction as a question beside the row. The same answer names the package's
+`repository` field: a crate-profile row whose package crates.io has from another repository is a
+question too, because the homepage rule leaves that repository's homepage empty and whose crate the
+name is stays unproven until a person settles it. It never changes a row: a person settles it, and
+a first release moves the row in the change that creates the environment.
 
 Exit 0 when every public repository has a row, 1 when one lacks it, 2 on bad usage.
 """
@@ -23,12 +26,12 @@ Exit 0 when every public repository has a row, 1 when one lacks it, 2 on bad usa
 import json
 import subprocess
 import sys
-import urllib.error
-import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
+import settings_homepage  # noqa: E402
+
 SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
-AGENT = 'partsfoundry-crate-workflows settings census'
 
 
 def gh(*args):
@@ -68,16 +71,11 @@ def package_name(org, name):
 
 
 def on_crates(name):
-    """True when crates.io holds a crate of this name, False when it answers 404, None when the
-    question could not be asked. Trouble reaching crates.io is never an answer."""
-    request = urllib.request.Request(f'https://crates.io/api/v1/crates/{name}',
-                                     headers={'User-Agent': AGENT})
+    """(present, repository) from crates.io, or None when the question could not be asked. Trouble
+    reaching crates.io is never an answer."""
     try:
-        with urllib.request.urlopen(request, timeout=20):
-            return True
-    except urllib.error.HTTPError as e:
-        return False if e.code == 404 else None
-    except (urllib.error.URLError, TimeoutError):
+        return settings_homepage.crates_io(name)
+    except settings_homepage.LookupUnavailable:
         return None
 
 
@@ -87,9 +85,11 @@ def unclassified(kinds, org, repos):
                   if not private and f'{org}/{name}' not in kinds)
 
 
-def contradictions(kinds, org, repos, package_of, crates_has):
+def contradictions(kinds, org, repos, package_of, crates_ask):
     """The rows a reading disagrees with, each as a question naming the row and the measurement. It
-    never returns a row to change: publishing is a state, and a person settles it."""
+    never returns a row to change: publishing is a state, and a person settles it. The `repository`
+    field is read too, because a package crates.io has from another repository makes this row's
+    homepage empty by the rule."""
     out = []
     for name, private in sorted(repos):
         full = f'{org}/{name}'
@@ -101,16 +101,30 @@ def contradictions(kinds, org, repos, package_of, crates_has):
         package = package_of(org, name)
         if not package:
             continue
-        has = crates_has(package)
-        if has is None:
+        answer = crates_ask(package)
+        if answer is None:
             out.append(f'{full}: question: crates.io could not be asked about `{package}`; the row '
                        f'stays {profile} and the reading is not a verdict')
-        elif profile == 'published-crate' and not has:
-            out.append(f'{full}: question: the row says {profile}, crates.io has no `{package}`; if '
-                       f'the release has not happened, the row is unpublished-crate')
-        elif profile == 'unpublished-crate' and has:
-            out.append(f'{full}: question: the row says {profile}, crates.io has `{package}`; a '
-                       f'release has published it, so the row is published-crate')
+            continue
+        present, repository = answer
+        if not present:
+            if profile == 'published-crate':
+                out.append(f'{full}: question: the row says {profile}, crates.io has no '
+                           f'`{package}`; if the release has not happened, the row is '
+                           f'unpublished-crate')
+            continue
+        slug = settings_homepage.github_slug(repository) if repository else None
+        if slug is not None and slug.lower() == full.lower():
+            if profile == 'unpublished-crate':
+                out.append(f'{full}: question: the row says {profile}, crates.io has `{package}`; a '
+                           f'release has published it, so the row is published-crate')
+        elif repository is None:
+            out.append(f'{full}: question: the row says {profile}, crates.io has `{package}` and '
+                       f'names no repository; whether it is this repository\'s crate is unproven')
+        else:
+            other = slug or repository
+            out.append(f'{full}: question: the row says {profile}, crates.io has `{package}` from '
+                       f'{other}, not this repository; the homepage is empty')
     return out
 
 
@@ -133,7 +147,7 @@ def selftest():
     published = {'o/p': 'published-crate', 'o/u': 'unpublished-crate', 'o/n': 'not-rust',
                  'o/prog': 'program'}
     packages = {'p': 'has_one', 'u': 'none_yet', 'n': None, 'prog': ''}
-    answers = {'has_one': True, 'none_yet': False}
+    answers = {'has_one': (True, 'https://github.com/o/p'), 'none_yet': (False, None)}
     found = contradictions(published, 'o', [('p', False), ('u', False), ('n', False), ('prog', False),
                                             ('x', True)],
                            lambda org, name: packages[name],
@@ -144,6 +158,29 @@ def selftest():
                            lambda org, name: packages[name], lambda pkg: answers.get(pkg))
     expect('each disagreement is a question', len(found), 2)
     expect('the question names the row', all('question' in f for f in found), True)
+    unpublished = contradictions({'o/u': 'unpublished-crate'}, 'o', [('u', False)],
+                                 lambda org, name: 'none_yet',
+                                 lambda pkg: (True, 'https://github.com/o/u'))
+    expect('a published crate under an unpublished row is a question', len(unpublished), 1)
+    expect('that question names the published crate',
+           'crates.io has `none_yet`' in unpublished[0]
+           and 'published-crate' in unpublished[0], True)
+    for profile in ('published-crate', 'unpublished-crate'):
+        found = contradictions({'o/p': profile}, 'o', [('p', False)],
+                               lambda org, name: 'has_one',
+                               lambda pkg: (True, 'https://github.com/other/name'))
+        expect(f'a {profile} row whose crate names another repository is a question', len(found), 1)
+        expect(f'that {profile} question names the other repository',
+               'other/name' in found[0] and 'not this repository' in found[0], True)
+    found = contradictions({'o/p': 'published-crate'}, 'o', [('p', False)],
+                           lambda org, name: 'has_one', lambda pkg: (True, None))
+    expect('a crate that names no repository is a question', len(found), 1)
+    expect('that question says the crate is unproven',
+           'names no repository' in found[0] and 'unproven' in found[0], True)
+    absent = contradictions({'o/p': 'published-crate'}, 'o', [('p', False)],
+                            lambda org, name: 'has_one', lambda pkg: (False, None))
+    expect('a published row with no crate is a question',
+           'crates.io has no `has_one`' in absent[0], True)
     unreachable = contradictions(published, 'o', [('p', False)], lambda org, name: packages[name],
                                  lambda pkg: None)
     expect('an unreachable crates.io is not a verdict', 'not a verdict' in unreachable[0], True)
