@@ -5,13 +5,19 @@
 #
 #     helpers/fmt.sh [--root DIR] [--check] [--exclude PATH]...
 #
-# `cargo fmt --all` reaches one workspace. A tree with several (`tools/`, a `fuzz/`, a server that
+# `cargo fmt` reaches one workspace. A tree with several (`tools/`, a `fuzz/`, a server that
 # is its own workspace) needs one call per boundary, and a hand-written list of them goes stale the
 # day somebody adds one: a boundary this gate does not reach is a boundary nothing reaches, so an
 # unformatted file rides onto a green tree. So the boundaries are DERIVED: the root manifest, and
 # every tracked `Cargo.toml` that declares a `[workspace]` table. `--exclude PATH` skips a manifest
 # under PATH (repeatable); `vendor/` is always skipped, because a vendored tree is kept byte for
 # byte as its pin holds it.
+#
+# **The call is `cargo fmt --manifest-path`, deliberately without `--all`.** One manifest selects
+# every package in its own workspace either way, because the default selection is the workspace the
+# manifest roots. What `--all` adds is a caller's *local path dependencies*, which can belong to a
+# different workspace: in a tree that wraps a vendored engine, `--all` reaches the vendored source
+# and asks a gate about code the tree keeps byte for byte.
 #
 # Formatting is rustfmt's decision, so this script names no rustfmt options: a caller's
 # `rustfmt.toml` decides, and `--check` is the only flag added. There is no `--manifest-path`: a
@@ -86,5 +92,5 @@ args=""
 for manifest in $manifests; do
 	echo "==> fmt: $manifest"
 	# shellcheck disable=SC2086  # args is empty or one flag
-	cargo fmt --all --manifest-path "$manifest" ${args:+-- $args}
+	cargo fmt --manifest-path "$manifest" ${args:+-- $args}
 done

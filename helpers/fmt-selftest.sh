@@ -42,9 +42,9 @@ run() {
 # never touched.
 : >"$work/log"
 run --root "$tree" --exclude fixtures/
-grep -qx -- 'fmt --all --manifest-path Cargo.toml' "$work/log" || fail "the root workspace was not formatted"
-grep -qx -- 'fmt --all --manifest-path fuzz/Cargo.toml' "$work/log" || fail "a nested workspace was not formatted"
-grep -qx -- 'fmt --all --manifest-path tools/a/Cargo.toml' "$work/log" || fail "a tool workspace was not formatted"
+grep -qx -- 'fmt --manifest-path Cargo.toml' "$work/log" || fail "the root workspace was not formatted"
+grep -qx -- 'fmt --manifest-path fuzz/Cargo.toml' "$work/log" || fail "a nested workspace was not formatted"
+grep -qx -- 'fmt --manifest-path tools/a/Cargo.toml' "$work/log" || fail "a tool workspace was not formatted"
 grep -q 'crates/b/Cargo.toml' "$work/log" && fail "a plain crate was formatted as a boundary"
 grep -q 'fixtures/' "$work/log" && fail "--exclude did not skip the fixture"
 grep -q 'vendor/' "$work/log" && fail "a vendored workspace was formatted"
@@ -52,7 +52,7 @@ grep -q 'vendor/' "$work/log" && fail "a vendored workspace was formatted"
 # --check adds cargo's own flag, and changes nothing about the list.
 : >"$work/log"
 run --root "$tree" --check --exclude fixtures/
-grep -qx -- 'fmt --all --manifest-path Cargo.toml -- --check' "$work/log" || fail "--check did not reach cargo fmt"
+grep -qx -- 'fmt --manifest-path Cargo.toml -- --check' "$work/log" || fail "--check did not reach cargo fmt"
 [ "$(wc -l <"$work/log")" -eq 3 ] || fail "the check run formatted $(wc -l <"$work/log") boundaries, not 3"
 
 # A failing cargo fmt fails the run.
