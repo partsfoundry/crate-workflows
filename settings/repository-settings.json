@@ -231,14 +231,13 @@
       }
     },
     "not-rust": {
-      "_readme": "A repository with no Rust at the root: the security toggles and the actions reading are judged here, and the rest is the repository's own.",
+      "_readme": "A repository with no Rust at the root: the security toggles, the actions reading and the queue's labels are judged here, and the rest is the repository's own. The labels are judged because they belong to the owner role rather than to what the repository holds: an issue is claimable only by carrying `triaged`, so a repository whose label set is its own would offer no work to its own owner. apply-settings adds the template's labels and patches a label of the same name, and removes none, so a repository's own scheme survives beside them.",
       "declined": {
         "features": "judged by the repository's own record, not this template",
         "merging": "judged by the repository's own record, not this template",
         "metadata": "judged by the repository's own record, not this template",
         "environment": "judged by the repository's own record, not this template",
-        "rulesets": "judged by the repository's own record, not this template",
-        "labels": "judged by the repository's own record, not this template"
+        "rulesets": "judged by the repository's own record, not this template"
       }
     },
     "upstream-fork": {
