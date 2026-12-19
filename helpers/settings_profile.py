@@ -24,7 +24,9 @@ The four profiles, ruled 2026-12-19 (UTC):
 - `program` judges a Rust repository that delivers a program: description from its `descriptions`
   entry, its own topics, the actions reading, and the rulesets declined to the repository's own
   record.
-- `not-rust` judges the security toggles and the actions reading, and declines the rest.
+- `not-rust` judges the description, the security toggles, the actions reading and the queue's
+  labels, and declines the rest. It requires a `descriptions` entry: with no Cargo.toml to read,
+  an absent entry would read as a description nobody checked.
 - `upstream-fork` judges nothing: the repository carries someone else's project, and its settings
   follow that project. Whether such a fork belongs in this organization is a question beside the
   table, not one a profile settles.
@@ -45,8 +47,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings_owner  # noqa: E402
 
 PROFILES = ('published-crate', 'unpublished-crate', 'program', 'not-rust', 'upstream-fork')
-SECTIONS = ('features', 'merging', 'metadata', 'security', 'actions', 'environment',
-            'rulesets', 'labels')
+SECTIONS = ('features', 'merging', 'metadata', 'topics', 'security', 'actions',
+            'environment', 'rulesets', 'labels')
 TABLES = ('kinds', 'profiles', 'overrides')
 
 

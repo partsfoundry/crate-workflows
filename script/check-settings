@@ -130,10 +130,11 @@ def description_diffs(repo, live, s, cargo_toml=None, standalone=True):
     return [] if got == want else [f'metadata.description: file says {want!r}, repository has {got!r}']
 
 
-def metadata_diffs(repo, live, s, cargo_toml=None, standalone=True):
-    """The description and the topics of the live repository read against the file."""
-    return (description_diffs(repo, live, s, cargo_toml, standalone)
-            + settings_topics.differences(s, repo, live.get('topics')))
+def topics_diffs(repo, live, s):
+    """The topics of the live repository read against the file. A separate reading from the
+    description because a profile may judge one and not the other: a `not-rust` repository's words are
+    its own to declare, and the shared topics name Rust crates."""
+    return settings_topics.differences(s, repo, live.get('topics'))
 
 
 def absent_environment_diffs(name, environments):
@@ -270,7 +271,8 @@ def selftest():
                                 ('a lost own topic is drift', 'o/own', ['rust'], 1),
                                 ('an unlisted live topic is drift', 'o/plain', ['rust', 'usb'], 1)):
         text = 'Its own words' if repo == 'o/own' else 'Plain words'
-        found = metadata_diffs(repo, {'description': text, 'topics': live}, topics)
+        found = description_diffs(repo, {'description': text}, topics) + topics_diffs(
+            repo, {'topics': live}, topics)
         if len(found) != n:
             ok = False
             print(f'FAIL topics, {name}: expected {n} finding(s), got {found}')
@@ -335,7 +337,7 @@ def main(argv):
     if not settings_profile.judges_anything(declined):
         print(f'check-settings: {repo} is not judged by this template (profile: {profile})')
         return 0
-    standalone = profile != 'program'
+    standalone = profile in ('published-crate', 'unpublished-crate')
     diffs = []
 
     live, err = api(f'repos/{repo}')
@@ -348,7 +350,9 @@ def main(argv):
             wanted.update(s[section])
     diffs.extend(repo_read_diffs(repo, live, wanted))
     if settings_profile.judged(declined, 'metadata'):
-        diffs.extend(metadata_diffs(repo, live, s, standalone=standalone))
+        diffs.extend(description_diffs(repo, live, s, standalone=standalone))
+    if settings_profile.judged(declined, 'topics'):
+        diffs.extend(topics_diffs(repo, live, s))
 
     if settings_profile.judged(declined, 'security'):
         ssa = (live.get('security_and_analysis') or {})
