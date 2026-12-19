@@ -104,6 +104,11 @@ add the repository's full name to its `kinds` table and name one of four profile
 | `unpublished-crate` | Rust libraries that have not reached crates.io: every crate value except that environment, which is named for removal if it exists |
 | `program` | a Rust program: the description comes from a `descriptions` entry, the topics from `extra_topics`, `actions` states which actions may run, and the merge and tag rules belong to the repository |
 | `not-rust` | no Rust at the root: the security toggles and the actions reading, nothing else |
+| `upstream-fork` | someone else's project that we carry and contribute to: its settings follow that project, and this template judges nothing here |
+
+A carried fork is a fork's question before it is a settings question: whether such a repository belongs
+in this organization at all is for the organization's owner to rule, and this file records the ruling
+rather than making it.
 
 A repository with no row is refused, not judged as a crate: `check-settings` exits 2 as
 `unclassified`, and `script/apply-settings` refuses to apply anything. The refusal names the table,
