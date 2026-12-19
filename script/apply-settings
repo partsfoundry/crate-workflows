@@ -204,6 +204,10 @@ def main(argv):
     print(f'profile: {profile}')
     for section, sentence in declined.items():
         print(f'{section}: not applied; {sentence}')
+    if not settings_profile.judges_anything(declined):
+        print(f'apply-settings: nothing to apply; profile {profile} leaves every setting to the '
+              f'repository')
+        return 0
     standalone = profile != 'program'
     s = settings_members.expand(
         settings_owner.for_owner(by_profile, args.repo.split('/')[0]), args.member)

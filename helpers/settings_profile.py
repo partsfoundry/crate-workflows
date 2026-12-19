@@ -25,6 +25,9 @@ The four profiles, ruled 2026-12-19 (UTC):
   entry, its own topics, the actions reading, and the rulesets declined to the repository's own
   record.
 - `not-rust` judges the security toggles and the actions reading, and declines the rest.
+- `upstream-fork` judges nothing: the repository carries someone else's project, and its settings
+  follow that project. Whether such a fork belongs in this organization is a question beside the
+  table, not one a profile settles.
 
 The kinds table names public repositories only. A private repository is never named in this public
 file; the census counts those and says how many it skipped.
@@ -41,7 +44,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import settings_owner  # noqa: E402
 
-PROFILES = ('published-crate', 'unpublished-crate', 'program', 'not-rust')
+PROFILES = ('published-crate', 'unpublished-crate', 'program', 'not-rust', 'upstream-fork')
+SECTIONS = ('features', 'merging', 'metadata', 'security', 'actions', 'environment',
+            'rulesets', 'labels')
 TABLES = ('kinds', 'profiles', 'overrides')
 
 
@@ -94,6 +99,12 @@ def for_repository(settings, repo):
 def judged(declined, section):
     """True when the profile judges `section`, false when its `declined` table names it."""
     return section not in (declined or {})
+
+
+def judges_anything(declined):
+    """True when at least one section is judged, so a profile that declines everything reads as
+    "not judged" rather than as a match with nothing compared."""
+    return any(judged(declined, s) for s in SECTIONS)
 
 
 def selftest():
@@ -168,6 +179,10 @@ def selftest():
             ok = False
             print(f'FAIL the profile refusal does not name both: {e}')
 
+    check('a profile that judges something', judges_anything({}), True)
+    check('a profile that declines one section still judges', judges_anything({'labels': 'x'}), True)
+    check('a profile that declines every section judges nothing',
+          judges_anything({s: 'x' for s in SECTIONS}), False)
     for name, got, want in cases:
         if got != want:
             ok = False
