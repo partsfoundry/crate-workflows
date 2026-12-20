@@ -20,6 +20,18 @@ mkdir "$work/bin" "$work/py" "$work/crates"
 cat >"$work/bin/gh" <<'STUB'
 #!/bin/sh
 for last; do :; done
+if [ -n "${STUB_RUNS:-}" ]; then
+	path="${last%%\?*}"
+	case "$path" in
+	repos/partsfoundry/rsext4/actions/workflows) cat "$STUB_RUNS/workflows.json"; exit 0 ;;
+	repos/partsfoundry/rsext4/actions/workflows/1/runs) cat "$STUB_RUNS/check-runs.json"; exit 0 ;;
+	repos/partsfoundry/rsext4/actions/workflows/2/runs) cat "$STUB_RUNS/proofs-runs.json"; exit 0 ;;
+	repos/partsfoundry/rsext4/actions/workflows/3/runs) cat "$STUB_RUNS/hold-runs.json"; exit 0 ;;
+	repos/partsfoundry/rsext4/actions/runs/11/jobs) cat "$STUB_RUNS/check-jobs.json"; exit 0 ;;
+	repos/partsfoundry/rsext4/actions/runs/12/jobs) cat "$STUB_RUNS/proofs-jobs.json"; exit 0 ;;
+	repos/partsfoundry/rsext4/actions/runs/13/jobs) cat "$STUB_RUNS/hold-jobs.json"; exit 0 ;;
+	esac
+fi
 case "$last" in
 repos/partsfoundry/rsext4) cat "$STUB_DIR/live.json" ;;
 repos/partsfoundry/rsext4/contents/Cargo.toml) cat "$STUB_DIR/cargo.toml" ;;
@@ -177,6 +189,34 @@ if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -qF "$refusal"; then
 	fail=1
 fi
 mv "$work/cargo.toml.single" "$work/cargo.toml"
+
+# The comparison reads the newest completed run of the workflow each required check names. The
+# fixture run reports `check-member / fmt` and `proofs-member / kani`, so those two required checks
+# for one crate have no matching job, while `hold / architect hold` matches its run.
+printf '{"topics": [%s, "filesystem"], "description": "A stand-in description", "homepage": ""}\n' \
+	"$shared" >"$work/live.json"
+rc=0
+out="$(STUB_DIR="$work" STUB_RUNS=fixtures/settings-runs PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, the run comparison: exit $rc, wanted 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for pair in "check / fmt:check-member / fmt" "proofs / kani:proofs-member / kani"; do
+	context="${pair%%:*}"
+	job="${pair##*:}"
+	if ! printf '%s\n' "$out" | grep -F "required check '$context'" | grep -qF "$job"; then
+		echo "settings-main selftest: the run comparison has no finding for '$context' naming '$job':" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
+if printf '%s\n' "$out" | grep -qF "required check 'hold / architect hold'"; then
+	echo "settings-main selftest: the run comparison reports a finding for hold / architect hold, which the run has:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
 
 [ "$fail" = 0 ] || exit 1
 echo "settings-main selftest: ok"

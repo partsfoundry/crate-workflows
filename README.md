@@ -232,6 +232,11 @@ and skip the homepage for that run rather than guess.
 [docs/known-limitations.md](docs/known-limitations.md) records that a first publish does not set
 the homepage yet. Neither script reads team membership, App installation or the organization fork
 approval policy.
+`check-settings` also compares each required check name with the job names in the repository's most
+recent completed run of the workflow that supplies it, and reports a required check that no job
+reports. The comparison needs Actions read on the repository; a token without it, the weekly job's
+`github.token` fallback, or a `SETTINGS_TOKEN` without that permission, prints a notice and skips
+the comparison for that run.
 
 ### The template block and the owners entry
 
