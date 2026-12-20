@@ -150,6 +150,9 @@ script/apply-settings example/example_thing --cargo-toml <path to Cargo.toml>
 script/check-settings example/example_thing
 ```
 
+A repository that is a Cargo workspace of several members passes each crate with `--member`; both
+scripts refuse such a workspace without it, naming its members.
+
 A repository whose caller workflows do not yet name `merge_group` passes `--defer merge_queue`. The
 queue rule is then left out of the payload and the reading keeps showing it missing, which is honest;
 the alternative is a queue whose entries start no check and drop after the ruleset's timeout. The flag

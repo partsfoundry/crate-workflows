@@ -14,7 +14,7 @@ What differs from a repository of one crate:
   `check-first_crate`, `proofs-second_crate`. The required status checks follow the job ids, so
   run `script/apply-settings <owner/name> --member first_crate --member second_crate`; the same
   `--member` flags go to `script/check-settings`, and the weekly settings-drift job passes them
-  itself.
+  itself. Both scripts refuse a workspace of several members without `--member`, naming its members.
 - **A crate is a directory.** Each crate carries its own `README.md`, `LICENSE-MIT`,
   `LICENSE-APACHE`, `_typos.toml`, `rustfmt.toml` and `docs/`, and its manifest states its own
   `version`, `rust-version`, `license` and `[lints]` (the standalone gate refuses `lints.workspace`).

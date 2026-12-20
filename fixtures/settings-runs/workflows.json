@@ -1,0 +1,1 @@
+{"total_count": 3, "workflows": [{"id": 1, "name": "check", "path": ".github/workflows/ci.yml"}, {"id": 2, "name": "proofs", "path": ".github/workflows/proofs.yml"}, {"id": 3, "name": "architect hold", "path": ".github/workflows/hold.yml"}]}

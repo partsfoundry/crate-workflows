@@ -1,0 +1,6 @@
+[package]
+name = "rsext4"
+description = "A stand-in description"
+
+[workspace]
+members = ["ext4/ext4_server", "ext4/rsext4_volume", "ext4/ext4_server_program", "ext4-oracle/ext4_oracle"]

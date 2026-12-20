@@ -222,6 +222,8 @@ every API refusal, and exits 1 with the list of what a person still owes. It nev
 `script/check-settings <owner/name> [--member CRATE]... [--crate NAME]` reads the live settings
 back and fails on any difference. The weekly `settings-drift` job runs the same check with
 `SETTINGS_TOKEN`.
+A Cargo workspace repository of several members passes each crate with `--member`: both scripts
+refuse such a workspace without it, naming the members they read from the root `Cargo.toml`.
 The homepage rule applies to every profile that judges metadata, which is all four. `--crate NAME`
 names the package whose crates.io entry decides it, defaulting to the repository name.
 `apply-settings` sets the homepage, including the empty string that clears a wrong docs.rs link,
@@ -230,6 +232,11 @@ and skip the homepage for that run rather than guess.
 [docs/known-limitations.md](docs/known-limitations.md) records that a first publish does not set
 the homepage yet. Neither script reads team membership, App installation or the organization fork
 approval policy.
+`check-settings` also compares each required check name with the job names in the repository's most
+recent completed run of the workflow that supplies it, and reports a required check that no job
+reports. The comparison needs Actions read on the repository; a token without it, the weekly job's
+`github.token` fallback, or a `SETTINGS_TOKEN` without that permission, prints a notice and skips
+the comparison for that run.
 
 ### The template block and the owners entry
 

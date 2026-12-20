@@ -1,0 +1,1 @@
+{"total_count": 7, "jobs": [{"name": "check-member / fmt"}, {"name": "check-member / clippy"}, {"name": "check-member / tests"}, {"name": "check-member / coverage"}, {"name": "check-member / standalone"}, {"name": "check-member / supply-chain"}, {"name": "check-member / mutation-diff"}]}
