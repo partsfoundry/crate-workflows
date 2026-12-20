@@ -157,8 +157,9 @@ DRAIN_SECONDS = 5
 
 
 def patch_architectures(text):
-    """The architectures a patch declares in its prose head (the text before its first `diff --git `,
-    `--- ` or `@@ ` line), as a tuple; None when the head has no line starting `Architecture:`.
+    """The architectures a patch declares in its prose head (the text before its first
+    `diff --git `, `--- ` or `@@ ` line), as a tuple; None when the head has no line starting
+    `Architecture:`.
 
     The line is `Architecture: aarch64` or `Architecture: aarch64, x86_64`, one line only, every
     name in ARCHITECTURES. Anything else raises ValueError naming the line.
