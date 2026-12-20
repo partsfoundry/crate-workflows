@@ -33,8 +33,8 @@ unified diff, applies with `git apply --check -p1`, and an `unfalsifiable` reaso
 to be a reason. This is the half nife runs in its lint, and the half that never needs Kani.
 
 A patch is anchored on the text it replaces, not its line number. Each hunk of a recorded patch
-carries one line in its prose head, the text before its first `diff --git ` line, beside
-`Architecture:`:
+carries one line in its prose head, the text before its first `diff --git `, `--- ` or `@@ ` line,
+beside `Architecture:`:
 
     Region: <hunk> <path> <item> sha256:<64 lowercase hex digits>
 
@@ -81,9 +81,10 @@ own session is not killed; if it holds the output, the read stops DRAIN_SECONDS 
 kill. A timeout still fails the record.
 
 A harness only some hosts compile is declared in its patch's prose head, the text before the first
-`diff --git ` line, by one line `Architecture: aarch64` or `Architecture: aarch64, x86_64` naming
-architectures from `ARCHITECTURES` (aarch64, riscv64, x86_64). `--check` fails on a line that is
-malformed, repeated or names another architecture. When a replay gets no verdict line, Kani says
+`diff --git `, `--- ` or `@@ ` line, by one line `Architecture: aarch64` or
+`Architecture: aarch64, x86_64` naming architectures from `ARCHITECTURES` (aarch64, riscv64,
+x86_64). `--check` fails on a line that is malformed, repeated or names another architecture. When
+a replay gets no verdict line, Kani says
 `Failed to match the following harness`, the patch declares architectures and this host is not one
 of them, the verdict is `hostless` and is not a failure; every other case keeps its verdict.
 
@@ -156,17 +157,13 @@ DRAIN_SECONDS = 5
 
 
 def patch_architectures(text):
-    """The architectures a patch declares in its prose head (the text before its first
-    `diff --git ` line), as a tuple; None when the head has no line starting `Architecture:`.
+    """The architectures a patch declares in its prose head (the text before its first `diff --git `,
+    `--- ` or `@@ ` line), as a tuple; None when the head has no line starting `Architecture:`.
 
     The line is `Architecture: aarch64` or `Architecture: aarch64, x86_64`, one line only, every
     name in ARCHITECTURES. Anything else raises ValueError naming the line.
     """
-    head = []
-    for line in text.splitlines():
-        if line.startswith('diff --git '):
-            break
-        head.append(line)
+    head = patch_head(text)
     declared = [l for l in head if l.startswith('Architecture:')]
     if not declared:
         return None
@@ -252,10 +249,10 @@ def region_digest(lines):
 
 
 def patch_head(text):
-    """The patch's prose head: its lines before the first `diff --git ` line."""
+    """The patch's prose head: its lines before the first `diff --git `, `--- ` or `@@ ` line."""
     out = []
     for line in text.splitlines():
-        if line.startswith('diff --git '):
+        if line.startswith(('diff --git ', '--- ', '@@ ')):
             break
         out.append(line)
     return out
@@ -607,13 +604,14 @@ def weakening_hunks(text):
     """(target_path, [(old_start_or_None, body)]) from a weakening as a unified diff.
 
     `diff --git` and `---`/`+++` lines are optional, and `@@` lines are optional but honored as a
-    line hint.
+    line hint. A `+++ ` line's path is cut at its first tab, where GNU `diff -u` writes a
+    timestamp.
     """
     lines = text.splitlines()
     path = None
     for line in lines:
         if line.startswith('+++ '):
-            target = line[4:].strip()
+            target = line[4:].split('\t', 1)[0].strip()
             path = target[2:] if target.startswith('b/') else target
             break
     starts = [i for i, line in enumerate(lines) if line.startswith('@@ ')]
@@ -717,6 +715,13 @@ def record(root, harness, patch_rel, weakening=None, dry_run=False, no_replay=Fa
             start = chosen[0]
         else:
             start = occ[0]
+        for prev in infos:
+            prev_start = prev['found'] - 1
+            if start < prev_start + prev['old_count'] and prev_start < start + len(pre):
+                print(f'hunk {n}: the text it replaces overlaps hunk {prev["n"]} at line '
+                      f'{prev["found"]} of {target_path}; a weakening replaces each line once',
+                      file=err)
+                return 1
         item = item_at(file_text, start + removed[0] + 1) or '-'
         digest = region_digest(pre)
         old_count = len(pre)
@@ -2238,6 +2243,43 @@ fn check_add() {
                'Region: 1 src/one.rs first sha256:' in moved, True)
         expect('the move-only patch has no finding',
                region_findings(root, 'falsifications/move.patch'), ([], []))
+
+        # 17. A weakening given as a plain unified diff, with no `diff --git` line, records.
+        reset()
+        plain = ('--- a/src/lib.rs\n+++ b/src/lib.rs\n'
+                 '@@ -14,3 +14,3 @@\n     let v8 = 8;\n-    let target = 0;\n+    let target = 1;\n }\n')
+        expect('a plain diff has no head of its own', patch_head(plain), [])
+        expect('record a plain diff weakening', rec('h', plain), 0)
+        recorded = (root / region_rel()).read_text()
+        expect('the plain diff records its Region: line first',
+               recorded.splitlines()[0].startswith('Region: 1 src/lib.rs first sha256:'), True)
+        expect('the plain diff records a synthetic diff --git section',
+               '\ndiff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n'
+               in recorded, True)
+        expect('the recorded plain diff has no finding',
+               region_findings(root, region_rel()), ([], []))
+        expect('the recorded plain diff applies',
+               git_apply(root, Path(region_rel()), '--check').returncode, 0)
+        prose = 'Falsifies `h`: the total is wrong.\n\n'
+        expect('record a prose-headed plain diff', rec('h', prose + plain), 0)
+        headed = (root / region_rel()).read_text()
+        expect('a plain diff keeps its own prose head', headed.startswith(prose + 'Region: '), True)
+        expect('the prose head carries no diff line',
+               '--- a/src/lib.rs' in headed.split('Region: ', 1)[0], False)
+        expect('record again from the headless plain diff', rec('h', plain), 0)
+        expect('a headless plain diff keeps the stored prose head',
+               (root / region_rel()).read_text().startswith(prose + 'Region: '), True)
+
+        # A real GNU `diff -u` puts a tab and timestamp after each path.
+        timed = ('--- src/lib.rs.orig\t2026-01-01 00:00:00.000000000 +0000\n'
+                 '+++ src/lib.rs\t2026-01-01 00:00:00.000000000 +0000\n'
+                 '@@ -14,3 +14,3 @@\n     let v8 = 8;\n-    let target = 0;\n+    let target = 1;\n }\n')
+        expect('a timestamped plain diff has no head of its own', patch_head(timed), [])
+        reset()
+        expect('record a timestamped plain diff weakening', rec('h', timed), 0)
+        expect('the timestamped plain diff records its Region: line',
+               (root / region_rel()).read_text().splitlines()[0].startswith(
+                   'Region: 1 src/lib.rs first sha256:'), True)
 
     # 1 and 10: a headerless patch takes today's path, and the crate's switch changes the polarity.
     with tempfile.TemporaryDirectory() as tmp:
