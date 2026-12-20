@@ -11,7 +11,16 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
-Nothing yet.
+- A repository's homepage follows one rule. An entry in the settings file's `own_sites` table is
+  used as it stands; otherwise a package on crates.io whose `repository` field names the repository
+  takes `https://docs.rs/<package>`; every other repository has the empty homepage.
+  `helpers/settings_homepage.py` (provisional name) holds the rule with its selftest,
+  `settings/repository-settings.json` declares `basalt` at `https://basalt.nifeos.org`, and
+  `script/check-settings` and `script/apply-settings` judge and set the value for every profile
+  that judges metadata, including the empty string that clears a wrong docs.rs link.
+  `script/settings-census` asks whether a crate-profile row's package name belongs to the
+  repository. A first publish does not set the homepage yet;
+  [docs/known-limitations.md](docs/known-limitations.md) records why.
 
 ## BUGS
 

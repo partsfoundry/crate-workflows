@@ -3,7 +3,13 @@
 
     script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--defer RULE]... [--dry-run]
 
-`--crate` fills the docs.rs homepage; `--topic` appends one more topic.
+`--crate` names the package whose crates.io entry decides the homepage (default: the repository
+name); `--topic` appends one more topic. The homepage follows the rule in
+helpers/settings_homepage.py: a repository named in the file's `own_sites` table takes that URL;
+otherwise a package on crates.io whose `repository` field names this repository takes
+`https://docs.rs/<package>`; every other repository takes the empty homepage, the value that clears
+a wrong docs.rs link. When crates.io cannot be asked, the script prints a notice and leaves the
+homepage alone for that run, because a guess is worse than a skip.
 The topics set are the shared ones, the repository's own entry in the file's `extra_topics` table
 (helpers/settings_topics.py), and each `--topic`. Setting topics replaces the list, so a crate's own
 topics must be in the table; a `--topic` that is not in the table is reported as drift by the next
@@ -45,6 +51,7 @@ if guard.returncode != 0:
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
 import settings_members  # noqa: E402
 import settings_description  # noqa: E402
+import settings_homepage  # noqa: E402
 import settings_owner  # noqa: E402
 import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
@@ -90,6 +97,16 @@ def installed_on_all(installations, slug):
 def topics_body(s, repo, extra):
     """The body of the topics call: shared, the repository's own, then `extra`."""
     return {'names': settings_topics.wanted(s, repo, extra)}
+
+
+def homepage_body(settings, repo, crate, lookup=None):
+    """(fields, notice) for the homepage the rule gives `repo`: {'homepage': url}, including the
+    empty string that clears a wrong docs.rs link, or no field and a notice when crates.io could
+    not be asked, because a guess is worse than a skip."""
+    verdict = settings_homepage.expected(
+        settings, repo, crate, lookup or settings_homepage.crates_io)
+    return ({}, verdict.notice) if verdict.homepage is None else (
+        {'homepage': verdict.homepage}, None)
 
 
 def _on(flag):
@@ -203,6 +220,52 @@ def selftest():
             ok = False
             print(f'FAIL security, {key} is in the PATCH, which accepts it and ignores it')
 
+    homes = {'metadata': {'topics': []},
+             'own_sites': {'theirsite': 'https://theirsite.example'}}
+
+    def crates_answers(table):
+        def lookup(name):
+            value = table[name] if name in table else (False, None)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        return lookup
+
+    def never(name):
+        raise AssertionError(f'crates.io was asked about `{name}`')
+
+    unreachable = settings_homepage.LookupUnavailable(
+        'crates.io could not answer about `r`: HTTP 500')
+    for name, repo, crate, table, want, notice_has in (
+            ('ours-published sets its docs page', 'o/r', 'r',
+             {'r': (True, 'https://github.com/o/r')}, 'https://docs.rs/r', None),
+            ('an absent crate sets the empty homepage', 'o/r', 'r', {}, '', None),
+            ('a wrong owner sets the empty homepage', 'o/r', 'r',
+             {'r': (True, 'https://github.com/other/r')}, '', None),
+            ('an own site sets its URL without asking', 'o/theirsite', 'theirsite', never,
+             'https://theirsite.example', None),
+            ('unreachable crates.io omits the homepage', 'o/r', 'r', {'r': unreachable},
+             None, 'r')):
+        lookup = table if callable(table) else crates_answers(table)
+        fields, notice = homepage_body(homes, repo, crate, lookup)
+        if fields.get('homepage') != want:
+            ok = False
+            print(f'FAIL homepage, {name}: expected {want!r}, got {fields}')
+        if (notice is not None) != (notice_has is not None):
+            ok = False
+            print(f'FAIL homepage, {name}: notice {notice!r}, wanted one that says {notice_has!r}')
+        elif notice_has is not None and notice_has not in (notice or ''):
+            ok = False
+            print(f'FAIL homepage, {name}: notice does not name {notice_has!r}: {notice}')
+
+    real = json.loads(SETTINGS.read_text())
+    not_judged = [repo for repo in (real.get('kinds') or {}) if not repo.startswith('_')
+                  and not settings_profile.judged(
+                      settings_profile.for_repository(real, repo)[2], 'metadata')]
+    if not_judged:
+        ok = False
+        print(f'FAIL every profile judges metadata; these do not: {not_judged}')
+
     print('apply-settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -282,10 +345,12 @@ def main(argv):
         except (ValueError, OSError) as e:
             print(f'apply-settings: {e}', file=sys.stderr)
             return 1
-        # A homepage is a crate's docs.rs page. A repository that is not a crate has no such page,
-        # so its entry point stays the one its owner set, not a docs.rs URL that answers 404.
-        if standalone:
-            body['homepage'] = f'https://docs.rs/{crate}'
+        fields, notice = homepage_body(s, repo, crate)
+        body.update(fields)
+        if notice:
+            print(f'::notice::apply-settings: {notice}')
+        if args.dry_run and 'homepage' in fields:
+            print(f'apply-settings: (dry run) metadata.homepage: {fields["homepage"]!r}')
     for section in ('features', 'merging'):
         if settings_profile.judged(declined, section):
             body.update(s[section])

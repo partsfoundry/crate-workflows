@@ -67,6 +67,13 @@
 - A feature name, a `[[bin]]` name, a dependency's re-exported path and an item a macro emits into
   another crate are not in this gate. The first two are ratified in the manifest's review, the
   third is another crate's contract, and the fourth belongs to that crate's gate.
+- A first publish does not set the repository homepage yet. The rule makes a repository whose
+  package is on crates.io, with its `repository` field naming this repository, take
+  `https://docs.rs/<package>`. The `publish` job holds `contents: read` and `id-token: write` only,
+  and updating a repository's homepage needs Administration write, which `GITHUB_TOKEN` cannot
+  carry; widening the release App's token to carry it is a credential change, not a clean addition.
+  Run `script/apply-settings` after the first publish until a later change carries the homepage
+  into the release run.
 
 ## The template's own settings
 

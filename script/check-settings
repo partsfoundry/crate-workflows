@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Read a crate repository's live settings back and fail on any difference.
 
-    script/check-settings <owner/name> [--settings PATH] [--member CRATE]...
+    script/check-settings <owner/name> [--settings PATH] [--member CRATE]... [--crate NAME]
 
 The weekly `settings-drift` job runs this against the pinned template's own settings file, so the
 comparison is always against the version of the template the caller actually runs. The profile comes
@@ -14,12 +14,16 @@ says what it delivers. A setting
 changed by hand in the web interface is a red run, not a surprise; the run's output names the
 setting, the value the file rules, and the value the repository now has.
 
-What this reads: features, merging, the description, the topics, security toggles, the Actions
-permission set (including sha_pinning_required and the fork pull request approval
+What this reads: features, merging, the description and the homepage, the topics, security toggles,
+the Actions permission set (including sha_pinning_required and the fork pull request approval
 policy) and allowlist (patterns compared exactly), the `crates-io` environment's reviewers, both rulesets (target, conditions, bypass actors, and every
-rule with its parameters), and the label set. What it does not read: team membership and app
-installation permissions, which need organization scopes; those drift silently, and this is the BUGS
-entry that says so.
+rule with its parameters), and the label set. The homepage follows the rule in
+helpers/settings_homepage.py: an own-site entry is used as it stands, a package on crates.io whose
+`repository` field names this repository takes `https://docs.rs/<package>`, and every other
+repository has the empty homepage. `--crate` names the package looked up, defaulting to the
+repository name. Trouble reaching crates.io prints a notice and skips that one judgment. What it
+does not read: team membership and app installation permissions, which need organization scopes;
+those drift silently, and this is the BUGS entry that says so.
 """
 
 import json
@@ -38,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
 import settings_members  # noqa: E402
 import settings_description  # noqa: E402
 import settings_owner  # noqa: E402
+import settings_homepage  # noqa: E402
 import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
 
@@ -128,6 +133,13 @@ def description_diffs(repo, live, s, cargo_toml=None, standalone=True):
         return [f'metadata.description: {e}']
     got = live.get('description')
     return [] if got == want else [f'metadata.description: file says {want!r}, repository has {got!r}']
+
+
+def homepage_diffs(repo, live, s, crate, lookup=None):
+    """The live homepage against the rule (helpers/settings_homepage.py), and a notice when
+    crates.io could not be asked. `crate` is the package whose crates.io entry decides the value."""
+    return settings_homepage.differences(
+        s, repo, live.get('homepage'), crate, lookup or settings_homepage.crates_io)
 
 
 def topics_diffs(repo, live, s):
@@ -295,6 +307,66 @@ def selftest():
         if len(found) != n:
             ok = False
             print(f'FAIL environment, {name}: expected {n} finding(s), got {found}')
+
+    def crates_answers(table):
+        def lookup(name):
+            value = table[name] if name in table else (False, None)
+            if isinstance(value, Exception):
+                raise value
+            return value
+        return lookup
+
+    def must_not_ask(name):
+        raise AssertionError(f'crates.io was asked about `{name}`')
+
+    homes = {'metadata': {'topics': []},
+             'own_sites': {'theirsite': 'https://theirsite.example'}}
+    unreachable = settings_homepage.LookupUnavailable(
+        'crates.io could not answer about `r`: HTTP 500')
+    for name, repo, live, crate, table, n, notice_has, finding_has in (
+            ('ours-published match', 'o/r', 'https://docs.rs/r', 'r',
+             {'r': (True, 'https://www.GitHub.com/O/R.git')}, 0, None, None),
+            ('ours-published with an empty live value', 'o/r', '', 'r',
+             {'r': (True, 'https://github.com/o/r')}, 1, None, 'https://docs.rs/r'),
+            ('unpublished-empty match', 'o/r', None, 'r', {}, 0, None, None),
+            ('own-site match without a lookup', 'o/theirsite', 'https://theirsite.example',
+             'theirsite', must_not_ask, 0, None, None),
+            ('own-site drift', 'o/theirsite', 'https://other.example', 'theirsite', {}, 1, None, None),
+            ('wrong owner for ext4', 'nifeos/ext4', 'https://docs.rs/ext4', 'ext4',
+             {'ext4': (True, 'https://github.com/FauxFaux/ext4-rs')}, 1, None, 'FauxFaux/ext4-rs'),
+            ('wrong owner for rsext4', 'partsfoundry/rsext4', 'https://docs.rs/rsext4', 'rsext4',
+             {'rsext4': (True, 'https://github.com/Starry-OS/rsext4')}, 1, None,
+             'Starry-OS/rsext4'),
+            ('a docs link to a missing crate', 'o/r', 'https://docs.rs/ghost', 'r',
+             {'ghost': (False, None)}, 1, None, 'ghost'),
+            ('a nonempty live value where the rule says empty', 'o/r', 'https://example.org', 'r',
+             {}, 1, None, None),
+            ('null live reads as empty', 'o/r', None, 'r', {}, 0, None, None),
+            ('a crate that names no repository', 'o/r', '', 'r', {'r': (True, None)}, 0, None, None),
+            ('unreachable crates.io is a notice', 'o/r', 'https://docs.rs/r', 'r',
+             {'r': unreachable}, 0, 'r', None)):
+        lookup = table if callable(table) else crates_answers(table)
+        findings, notice = homepage_diffs(repo, {'homepage': live}, homes, crate, lookup)
+        if len(findings) != n:
+            ok = False
+            print(f'FAIL homepage, {name}: expected {n} finding(s), got {findings}')
+        if (notice is not None) != (notice_has is not None):
+            ok = False
+            print(f'FAIL homepage, {name}: notice {notice!r}, wanted one that says {notice_has!r}')
+        elif notice_has is not None and notice_has not in (notice or ''):
+            ok = False
+            print(f'FAIL homepage, {name}: notice does not name {notice_has!r}: {notice}')
+        if finding_has is not None and not any(finding_has in f for f in findings):
+            ok = False
+            print(f'FAIL homepage, {name}: a finding does not name {finding_has!r}: {findings}')
+
+    real = json.loads(SETTINGS.read_text())
+    not_judged = [repo for repo in (real.get('kinds') or {}) if not repo.startswith('_')
+                  and not settings_profile.judged(
+                      settings_profile.for_repository(real, repo)[2], 'metadata')]
+    if not_judged:
+        ok = False
+        print(f'FAIL every profile judges metadata; these do not: {not_judged}')
     print('check-settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -319,10 +391,19 @@ def main(argv):
             return 2
         members.append(args[i + 1])
         args = args[:i] + args[i + 2:]
+    crate = None
+    if '--crate' in args:
+        i = args.index('--crate')
+        if i + 1 >= len(args):
+            print('check-settings: --crate wants a crate name', file=sys.stderr)
+            return 2
+        crate = args[i + 1]
+        args = args[:i] + args[i + 2:]
     if len(args) != 1:
         print(__doc__, file=sys.stderr)
         return 2
     repo = args[0]
+    crate = crate or repo.split('/')[-1]
     raw = json.loads(settings.read_text())
     try:
         profile, by_profile, declined = settings_profile.for_repository(raw, repo)
@@ -351,6 +432,10 @@ def main(argv):
     diffs.extend(repo_read_diffs(repo, live, wanted))
     if settings_profile.judged(declined, 'metadata'):
         diffs.extend(description_diffs(repo, live, s, standalone=standalone))
+        findings, notice = homepage_diffs(repo, live, s, crate)
+        if notice:
+            print(f'::notice::check-settings: {notice}')
+        diffs.extend(findings)
     if settings_profile.judged(declined, 'topics'):
         diffs.extend(topics_diffs(repo, live, s))
 

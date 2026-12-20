@@ -9,8 +9,13 @@
   },
 
   "metadata": {
-    "homepage": "https://docs.rs",
+    "_readme": "The homepage is judged by the rule, not declared here: an `own_sites` entry is used as it stands; otherwise a package on crates.io whose `repository` field names this repository takes `https://docs.rs/<package>`; every other repository has the empty homepage. script/check-settings reports any difference and script/apply-settings sets it, including the empty string that clears a wrong docs.rs link (helpers/settings_homepage.py).",
     "topics": ["rust", "no-std", "formal-verification", "kani"]
+  },
+
+  "own_sites": {
+    "_readme": "A repository's own site, keyed by the repository's name without the owner (as in descriptions and extra_topics). An entry here is declared, never parsed from a description. The key name is provisional until calef's naming pass. nifeos.org and basalt-backup stay empty until a ruling names them.",
+    "basalt": "https://basalt.nifeos.org"
   },
 
   "descriptions": {
