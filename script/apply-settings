@@ -18,7 +18,9 @@ the `description` of the repository's Cargo.toml `[package]` on its default bran
 API, or the repository's own entry in the file's `descriptions` table (helpers/settings_description.py);
 a crate with neither is refused. `--cargo-toml PATH` reads a local Cargo.toml instead, for a new
 repository that has no default branch yet. A repository of several crates passes each crate with `--member`, which
-names the required checks and the tag patterns for each (helpers/settings_members.py). The values
+names the required checks and the tag patterns for each (helpers/settings_members.py). A Cargo
+workspace repository must pass every member with `--member`: the script refuses a workspace without
+it, naming the members it reads from the root `Cargo.toml`. The values
 that differ by organization come from the file's `owners` entry for the repository's owner
 (helpers/settings_owner.py).
 Every step reports what it did and what the API refused. A refusal is a
@@ -266,6 +268,18 @@ def selftest():
         ok = False
         print(f'FAIL every profile judges metadata; these do not: {not_judged}')
 
+    workspace = (Path(__file__).resolve().parent.parent / 'fixtures' / 'settings-runs' /
+                 'workspace-Cargo.toml').read_text()
+    refusal = ('partsfoundry/rsext4 is a workspace of ext4_server, rsext4_volume, '
+               'ext4_server_program, ext4_oracle; pass each with --member')
+    if settings_members.workspace_refusal('partsfoundry/rsext4', workspace, []) != refusal:
+        ok = False
+        print('FAIL the workspace refusal is not the one the fixture manifest gives')
+    if settings_members.workspace_refusal('partsfoundry/rsext4', workspace,
+                                          ['ext4_server']) is not None:
+        ok = False
+        print('FAIL a workspace with a member still refuses')
+
     print('apply-settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -311,6 +325,22 @@ def main(argv):
     except settings_profile.Unclassified as e:
         print(f'apply-settings: {e}', file=sys.stderr)
         return 1
+    # A Cargo workspace needs every member passed with --member: without them the required checks
+    # name jobs no caller has. Read the root manifest once here, and keep its text for the
+    # description step below. A read that fails is left to that step, which reports it as before.
+    workspace_cargo_toml = None
+    if settings_profile.judged(declined, 'rulesets') and not args.member:
+        try:
+            workspace_cargo_toml = (open(args.cargo_toml).read() if args.cargo_toml
+                                    else settings_description.fetch_cargo_toml(args.repo))
+        except (ValueError, OSError):
+            workspace_cargo_toml = None
+        else:
+            refusal = settings_members.workspace_refusal(args.repo, workspace_cargo_toml,
+                                                         args.member)
+            if refusal:
+                print(refusal, file=sys.stderr)
+                return 1
     print(f'profile: {profile}')
     for section, sentence in declined.items():
         print(f'{section}: not applied; {sentence}')
@@ -336,12 +366,21 @@ def main(argv):
 
     repo = args.repo
     crate = args.crate or repo.split('/')[-1]
+
+    def cargo_toml_text():
+        """The root Cargo.toml text, read once when the workspace refusal read it; otherwise the
+        read the description step has always made."""
+        if workspace_cargo_toml is not None:
+            return workspace_cargo_toml
+        if args.cargo_toml:
+            return open(args.cargo_toml).read()
+        return settings_description.fetch_cargo_toml(repo)
+
     body = {}
     if settings_profile.judged(declined, 'metadata'):
         try:
             body['description'] = settings_description.description(
-                s, repo, (lambda: open(args.cargo_toml).read()) if args.cargo_toml
-                else (lambda: settings_description.fetch_cargo_toml(repo)), standalone)
+                s, repo, cargo_toml_text, standalone)
         except (ValueError, OSError) as e:
             print(f'apply-settings: {e}', file=sys.stderr)
             return 1

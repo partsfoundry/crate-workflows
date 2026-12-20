@@ -13,6 +13,8 @@ unlisted repository exits 2 as unclassified: this template judges a repository o
 says what it delivers. A setting
 changed by hand in the web interface is a red run, not a surprise; the run's output names the
 setting, the value the file rules, and the value the repository now has.
+A Cargo workspace repository passes every member with `--member`. Without a member the script
+refuses, naming the members in the root `Cargo.toml`, and exits 2 before it reads any setting.
 
 What this reads: features, merging, the description and the homepage, the topics, security toggles,
 the Actions permission set (including sha_pinning_required and the fork pull request approval
@@ -367,6 +369,17 @@ def selftest():
     if not_judged:
         ok = False
         print(f'FAIL every profile judges metadata; these do not: {not_judged}')
+    workspace = (Path(__file__).resolve().parent.parent / 'fixtures' / 'settings-runs' /
+                 'workspace-Cargo.toml').read_text()
+    refusal = ('partsfoundry/rsext4 is a workspace of ext4_server, rsext4_volume, '
+               'ext4_server_program, ext4_oracle; pass each with --member')
+    if settings_members.workspace_refusal('partsfoundry/rsext4', workspace, []) != refusal:
+        ok = False
+        print('FAIL the workspace refusal is not the one the fixture manifest gives')
+    if settings_members.workspace_refusal('partsfoundry/rsext4', workspace,
+                                          ['ext4_server']) is not None:
+        ok = False
+        print('FAIL a workspace with a member still refuses')
     print('check-settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -412,6 +425,19 @@ def main(argv):
         return 2
     s = settings_members.expand(
         settings_owner.for_owner(by_profile, repo.split('/')[0]), members)
+    # A Cargo workspace needs every member passed with --member, or the required checks name jobs
+    # no caller has. Read the root manifest once here; the description step below reuses its text.
+    cargo_toml = None
+    if settings_profile.judged(declined, 'rulesets') and not members:
+        try:
+            cargo_toml = settings_description.fetch_cargo_toml(repo)
+        except (ValueError, OSError):
+            cargo_toml = None
+        if cargo_toml is not None:
+            refusal = settings_members.workspace_refusal(repo, cargo_toml, members)
+            if refusal:
+                print(refusal, file=sys.stderr)
+                return 2
     print(f'profile: {profile}')
     for section, sentence in declined.items():
         print(f'{section}: declined; {sentence}')
@@ -431,7 +457,8 @@ def main(argv):
             wanted.update(s[section])
     diffs.extend(repo_read_diffs(repo, live, wanted))
     if settings_profile.judged(declined, 'metadata'):
-        diffs.extend(description_diffs(repo, live, s, standalone=standalone))
+        diffs.extend(description_diffs(repo, live, s, cargo_toml=cargo_toml,
+                                       standalone=standalone))
         findings, notice = homepage_diffs(repo, live, s, crate)
         if notice:
             print(f'::notice::check-settings: {notice}')

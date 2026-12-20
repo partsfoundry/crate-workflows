@@ -129,5 +129,54 @@ apply() {
 apply "shared and own topics" "['rust', 'no-std', 'formal-verification', 'kani', 'filesystem']"
 apply "a --topic is added last" "['rust', 'no-std', 'formal-verification', 'kani', 'filesystem', 'extra']" --topic extra
 
+# A Cargo workspace needs every member passed with --member. The root manifest is temporarily the
+# workspace fixture, which the stand-in `gh` serves as the repository's Cargo.toml.
+cp "$work/cargo.toml" "$work/cargo.toml.single"
+cp fixtures/settings-runs/workspace-Cargo.toml "$work/cargo.toml"
+printf '{"topics": [%s, "filesystem"], "description": "A stand-in description", "homepage": ""}\n' \
+	"$shared" >"$work/live.json"
+refusal='partsfoundry/rsext4 is a workspace of ext4_server, rsext4_volume, ext4_server_program, ext4_oracle; pass each with --member'
+
+rc=0
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 2 ] || ! printf '%s\n' "$out" | grep -qxF "$refusal"; then
+	echo "settings-main selftest: check-settings, a workspace without --member: exit $rc, wanted 2 and the refusal:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+rc=0
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/check-settings "$repo" \
+	--member ext4_server --member rsext4_volume \
+	--member ext4_server_program --member ext4_oracle 2>&1)" || rc=$?
+if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s\n' "$out" | grep -qF "$refusal"; then
+	echo "settings-main selftest: check-settings, a workspace with its members: exit $rc, wanted 0 or 1 and no refusal:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+rc=0
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" 2>&1)" || rc=$?
+if [ "$rc" != 1 ] || ! printf '%s\n' "$out" | grep -qxF "$refusal"; then
+	echo "settings-main selftest: apply-settings, a workspace without --member: exit $rc, wanted 1 and the refusal:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+rc=0
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" \
+	--member ext4_server --member rsext4_volume \
+	--member ext4_server_program --member ext4_oracle 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -qF "$refusal"; then
+	echo "settings-main selftest: apply-settings, a workspace with its members: exit $rc, wanted a clean dry run:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+mv "$work/cargo.toml.single" "$work/cargo.toml"
+
 [ "$fail" = 0 ] || exit 1
 echo "settings-main selftest: ok"

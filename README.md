@@ -222,6 +222,8 @@ every API refusal, and exits 1 with the list of what a person still owes. It nev
 `script/check-settings <owner/name> [--member CRATE]... [--crate NAME]` reads the live settings
 back and fails on any difference. The weekly `settings-drift` job runs the same check with
 `SETTINGS_TOKEN`.
+A Cargo workspace repository passes each crate with `--member`: both scripts refuse a workspace
+without it, naming the members they read from the root `Cargo.toml`.
 The homepage rule applies to every profile that judges metadata, which is all four. `--crate NAME`
 names the package whose crates.io entry decides it, defaulting to the repository name.
 `apply-settings` sets the homepage, including the empty string that clears a wrong docs.rs link,
