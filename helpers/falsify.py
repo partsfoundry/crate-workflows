@@ -51,7 +51,10 @@ the line and the distance. One whose text changed is refused, even when it would
 refusal names the region. A patch with no `Region:` line is held to its line numbers exactly as
 before, and warns. `--record` is the only writer of a header: it derives the patch from the source,
 repairs the hunk numbers, and stores nothing until the candidate has no region finding, applies with
-`git apply --check`, and, unless `--no-replay`, turns its harness red. A move-only weakening, whose
+`git apply --check`, and, unless `--no-replay`, turns its harness or loom model red. With `--loom`
+it replays the loom model with `RUSTFLAGS="--cfg loom -D warnings" cargo test --release --lib
+<module path>::<model> -- --exact` and reads the `loom_verdict` verdict, as the `--loom` replay
+does; without it the Kani replay and its `VERDICT` are unchanged. A move-only weakening, whose
 removed and added lines are equal but whose post-image differs from its pre-image, is recorded like
 any other hunk: its `Region:` line digests the moved span's pre-image. A hunk whose post-image equals
 its pre-image weakens nothing and is refused. proofs.yml's
@@ -647,14 +650,15 @@ def _range(start, count):
 
 
 def record(root, harness, patch_rel, weakening=None, dry_run=False, no_replay=False,
-           out=None, err=None):
+           out=None, err=None, loom=False):
     """Record a patch's Region: headers from the source. Returns an exit code.
 
     The only writer of a Region: line and a hunk header. It derives each hunk from the tree,
     refuses when the weakening is stale or ambiguous, and stores nothing until the candidate has
     no region finding, applies with `git apply --check`, and, unless `no_replay`, turns its
-    harness red. A text with no prose head of its own, such as a bare diff, keeps the head of the
-    patch already stored at that path.
+    harness or loom model red. `loom` chooses the loom model reader and the loom replay, as
+    `--loom` does; false replays the Kani harness. A text with no prose head of its own, such as
+    a bare diff, keeps the head of the patch already stored at that path.
     """
     out = out or sys.stdout
     err = err or sys.stderr
@@ -789,22 +793,38 @@ def record(root, harness, patch_rel, weakening=None, dry_run=False, no_replay=Fa
             timed_out = False
             try:
                 targets, _ = crate_layout(root)
-                match = next((r for r in records(root)
+                source = loom_records(root) if loom else records(root)
+                match = next((r for r in source
                               if module_prefix(r[0], root, targets) + r[2] == harness), None)
                 if match is None:
-                    print(f'record: {harness} names no harness in this crate', file=err)
+                    if loom:
+                        print(f'record: {harness} names no loom model in this crate', file=err)
+                    else:
+                        print(f'record: {harness} names no harness in this crate', file=err)
                     return 1
                 f, line, name, state, _path, _rest = match
                 qualified = module_prefix(f, root, targets) + name
-                _code, verdict, _elapsed, timed_out = run_bounded(
-                    kani_argv(f, root, targets, qualified), 900, root)
+                if loom:
+                    _code, verdict_out, _elapsed, timed_out = run_bounded(
+                        ['cargo', 'test', '--release', '--lib', qualified, '--', '--exact'], 900,
+                        root, {'RUSTFLAGS': '--cfg loom -D warnings'})
+                else:
+                    _code, verdict, _elapsed, timed_out = run_bounded(
+                        kani_argv(f, root, targets, qualified), 900, root)
             finally:
                 git_apply(root, Path(tmp_rel), '-R')
-            m = VERDICT.search(verdict)
-            if timed_out or m is None or not (int(m.group(3)) == 1 and int(m.group(2)) == 1):
-                print(f'record: {harness} did not turn red under the candidate; nothing written',
-                      file=err)
-                return 1
+            if loom:
+                red = not timed_out and loom_verdict(verdict_out)[0] == 'red'
+                if not red:
+                    print(f'record: {harness} did not turn red under the candidate; nothing '
+                          f'written', file=err)
+                    return 1
+            else:
+                m = VERDICT.search(verdict)
+                if timed_out or m is None or not (int(m.group(3)) == 1 and int(m.group(2)) == 1):
+                    print(f'record: {harness} did not turn red under the candidate; nothing '
+                          f'written', file=err)
+                    return 1
         if dry_run:
             out.write(candidate)
         else:
@@ -1507,7 +1527,7 @@ def main(argv):
     ap.add_argument('--require-regions', action='store_true',
                     help='a patch whose recorded region is not where its header says fails, not warns')
     ap.add_argument('--record', metavar='HARNESS',
-                    help='write the patch named by this harness from the source, Region: lines and hunk numbers included')
+                    help='write the patch named by this harness or loom model from the source, Region: lines and hunk numbers included')
     ap.add_argument('--write', metavar='PATH', help='with --record, write this patch path instead of the record\'s')
     ap.add_argument('--weakening', metavar='FILE', help='with --record, the new weakening as a unified diff')
     ap.add_argument('--dry-run', action='store_true', help='with --record, print the candidate patch and write nothing')
@@ -1549,7 +1569,8 @@ def main(argv):
         if args.weakening:
             with open(args.weakening, encoding='utf-8', newline='') as fh:
                 weakening = fh.read()
-        return record(root, args.record, patch_rel, weakening, args.dry_run, args.no_replay)
+        return record(root, args.record, patch_rel, weakening, args.dry_run, args.no_replay,
+                      loom=args.loom)
     if args.loom and (args.plan is not None or args.shard is not None):
         print('falsify: --plan and --shard shard the Kani replays; the loom models run in one job',
               file=sys.stderr)
@@ -2275,6 +2296,115 @@ fn check_add() {
         code, out, err = headerless('--require-regions')
         expect('a headerless patch fails under --require-regions', code, 1)
         expect('stderr names the recorder command', '--record' in err, True)
+
+    # 17. --loom --record replays the loom model through main() and writes the patch only when the
+    # model turns red. The fixture carries no Kani harness, so a replay that still reads
+    # records(root) fails instead of passing silently.
+    import contextlib, io
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / 'crate'
+        (root / 'src').mkdir(parents=True)
+        (root / 'falsifications').mkdir()
+        subprocess.run(['git', 'init', '-q'], cwd=root)
+        model = (
+            '#[cfg(all(test, loom))]\n'
+            'mod interleavings {\n'
+            '    /// Falsification: replayable `falsifications/interleavings.m.patch`\n'
+            '    #[test]\n'
+            '    fn m() {\n'
+            '        loom::model(|| {\n'
+            '            let weakened = 0;\n'
+            '        });\n'
+            '    }\n'
+            '}\n')
+        (root / 'src' / 'lib.rs').write_text(model)
+        weakening = (
+            'diff --git a/src/lib.rs b/src/lib.rs\n'
+            '--- a/src/lib.rs\n'
+            '+++ b/src/lib.rs\n'
+            '@@ -6,3 +6,3 @@\n'
+            '         loom::model(|| {\n'
+            '-            let weakened = 0;\n'
+            '+            let weakened = 1;\n'
+            '         });\n')
+        weakening_path = Path(tmp) / 'weakening.diff'
+        weakening_path.write_text(weakening)
+        patch = root / 'falsifications' / 'interleavings.m.patch'
+        calls = []
+        answer = [(0, '', 0.0, False)]
+
+        def fake_layout(path):
+            return ([('loom_mailbox', 'lib', 'src/lib.rs')], str(root / 'target'))
+
+        def fake_run(argv, limit, cwd, env=None):
+            calls.append((argv, limit, cwd, env))
+            return answer[0]
+
+        def reset():
+            for stale in (root / 'falsifications').glob('*'):
+                stale.unlink()
+            (root / 'src' / 'lib.rs').write_text(model)
+            calls.clear()
+
+        def run_record():
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(['falsify.py', '--loom', '--manifest-path', str(root / 'Cargo.toml'),
+                             '--record', 'interleavings::m', '--weakening', str(weakening_path)])
+            return code, out.getvalue(), err.getvalue()
+
+        def expect_restored(label):
+            expect(f'the tree is restored: {label}', (root / 'src' / 'lib.rs').read_text(), model)
+            expect(f'no .tmp remains: {label}',
+                   [p.name for p in (root / 'falsifications').glob('*.tmp')], [])
+
+        g = globals()
+        saved = g['crate_layout'], g['run_bounded']
+        g['crate_layout'], g['run_bounded'] = fake_layout, fake_run
+        try:
+            reset()
+            answer[0] = (1, 'running 1 test\ntest result: FAILED. 0 passed; 1 failed;\n', 0.0, False)
+            code, out, err = run_record()
+            expect('loom --record exits 0 on a red model', code, 0)
+            expect('loom --record writes the patch', patch.is_file(), True)
+            expect('the patch carries its Region: line',
+                   patch.is_file() and 'Region: 1 src/lib.rs' in patch.read_text(), True)
+            expect_restored('red')
+            expect('one replay ran', len(calls), 1)
+            argv, _limit, cwd, env = calls[0] if calls else (None, None, None, None)
+            expect('the loom replay argv', argv,
+                   ['cargo', 'test', '--release', '--lib', 'interleavings::m', '--', '--exact'])
+            expect('the replay runs in the crate', cwd, root.resolve())
+            expect('the replay carries --cfg loom', (env or {}).get('RUSTFLAGS'),
+                   '--cfg loom -D warnings')
+
+            reset()
+            answer[0] = (0, 'running 1 test\ntest result: ok. 1 passed;\n', 0.0, False)
+            code, out, err = run_record()
+            expect('a surviving loom model exits 1', code, 1)
+            expect('a surviving loom model writes nothing', patch.exists(), False)
+            expect('stderr names the survivor', 'did not turn red under the candidate' in err, True)
+            expect_restored('survivor')
+
+            reset()
+            answer[0] = (0, 'running 0 tests\ntest result: ok. 0 passed;\n', 0.0, False)
+            code, out, err = run_record()
+            expect('a run selecting no test exits 1', code, 1)
+            expect('a run selecting no test writes nothing', patch.exists(), False)
+            expect('stderr names the no-test run', 'did not turn red under the candidate' in err,
+                   True)
+            expect_restored('no test selected')
+
+            reset()
+            answer[0] = (None, 'running 1 test\ntest result: FAILED. 0 passed; 1 failed;\n', 0.0,
+                         True)
+            code, out, err = run_record()
+            expect('a timed-out replay exits 1', code, 1)
+            expect('a timed-out replay writes nothing', patch.exists(), False)
+            expect('stderr names the timeout', 'did not turn red under the candidate' in err, True)
+            expect_restored('timed out')
+        finally:
+            g['crate_layout'], g['run_bounded'] = saved
 
     print('falsify selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
