@@ -21,6 +21,14 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   `script/settings-census` asks whether a crate-profile row's package name belongs to the
   repository. A first publish does not set the homepage yet;
   [docs/known-limitations.md](docs/known-limitations.md) records why.
+- `script/apply-settings` and `script/check-settings` refuse a Cargo workspace of several members
+  when no `--member` is passed, naming every member the root `Cargo.toml` declares. A one-member
+  workspace and a single-crate repository are not refused, and a glob member is still refused on
+  its own.
+- `script/check-settings` compares each required status check name with the job names in the
+  repository's newest completed run of the workflow that supplies it, and reports a required check
+  that no job in that run reports. A run read the token cannot make prints a notice and skips that
+  workflow for the run, because the comparison needs Actions read on the repository.
 
 ## BUGS
 
