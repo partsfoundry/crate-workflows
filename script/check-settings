@@ -13,8 +13,9 @@ unlisted repository exits 2 as unclassified: this template judges a repository o
 says what it delivers. A setting
 changed by hand in the web interface is a red run, not a surprise; the run's output names the
 setting, the value the file rules, and the value the repository now has.
-A Cargo workspace repository passes every member with `--member`. Without a member the script
-refuses, naming the members in the root `Cargo.toml`, and exits 2 before it reads any setting.
+A Cargo workspace repository of several members passes every member with `--member`. Without a
+member the script refuses such a workspace, naming the members in the root `Cargo.toml`, and exits
+2 before it reads any setting.
 It also compares each required status check name with the job names in the repository's most recent
 completed run of the workflow that supplies it: the workflows read, then that workflow's runs, then
 the run's jobs. A required check no job in that run reports is a finding. The token therefore needs

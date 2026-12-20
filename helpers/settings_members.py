@@ -15,10 +15,11 @@ each. The release workflow tags `<crate>-v<version>` there, so the tags ruleset 
 
 The module also reads a root manifest's `[workspace] members` for the refusal.
 `workspace_refusal(repo, cargo_toml, members)` returns a sentence naming every member and asking
-for `--member` when a Cargo workspace declares members and the caller passed none, and None for a
-single crate or a caller that passed a member. The names are the members' directory names, which
-the template's callers keep equal to their package names; a glob entry is named as written and
-backquoted in the refusal, which then asks for each package.
+for `--member` when a Cargo workspace declares several members or a glob entry and the caller
+passed none, and None for a single crate, a one-member workspace or a caller that passed a member.
+The names are the members' directory names, which the template's callers keep equal to their
+package names; a glob entry is named as written and backquoted in the refusal, which then asks for
+each package.
 """
 
 import copy
@@ -82,19 +83,20 @@ def workspace_members(cargo_toml):
 
 def workspace_refusal(repo, cargo_toml, members):
     """The refusal naming every member of a Cargo workspace when the caller passed no `--member`,
-    or None when a member was passed, the manifest is empty or unreadable, or it declares no
-    members. A glob entry is shown as written in backquotes, and the refusal asks for each
-    package."""
+    or None when a member was passed, the manifest is empty or unreadable, it declares no
+    members, or it declares one member and that member is not a glob entry. A glob entry is shown
+    as written in backquotes, and the refusal asks for each package."""
     if members or not cargo_toml:
         return None
     names = workspace_members(cargo_toml)
     if not names:
         return None
+    globs = [name for name in names if any(mark in name for mark in '*?[')]
+    if len(names) < 2 and not globs:
+        return None
     shown = ', '.join(f'`{name}`' if any(mark in name for mark in '*?[') else name
                       for name in names)
-    asks = ('pass each package with --member' if any(any(mark in name for mark in '*?[')
-                                                      for name in names)
-            else 'pass each with --member')
+    asks = ('pass each package with --member' if globs else 'pass each with --member')
     return f'{repo} is a workspace of {shown}; {asks}'
 
 
@@ -158,6 +160,20 @@ def selftest():
     if workspace_members(virtual) != ['one', 'two']:
         ok = False
         print(f'FAIL: a virtual root reads {workspace_members(virtual)}')
+    root_member = '[package]\nname = "only"\n[workspace]\nmembers = ["."]\n'
+    if workspace_members(root_member) != ['only']:
+        ok = False
+        print(f'FAIL: the root member reads {workspace_members(root_member)}')
+    if workspace_refusal('o/only', root_member, []) is not None:
+        ok = False
+        print('FAIL: a one-member workspace with a root package is refused')
+    lone = '[workspace]\nmembers = ["one"]\n'
+    if workspace_members(lone) != ['one']:
+        ok = False
+        print(f'FAIL: the one-member virtual root reads {workspace_members(lone)}')
+    if workspace_refusal('o/one', lone, []) is not None:
+        ok = False
+        print('FAIL: a one-member virtual root is refused')
     print('settings_members selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 

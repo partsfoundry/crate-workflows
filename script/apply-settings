@@ -19,8 +19,8 @@ API, or the repository's own entry in the file's `descriptions` table (helpers/s
 a crate with neither is refused. `--cargo-toml PATH` reads a local Cargo.toml instead, for a new
 repository that has no default branch yet. A repository of several crates passes each crate with `--member`, which
 names the required checks and the tag patterns for each (helpers/settings_members.py). A Cargo
-workspace repository must pass every member with `--member`: the script refuses a workspace without
-it, naming the members it reads from the root `Cargo.toml`. The values
+workspace repository of several members must pass every member with `--member`: the script refuses
+such a workspace without it, naming the members it reads from the root `Cargo.toml`. The values
 that differ by organization come from the file's `owners` entry for the repository's owner
 (helpers/settings_owner.py).
 Every step reports what it did and what the API refused. A refusal is a
