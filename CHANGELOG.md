@@ -22,8 +22,8 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   repository with a `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read
   nor a public repository with the weekly job's `github.token` fallback (contents: read) was
   measured. The measuring session held no fine-grained personal access token. An Actions secret's
-  value cannot be read. A `github.token` exists only inside a running job. A run read the token cannot make prints a
-  notice and skips that workflow for the run.
+  value cannot be read. A `github.token` exists only inside a running job. A run read the token
+  cannot make prints a notice and skips that workflow for the run.
 
 ## v35 (2026-12-21)
 
