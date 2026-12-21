@@ -16,8 +16,18 @@ jobs:
       cancel-in-progress: false
     uses: ./.github/workflows/arm.yml
     with:
-      # release-weekly.yml changes only the changelog; a Kani bump (.kani-version) is not ours to arm.
-      bot-paths: CHANGELOG.md
+      # The paths release-weekly.yml's fold stages (helpers/changelog-pull-request.sh open): the
+      # changelog, the archive page it writes when a fold crosses the prose cap, and each
+      # changelog.d fragment it ships and deletes. A fragment's name starts with its issue number
+      # or `+`, so changelog.d/README.md, the directory's manual, stays a person's to change.
+      # classify reads a path's name, not whether it was added or removed, so the app could also
+      # write a fragment: release-note prose, as CHANGELOG.md is. A Kani bump (.kani-version) is
+      # not ours to arm.
+      bot-paths: |
+        CHANGELOG.md
+        CHANGELOG-archive.md
+        changelog.d/[1-9]*.md
+        changelog.d/+*.md
     secrets:
       SMELTER_APP_ID: ${{ secrets.SMELTER_APP_ID }}
       SMELTER_PRIVATE_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
