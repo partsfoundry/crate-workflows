@@ -973,6 +973,33 @@ def selftest():
         g[f'/repos/{repository}'] = {'default_branch': 'main'}
         g[f'/repos/{repository}/compare/{sha}...main'] = {'status': status}
 
+    def bot_paths_values(text):
+        """Each `bot-paths:` value in a workflow's text as (job, paths), the job the key sits
+        under and the paths read as parse_bot_paths reads the input."""
+        values = []
+        job = None
+        lines = text.splitlines()
+        for i, line in enumerate(lines):
+            named = re.match(r'^  ([A-Za-z0-9_-]+):\s*$', line)
+            if named:
+                job = named.group(1)
+            key = re.match(r'^(\s*)bot-paths:\s*(.*)$', line)
+            if not key:
+                continue
+            indent, value = len(key.group(1)), key.group(2).strip()
+            if value in ('|', '|-'):
+                block = []
+                for following in lines[i + 1:]:
+                    if following.strip() and len(following) - len(following.lstrip()) <= indent:
+                        break
+                    block.append(following)
+                values.append((job, parse_bot_paths('\n'.join(block))))
+            elif value[:1] in ('|', '>', '&', '*', '!', '"', "'"):
+                fail('bot_paths_values', f'a bot-paths value this reader does not take: {line!r}')
+            else:
+                values.append((job, parse_bot_paths(value)))
+        return values
+
     def lock(*packages):
         out = []
         for name, version, source, checksum in packages:
@@ -1052,6 +1079,39 @@ def selftest():
                         workflow_text(f'taiki-e/install-action@{pin_old}'),
                         workflow_text(f'taiki-e/install-action@{pin_new}')),
          bot_paths=['.github/workflows/*.yml'])
+
+    # This repository's own caller: its bot paths, read from the file, judge the weekly fold.
+    root = os.path.join(here, '..')
+    with open(os.path.join(root, '.github', 'workflows', 'arm-this-repository.yml')) as f:
+        caller_values = bot_paths_values(f.read())
+    if len(caller_values) != 1:
+        fail("the caller's bot-paths", f'expected one value, got {caller_values}')
+    fold_paths = caller_values[0][1]
+    with open(os.path.join(root, '.github', 'workflows', 'selftest.yml')) as f:
+        selftest_jobs = dict(bot_paths_values(f.read()))
+    for job in ('arm-fold', 'arm-fold-archive'):
+        if selftest_jobs.get(job) != fold_paths:
+            fail("the selftest's fold dry runs",
+                 f"selftest.yml's {job} should carry the caller's bot-paths {fold_paths}; "
+                 f'it carries {selftest_jobs.get(job)}')
+    fold = ['CHANGELOG.md', 'changelog.d/371-loom-record-replay.md',
+            'changelog.d/372-plain-diff-weakening.md']
+    archiving = ['CHANGELOG-archive.md', 'CHANGELOG.md', 'changelog.d/+engine-growth.md',
+                 'changelog.d/174-neutral-secrets.md']
+    case("the caller's paths, a fold that deletes fragments", 'arm',
+         'changelog.d/372-plain-diff-weakening.md: within the bot paths',
+         world('partsfoundry-smelter[bot]', [smelter], fold), bot_paths=fold_paths)
+    case("the caller's paths, a fold that archives", 'arm', 'CHANGELOG-archive.md: within the bot paths',
+         world('partsfoundry-smelter[bot]', [smelter], archiving), bot_paths=fold_paths)
+    for outside in ('helpers/changelog_fold.py', 'changelog.d/README.md', 'changelog.d/0371-zero.md',
+                    'changelog.d/old/371-nested.md', 'changelog.d/371-text.txt', '.kani-version',
+                    '.github/workflows/arm-this-repository.yml', 'CHANGELOG-v15-and-earlier.md'):
+        case(f"the caller's paths, a fold that also changes {outside}", 'leave',
+             f'{outside}: outside the paths',
+             world('partsfoundry-smelter[bot]', [smelter], fold + [outside]), bot_paths=fold_paths)
+    case("the caller's paths, a fold with a commit by calef", 'leave', 'authored by calef, not by our app',
+         world('partsfoundry-smelter[bot]', [smelter, ('calef', 'calef', True)], fold),
+         bot_paths=fold_paths)
 
     # Dependabot's crates
     dependabot_case('Dependabot, our crate', 'arm', f'published by {repo} run 7')
