@@ -167,7 +167,7 @@ def workflow_jobs_lookup(repo, api_fn=None):
             answer, err = call(f'repos/{repo}/actions/workflows?per_page=100')
             if answer is None:
                 raise RunLookupUnavailable(
-                    f'the workflows of {repo} could not be read: {err}')
+                    f'the workflows of {repo} could not be read: {err.strip()}')
             workflows = (answer.get('workflows') or [])
         by_name, by_stem = {}, {}
         for item in workflows:
@@ -185,7 +185,7 @@ def workflow_jobs_lookup(repo, api_fn=None):
                          '?per_page=1&status=completed')
         if runs is None:
             raise RunLookupUnavailable(
-                f'the runs of workflow {workflow!r} could not be read: {err}')
+                f'the runs of workflow {workflow!r} could not be read: {err.strip()}')
         items = runs.get('workflow_runs') or []
         if not items:
             return None
@@ -195,7 +195,7 @@ def workflow_jobs_lookup(repo, api_fn=None):
             jobs, err = call(f'repos/{repo}/actions/runs/{run_id}/jobs'
                              f'?per_page=100&page={page}')
             if jobs is None:
-                raise RunLookupUnavailable(f'the jobs of run {run_id} could not be read: {err}')
+                raise RunLookupUnavailable(f'the jobs of run {run_id} could not be read: {err.strip()}')
             batch = jobs.get('jobs') or []
             names += [job['name'] for job in batch if job.get('name')]
             total = jobs.get('total_count')
@@ -575,7 +575,7 @@ def selftest():
             ('a runs read', 'repos/o/r/actions/workflows/1/runs?per_page=1&status=completed'),
             ('a jobs read', 'repos/o/r/actions/runs/11/jobs?per_page=100&page=1')):
         table = dict(answers)
-        table[path] = (None, 'HTTP 500')
+        table[path] = (None, 'HTTP 500\n')
         try:
             workflow_jobs_lookup('o/r', routed(table))('check')
             ok = False
@@ -584,6 +584,20 @@ def selftest():
             if 'HTTP 500' not in str(e) or 'could not be read' not in str(e):
                 ok = False
                 print('FAIL workflow_jobs_lookup: ' + label + ' raises another message: ' + str(e))
+            if '\n' in str(e):
+                ok = False
+                print('FAIL workflow_jobs_lookup: ' + label + ' message has a newline: ' +
+                      repr(str(e)))
+
+    lookup_403 = workflow_jobs_lookup(
+        'o/r', lambda path: (None, 'gh: Resource not accessible by integration (HTTP 403)\n'))
+    findings, notices = required_check_diffs('o/r', ['check / fmt'], lookup_403)
+    if (findings or len(notices) != 1 or '\n' in notices[0] or
+            'HTTP 403' not in notices[0] or
+            'not compared with job names this run' not in notices[0]):
+        ok = False
+        print('FAIL required_check_diffs, a trailing-newline error: findings ' + repr(findings) +
+              ', notices ' + repr(notices))
 
     real = json.loads(SETTINGS.read_text())
     not_judged = [repo for repo in (real.get('kinds') or {}) if not repo.startswith('_')
