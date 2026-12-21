@@ -2947,7 +2947,7 @@ fn check_add() {
             code, out, err = run()
             expect('a survivor in a list exits 1', code, 1)
             expect('both patches of the list replay', len(calls), 2)
-            expect('stderr names the survivor', 'SURVIVOR' in err, True)
+            expect("the list replay's stderr names a survivor", 'SURVIVOR' in err, True)
             expect('stderr names the surviving patch',
                    'falsifications/src.lib.h.second.patch' in err, True)
             expect('the tree is restored after a survivor',
