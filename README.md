@@ -238,9 +238,11 @@ the homepage yet. Neither script reads team membership, App installation or the 
 approval policy.
 `check-settings` also compares each required check name with the job names in the repository's most
 recent completed run of the workflow that supplies it, and reports a required check that no job
-reports. The comparison needs Actions read on the repository; a token without it, the weekly job's
-`github.token` fallback, or a `SETTINGS_TOKEN` without that permission, prints a notice and skips
-the comparison for that run.
+reports. On a public repository the three Actions reads it makes answered 200 to a GitHub App
+installation token without Actions read (measured 2026-12-20). Not measured: a private repository,
+a `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read, and the weekly
+job's `github.token` fallback (contents: read). When a read is refused, the run prints a notice and
+skips the comparison for that run.
 
 ### The template block and the owners entry
 

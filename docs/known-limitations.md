@@ -24,9 +24,12 @@
   access, so the PAT also needs Contents read and write; without it each one is an "unreadable"
   finding naming that scope, not a mismatch.
 - `check-settings` compares each required check name with the job names in the newest completed run
-  of the workflow that supplies it, which needs Actions read on the repository. A token without it
-  (the weekly job's `github.token` fallback, or a `SETTINGS_TOKEN` without that permission) prints
-  the notice and skips the comparison for that run.
+  of the workflow that supplies it. On a public repository the three Actions reads that comparison
+  makes answered 200 to a repository-scoped GitHub App installation token with contents read, issues
+  write and metadata read (measured 2026-12-20 on `partsfoundry/device_tree_blob`). Not measured: a
+  private repository, a `SETTINGS_TOKEN` without Actions read, and the weekly job's `github.token`
+  fallback (contents: read). When a read is refused, the run prints the notice and skips the
+  comparison for that run.
 - Publishing for real needs the trusted publisher configured on crates.io for the crate and
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.
