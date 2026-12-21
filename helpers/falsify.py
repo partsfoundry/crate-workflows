@@ -2552,6 +2552,7 @@ fn check_add() {
         expect('a list whose patches declare one set passes', code, 0)
         first.write_text(kept_first)
         second.write_text(kept_second)
+        second.unlink()
         (root / 'src' / 'lib.rs').write_text(
             source.replace('`falsifications/src.lib.h.second.patch`',
                            '`falsifications/src.lib.h.patch`'))
@@ -2559,6 +2560,9 @@ fn check_add() {
         expect('a record naming one patch twice is refused', code, 1)
         expect('the finding names the repeated patch',
                'the record names falsifications/src.lib.h.patch more than once' in err, True)
+        expect('no patch is called unclaimed',
+               'no Falsification: record names this patch' in err, False)
+        second.write_text(kept_second)
         (root / 'src' / 'lib.rs').write_text(source)
 
     # An unfalsifiable record carries no path tuple, even when its reason opens with backticked
