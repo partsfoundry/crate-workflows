@@ -47,17 +47,19 @@ removed lines, in file order, each terminated by one LF. The recorder and the fi
 
 The check finds that region inside the named item. A hunk whose region is at its recorded line is
 accepted silently. One that has moved, whole and unchanged, is accepted and prints one notice naming
-the line and the distance. One whose text changed is refused, even when it would still apply, and the
-refusal names the region. A patch with no `Region:` line is held to its line numbers exactly as
+the line and the distance. One whose text changed is refused, even when it would still apply, and
+the refusal names the region. A patch with no `Region:` line is held to its line numbers exactly as
 before, and warns. `--record` is the only writer of a header: it derives the patch from the source,
 repairs the hunk numbers, and stores nothing until the candidate has no region finding, applies with
-`git apply --check`, and, unless `--no-replay`, turns its harness or loom model red. With `--loom`
-it replays the loom model with `RUSTFLAGS="--cfg loom -D warnings" cargo test --release --lib
-<module path>::<model> -- --exact` and reads the `loom_verdict` verdict, as the `--loom` replay
-does; without it the Kani replay and its `VERDICT` are unchanged. A move-only weakening, whose
-removed and added lines are equal but whose post-image differs from its pre-image, is recorded like
-any other hunk: its `Region:` line digests the moved span's pre-image. A hunk whose post-image equals
-its pre-image weakens nothing and is refused. proofs.yml's
+`git apply --check`, and, unless `--no-replay`, turns its harness or loom model red. A replay that
+does not is refused with the reason in parentheses after the refusal message: the loom detail from
+`loom_verdict`, or for Kani the timeout, the missing verdict line, the surviving harness or the
+count of harnesses that ran. With `--loom` it replays the loom model with `RUSTFLAGS="--cfg loom -D
+warnings" cargo test --release --lib <module path>::<model> -- --exact` and reads the `loom_verdict`
+verdict, as the `--loom` replay does; without it the Kani replay and its `VERDICT` judge the run. A
+move-only weakening, whose removed and added lines are equal but whose post-image differs from its
+pre-image, is recorded like any other hunk: its `Region:` line digests the moved span's pre-image. A
+hunk whose post-image equals its pre-image weakens nothing and is refused. proofs.yml's
 `require-falsification-regions` input makes a missing or changed region fail.
 
 
@@ -652,12 +654,13 @@ def record(root, harness, patch_rel, weakening=None, dry_run=False, no_replay=Fa
            out=None, err=None, loom=False):
     """Record a patch's Region: headers from the source. Returns an exit code.
 
-    The only writer of a Region: line and a hunk header. It derives each hunk from the tree,
-    refuses when the weakening is stale or ambiguous, and stores nothing until the candidate has
-    no region finding, applies with `git apply --check`, and, unless `no_replay`, turns its
-    harness or loom model red. `loom` chooses the loom model reader and the loom replay, as
-    `--loom` does; false replays the Kani harness. A text with no prose head of its own, such as
-    a bare diff, keeps the head of the patch already stored at that path.
+    The only writer of a Region: line and a hunk header. It derives each hunk from the tree, refuses
+    when the weakening is stale or ambiguous, and stores nothing until the candidate has no region
+    finding, applies with `git apply --check`, and, unless `no_replay`, turns its harness or loom
+    model red. A replay that does not turn it red is refused naming the reason. `loom` chooses the
+    loom model reader and the loom replay, as `--loom` does; false replays the Kani harness. A text
+    with no prose head of its own, such as a bare diff, keeps the head of the patch already stored
+    at that path.
     """
     out = out or sys.stdout
     err = err or sys.stderr
@@ -820,16 +823,29 @@ def record(root, harness, patch_rel, weakening=None, dry_run=False, no_replay=Fa
             finally:
                 git_apply(root, Path(tmp_rel), '-R')
             if loom:
-                red = not timed_out and loom_verdict(verdict_out)[0] == 'red'
+                loom_state, detail = loom_verdict(verdict_out)
+                red = not timed_out and loom_state == 'red'
                 if not red:
+                    reason = 'the replay exceeded 900s' if timed_out else detail
                     print(f'record: {harness} did not turn red under the candidate; nothing '
-                          f'written', file=err)
+                          f'written ({reason})', file=err)
                     return 1
             else:
                 m = VERDICT.search(verdict)
-                if timed_out or m is None or not (int(m.group(3)) == 1 and int(m.group(2)) == 1):
+                if timed_out:
+                    reason = 'the replay exceeded 900s'
+                elif m is None:
+                    reason = 'no Kani verdict line; the run errored'
+                elif int(m.group(3)) == 1 and int(m.group(2)) == 0:
+                    reason = 'the harness passed with the patch applied'
+                elif int(m.group(3)) == 1 and int(m.group(2)) == 1:
+                    reason = ''
+                else:
+                    reason = (f'ran {m.group(3)} harnesses ({m.group(2)} failures); the patch '
+                              f'must turn exactly one red')
+                if reason:
                     print(f'record: {harness} did not turn red under the candidate; nothing '
-                          f'written', file=err)
+                          f'written ({reason})', file=err)
                     return 1
         if dry_run:
             out.write(candidate)
@@ -2427,6 +2443,8 @@ fn check_add() {
             expect('a surviving loom model exits 1', code, 1)
             expect('a surviving loom model writes nothing', patch.exists(), False)
             expect('stderr names the survivor', 'did not turn red under the candidate' in err, True)
+            expect('stderr gives the survivor reason',
+                   '(the model passed with the patch applied)' in err, True)
             expect_restored('survivor')
 
             reset()
@@ -2436,7 +2454,20 @@ fn check_add() {
             expect('a run selecting no test writes nothing', patch.exists(), False)
             expect('stderr names the no-test run', 'did not turn red under the candidate' in err,
                    True)
+            expect('stderr gives the no-test reason',
+                   '(the filter selected 0 tests, not 1)' in err, True)
             expect_restored('no test selected')
+
+            reset()
+            answer[0] = (101, 'error[E0308]: mismatched types\n', 0.0, False)
+            code, out, err = run_record()
+            expect('a loom run that does not compile exits 1', code, 1)
+            expect('a loom run that does not compile writes nothing', patch.exists(), False)
+            expect('stderr names the non-compiling run',
+                   'did not turn red under the candidate' in err, True)
+            expect('stderr gives the non-compiling reason',
+                   '(the test binary never ran; the patch may not compile)' in err, True)
+            expect_restored('does not compile')
 
             reset()
             answer[0] = (None, 'running 1 test\ntest result: FAILED. 0 passed; 1 failed;\n', 0.0,
@@ -2445,6 +2476,122 @@ fn check_add() {
             expect('a timed-out replay exits 1', code, 1)
             expect('a timed-out replay writes nothing', patch.exists(), False)
             expect('stderr names the timeout', 'did not turn red under the candidate' in err, True)
+            expect('stderr gives the timeout reason', '(the replay exceeded 900s)' in err, True)
+            expect_restored('timed out')
+        finally:
+            g['crate_layout'], g['run_bounded'] = saved
+
+    # 18. Kani --record refusals name the reason, as the loom refusals do.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / 'crate'
+        (root / 'src').mkdir(parents=True)
+        (root / 'falsifications').mkdir()
+        subprocess.run(['git', 'init', '-q'], cwd=root)
+        harness = (
+            '/// Falsification: replayable `falsifications/src.lib.h.patch`\n'
+            '#[kani::proof]\n'
+            'fn h() {\n'
+            '    let weakened = 0;\n'
+            '}\n')
+        (root / 'src' / 'lib.rs').write_text(harness)
+        weakening = (
+            'diff --git a/src/lib.rs b/src/lib.rs\n'
+            '--- a/src/lib.rs\n'
+            '+++ b/src/lib.rs\n'
+            '@@ -3,3 +3,3 @@\n'
+            ' fn h() {\n'
+            '-    let weakened = 0;\n'
+            '+    let weakened = 1;\n'
+            ' }\n')
+        weakening_path = Path(tmp) / 'weakening.diff'
+        weakening_path.write_text(weakening)
+        patch = root / 'falsifications' / 'src.lib.h.patch'
+        calls = []
+        answer = [(0, '', 0.0, False)]
+
+        def fake_layout(path):
+            return ([('crate', 'lib', 'src/lib.rs')], str(root / 'target'))
+
+        def fake_run(argv, limit, cwd, env=None):
+            calls.append((argv, limit, cwd, env))
+            return answer[0]
+
+        def reset():
+            for stale in (root / 'falsifications').glob('*'):
+                stale.unlink()
+            (root / 'src' / 'lib.rs').write_text(harness)
+            calls.clear()
+
+        def run_record():
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(['falsify.py', '--manifest-path', str(root / 'Cargo.toml'),
+                             '--record', 'h', '--weakening', str(weakening_path)])
+            return code, out.getvalue(), err.getvalue()
+
+        def expect_restored(label):
+            expect(f'the Kani tree is restored: {label}', (root / 'src' / 'lib.rs').read_text(),
+                   harness)
+            expect(f'no Kani .tmp remains: {label}',
+                   [p.name for p in (root / 'falsifications').glob('*.tmp')], [])
+
+        g = globals()
+        saved = g['crate_layout'], g['run_bounded']
+        g['crate_layout'], g['run_bounded'] = fake_layout, fake_run
+        try:
+            reset()
+            answer[0] = (0, '1 successfully verified harnesses, 1 failures, 1 total\n', 0.0, False)
+            code, out, err = run_record()
+            expect('Kani --record exits 0 on a red harness', code, 0)
+            expect('Kani --record writes the patch', patch.is_file(), True)
+            expect('the Kani patch carries its Region: line',
+                   patch.is_file() and 'Region: 1 src/lib.rs h ' in patch.read_text(), True)
+            expect_restored('red')
+            expect('one Kani replay ran', len(calls), 1)
+            argv, _limit, cwd, env = calls[0] if calls else (None, None, None, None)
+            expect('the Kani replay argv', argv, ['cargo', 'kani', '--harness', 'h', '--exact'])
+            expect('the Kani replay runs in the crate', cwd, root.resolve())
+
+            reset()
+            answer[0] = (1, 'error: could not compile `crate`\n', 0.0, False)
+            code, out, err = run_record()
+            expect('a Kani run that does not compile exits 1', code, 1)
+            expect('a Kani run that does not compile writes nothing', patch.exists(), False)
+            expect('stderr names the Kani refusal',
+                   'did not turn red under the candidate; nothing written' in err, True)
+            expect('stderr gives the non-compile reason',
+                   '(no Kani verdict line; the run errored)' in err, True)
+            expect_restored('does not compile')
+
+            reset()
+            answer[0] = (0, '0 successfully verified harnesses, 0 failures, 0 total\n', 0.0, False)
+            code, out, err = run_record()
+            expect('a Kani run with no harness exits 1', code, 1)
+            expect('a Kani run with no harness writes nothing', patch.exists(), False)
+            expect('stderr names the no-harness run',
+                   'did not turn red under the candidate; nothing written' in err, True)
+            expect('stderr gives the no-harness reason',
+                   '(ran 0 harnesses (0 failures); the patch must turn exactly one red)' in err,
+                   True)
+            expect_restored('no harness')
+
+            reset()
+            answer[0] = (0, '1 successfully verified harnesses, 0 failures, 1 total\n', 0.0, False)
+            code, out, err = run_record()
+            expect('a Kani survivor exits 1', code, 1)
+            expect('a Kani survivor writes nothing', patch.exists(), False)
+            expect('stderr gives the Kani survivor reason',
+                   '(the harness passed with the patch applied)' in err, True)
+            expect_restored('survivor')
+
+            reset()
+            answer[0] = (None, '1 successfully verified harnesses, 1 failures, 1 total\n', 0.0,
+                         True)
+            code, out, err = run_record()
+            expect('a timed-out Kani replay exits 1', code, 1)
+            expect('a timed-out Kani replay writes nothing', patch.exists(), False)
+            expect('stderr gives the Kani timeout reason',
+                   '(the replay exceeded 900s)' in err, True)
             expect_restored('timed out')
         finally:
             g['crate_layout'], g['run_bounded'] = saved
