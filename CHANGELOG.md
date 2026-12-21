@@ -11,6 +11,8 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- The crate pull request template shows a `## Blocked on` heading and says what the draft check
+  wants; a crate that copied the template earlier takes the new text by hand.
 - A repository's homepage follows one rule. An entry in the settings file's `own_sites` table is
   used as it stands; otherwise a package on crates.io whose `repository` field names the repository
   takes `https://docs.rs/<package>`; every other repository has the empty homepage.

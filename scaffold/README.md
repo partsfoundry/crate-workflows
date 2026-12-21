@@ -32,7 +32,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .github/mutants-exempts | empty; a survivor goes here with a reason, or the full mutation run goes red |
 | .github/coverage-exemptions | empty; a file that cannot run on the host goes here with a reason |
 | .github/dependabot.yml | cargo and github-actions ecosystems, both weekly; each waits 7 days after a third-party release, and security updates and our own workflows do not wait |
-| .github/pull_request_template.md | what changed and why, then the EXAMPLES and BUGS checks |
+| .github/pull_request_template.md | the `## Blocked on` prompt a draft needs, what changed and why, then the EXAMPLES and BUGS checks |
 | .github/ISSUE_TEMPLATE/ | bug report, feature request and work forms, blank issues off |
 | `CODEOWNERS` | the crate-maintainers team owns every path |
 | caller `weekly.yml` | forwards the `SETTINGS_TOKEN` secret to the template's weekly workflow, and grants `issues: write` for the compared-crates issue |
@@ -48,6 +48,11 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .githooks/pre-commit, pre-merge-commit, pre-push | each runs `lane-owner` |
 | docs/stranger-test.md | the stranger cadence record; starts at `Last run: none`, which the release gate refuses |
 | docs/compared-crates.toml | not copied: a crate whose README gains a `## How it differs from` section adds it, listing each crate compared at the version read and the date (`helpers/compared_crates.py` states the format). The section links the file as `https://github.com/<org>/<repo>/blob/main/docs/compared-crates.toml`, because a relative link is dead on docs.rs and crates.io; the link is live once the file is on `main`. A README that splits under the prose cap moves the section to a page of its own and names that page at the top of the file, `comparison-section-file = "docs/how-it-differs.md"`; the check then reads the page instead of the README, and a page it cannot find fails naming the page and the key |
+
+The pull request template's `## Blocked on` heading is where a draft says what it waits for. The
+body needs a line that begins `Blocked on:` with words after the colon, or `Blocked on: nothing`
+when nothing blocks it; `check / supply-chain` refuses a draft without one and reads the line in
+an HTML comment too.
 
 A copied repository carries no budgets file, and a job it measures above its default takes one line
 with its reason.
