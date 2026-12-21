@@ -3,7 +3,7 @@
 use crate::{clamp, clamped_sum, half, larger};
 
 /// The larger of two bytes is at least both.
-/// Falsification: replayable `falsifications/proofs.larger_is_at_least_both.patch`
+/// Falsification: replayable `falsifications/proofs.larger_is_at_least_both.patch`, `falsifications/proofs.larger_is_at_least_both.returns_a.patch`
 #[kani::proof]
 fn larger_is_at_least_both() {
     let a: u8 = kani::any();

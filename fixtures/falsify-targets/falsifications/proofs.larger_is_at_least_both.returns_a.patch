@@ -1,0 +1,10 @@
+Region: 1 src/lib.rs larger sha256:0586c474335250c39a8cd2ac71bf1cb596fb0b96421159085052b972bb61a7e9
+
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -8,3 +8,3 @@
+ pub fn larger(a: u8, b: u8) -> u8 {
+-    if a > b { a } else { b }
++    a
+ }
