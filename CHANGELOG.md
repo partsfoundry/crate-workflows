@@ -11,6 +11,23 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
+- `script/check-settings` compares each required status check name with the job names in the
+  repository's newest completed run of the workflow that supplies it, and reports a required check
+  that no job in that run reports. On a public repository the three Actions reads answered 200 to a
+  GitHub App installation token without Actions read (measured 2026-12-20). Not measured: a private
+  repository, a `SETTINGS_TOKEN` without Actions read, and the weekly job's `github.token` fallback
+  (contents: read). A run read the token cannot make prints a notice and skips that workflow for the
+  run.
+
+## v35 (2026-12-21)
+
+- `helpers/falsify.py --record --weakening` now accepts a unified diff with no `diff --git`
+  line, and one whose `+++` line carries a timestamp (#372).
+
+- `helpers/falsify.py --loom --record` replays the loom model under `--cfg loom` and writes the
+  patch only when the model turns red; it looked the model up among the Kani harnesses and
+  refused every loom model unless `--no-replay` was passed (#371).
+
 - The crate pull request template shows a `## Blocked on` heading and says what the draft check
   wants; a crate that copied the template earlier takes the new text by hand.
 - A repository's homepage follows one rule. An entry in the settings file's `own_sites` table is
@@ -27,13 +44,6 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   when no `--member` is passed, naming every member the root `Cargo.toml` declares. A one-member
   workspace and a single-crate repository are not refused, and a glob member is still refused on
   its own.
-- `script/check-settings` compares each required status check name with the job names in the
-  repository's newest completed run of the workflow that supplies it, and reports a required check
-  that no job in that run reports. On a public repository the three Actions reads answered 200 to a
-  GitHub App installation token without Actions read (measured 2026-12-20). Not measured: a private
-  repository, a `SETTINGS_TOKEN` without Actions read, and the weekly job's `github.token` fallback
-  (contents: read). A run read the token cannot make prints a notice and skips that workflow for the
-  run.
 
 ## BUGS
 
