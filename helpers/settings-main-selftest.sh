@@ -20,6 +20,13 @@ mkdir "$work/bin" "$work/py" "$work/crates"
 cat >"$work/bin/gh" <<'STUB'
 #!/bin/sh
 for last; do :; done
+if [ -n "${STUB_WORKFLOWS_ERROR:-}" ]; then
+	case "${last%%\?*}" in
+	repos/partsfoundry/rsext4/actions/workflows)
+		printf 'gh: Resource not accessible by integration (HTTP 403)\ngh: This API operation needs the "repo" scope.\n' >&2
+		exit 1 ;;
+	esac
+fi
 if [ -n "${STUB_RUNS:-}" ]; then
 	path="${last%%\?*}"
 	case "$path" in
@@ -58,6 +65,8 @@ _real_urlopen = urllib.request.urlopen
 def urlopen(request, *args, **kwargs):
     url = getattr(request, 'full_url', request)
     if isinstance(url, str) and url.startswith(PREFIX):
+        if os.environ.get('STUB_CRATES_ERROR'):
+            raise urllib.error.URLError('first line\nsecond line')
         name = url[len(PREFIX):]
         path = os.path.join(os.environ['STUB_DIR'], 'crates', name + '.json')
         if os.path.exists(path):
@@ -214,6 +223,79 @@ for pair in "check / fmt:check-member / fmt" "proofs / kani:proofs-member / kani
 done
 if printf '%s\n' "$out" | grep -qF "required check 'hold / architect hold'"; then
 	echo "settings-main selftest: the run comparison reports a finding for hold / architect hold, which the run has:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# The notice printers in main() escape a multi-line error so the annotation stays one line. An
+# unreadable workflows list leaves one notice per required workflow (check, proofs, hold); a
+# multi-line crates.io error reaches the homepage notice of each script.
+printf '{"topics": [%s, "filesystem"], "description": "A stand-in description", "homepage": ""}\n' \
+	"$shared" >"$work/live.json"
+
+rc=0
+out="$(STUB_DIR="$work" STUB_WORKFLOWS_ERROR=1 PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, an unreadable workflows list: exit $rc, wanted 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+got="$(printf '%s\n' "$out" | grep -c '^::notice::check-settings: ' || true)"
+if [ "$got" != 3 ]; then
+	echo "settings-main selftest: check-settings, an unreadable workflows list: $got notice lines, wanted 3:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for wf in check proofs hold; do
+	if ! printf '%s\n' "$out" | grep -qF "workflow '$wf': the workflows of $repo could not be read: gh: Resource not accessible by integration (HTTP 403)%0Agh: This API operation needs the \"repo\" scope.; the required checks of that workflow are not compared with job names this run"; then
+		echo "settings-main selftest: check-settings, an unreadable workflows list: no one-line notice for workflow '$wf':" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
+if printf '%s\n' "$out" | grep -q '^gh: This API operation needs'; then
+	echo "settings-main selftest: check-settings, an unreadable workflows list: the error split onto its own line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+rc=0
+out="$(STUB_DIR="$work" STUB_CRATES_ERROR=1 PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, a multi-line crates.io error: exit $rc, wanted 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+got="$(printf '%s\n' "$out" | grep -c '^::notice::check-settings: ' || true)"
+if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qF '::notice::check-settings: could not ask crates.io about `rsext4` (crates.io could not answer about `rsext4`: the request failed (<urlopen error first line%0Asecond line>)); the homepage is not judged this run'; then
+	echo "settings-main selftest: check-settings, a multi-line crates.io error: wanted one escaped homepage notice line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if printf '%s\n' "$out" | grep -q '^second line'; then
+	echo "settings-main selftest: check-settings, a multi-line crates.io error: the error split onto its own line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+rc=0
+out="$(STUB_DIR="$work" STUB_CRATES_ERROR=1 PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings, a multi-line crates.io error: exit $rc, wanted a clean dry run:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+got="$(printf '%s\n' "$out" | grep -c '^::notice::apply-settings: ' || true)"
+if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qF '::notice::apply-settings: could not ask crates.io about `rsext4` (crates.io could not answer about `rsext4`: the request failed (<urlopen error first line%0Asecond line>)); the homepage is not judged this run'; then
+	echo "settings-main selftest: apply-settings, a multi-line crates.io error: wanted one escaped homepage notice line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if printf '%s\n' "$out" | grep -q '^second line'; then
+	echo "settings-main selftest: apply-settings, a multi-line crates.io error: the error split onto its own line:" >&2
 	printf '%s\n' "$out" >&2
 	fail=1
 fi
