@@ -29,11 +29,12 @@
   write and metadata read (measured 2026-12-20 on `partsfoundry/device_tree_blob`). On a private
   repository an installation token of the same App with the same grant, minted for that repository,
   answered 403 `Resource not accessible by integration` to the workflows read, the runs read and the
-  jobs endpoint. Measured 2026-12-21; no completed run exists. Neither a public repository with a
-  `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read nor a public
-  repository with the weekly job's `github.token` fallback (contents: read) was measured. When a
-  read is refused, the run prints the notice and skips the comparison for that workflow's required
-  checks.
+  jobs endpoint. Measured 2026-12-21; no completed run exists. With that token the comparison does
+  not run: the workflows read is refused for every workflow, with one notice each. Neither a public
+  repository with a `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read nor
+  a public repository with the weekly job's `github.token` fallback (contents: read) was measured.
+  When a read is refused, the run prints the notice and skips the comparison for that workflow's
+  required checks.
 - Publishing for real needs the trusted publisher configured on crates.io for the crate and
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.

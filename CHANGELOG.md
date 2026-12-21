@@ -17,11 +17,12 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   GitHub App installation token without Actions read (measured 2026-12-20). On a private repository
   an installation token of the same App with the same grant, minted for that repository, answered
   403 `Resource not accessible by integration` to the workflows read, the runs read and the jobs
-  endpoint. Measured 2026-12-21; no completed run exists. Neither a public repository with a
-  `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read nor a public
-  repository with the weekly job's `github.token` fallback (contents: read) was measured. The
-  measuring session held no fine-grained personal access token. An Actions secret's value cannot be
-  read. A `github.token` exists only inside a running job. A run read the token cannot make prints a
+  endpoint. Measured 2026-12-21; no completed run exists. With that token the comparison does not
+  run: the workflows read is refused for every workflow, with one notice each. Neither a public
+  repository with a `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read
+  nor a public repository with the weekly job's `github.token` fallback (contents: read) was
+  measured. The measuring session held no fine-grained personal access token. An Actions secret's
+  value cannot be read. A `github.token` exists only inside a running job. A run read the token cannot make prints a
   notice and skips that workflow for the run.
 
 ## v35 (2026-12-21)
