@@ -76,7 +76,9 @@ A patch is recorded rather than typed. Each hunk's `Region:` line, in the prose 
 replaces, and the check holds the hunk to that text rather than to a line number, so a hunk that
 moved whole is accepted and one whose text changed is refused. Write it with
 `python3 helpers/falsify.py --record <module>::<harness>`, and see it fail with the `patch -p1`
-line and the harness command above. A hunk you widen by hand has a digest other than the one its
+line and the harness command above. For a harness whose record names a list of patches, record each
+patch with `python3 helpers/falsify.py --record <module>::<harness> --write <path>`. A hunk you
+widen by hand has a digest other than the one its
 `Region:` line records, so record it again; the recorder refuses rather than guess when the text is
 gone or occurs more than once.
 
