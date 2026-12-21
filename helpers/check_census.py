@@ -32,10 +32,12 @@ file, line, kind, name and message; findings from every manifest of a caller are
 
 **Issues.** With `--file-issue`, a refused caller gets one open `triaged` issue marked
 `<!-- check-census: <check> -->` on its body's first line, which lists every refused name. A rerun
-rewrites the list and adds a comment; an unchanged list leaves the issue alone; a run that refuses
-no name closes the issue. The census creates the `triaged` label when the caller lacks it, and
-files the issue without labels when the creation fails. A census that cannot judge a caller files
-or closes nothing at all.
+whose list of names differs rewrites the issue and adds a comment; a rerun whose list is unchanged
+but whose title or other body text differs (a moved commit or a new `--version`) refreshes the
+title and body without a comment; and a rerun whose body and title are unchanged leaves the issue
+as it is. A run that refuses no name closes the issue. The census creates the `triaged` label when
+the caller lacks it, and files the issue without labels when the creation fails. A census that
+cannot judge a caller files or closes nothing at all.
 
 **Notes.** `--notes-file FILE` writes the release-notes bullet, linking every issue the run opened
 or found. Without `--file-issue` a refused caller is named in a code span, since no issue exists
@@ -79,7 +81,8 @@ import organization  # noqa: E402
 
 CHECKS = ('spelled_out', 'unit_symbols', 'access_widths', 'british_spelling', 'service_model',
           'contract_names', 'question_shape', 'ordinals', 'register_names')
-AGENT = 'nifeos-crate-workflows check-census (https://github.com/partsfoundry/crate-workflows)'
+AGENT = ('partsfoundry-crate-workflows check-census '
+         '(https://github.com/partsfoundry/crate-workflows)')
 LABEL = 'triaged'
 LABEL_COLOR = 'fbca04'
 LABEL_DESCRIPTION = ('Assessed, ordered and claimable unless a hold label says otherwise.')
@@ -200,13 +203,17 @@ def workflow_names(api, repo, branch):
 
 
 def workflow_text(api, repo, branch, name):
-    """One workflow file's decoded text."""
-    got = api('GET', f'repos/{repo}/contents/.github/workflows/{name}?ref={branch}') or {}
-    raw = got.get('content') or ''
+    """One workflow file's decoded text; a response without usable content is an ApiError."""
+    path = f'.github/workflows/{name}'
+    got = api('GET', f'repos/{repo}/contents/{path}?ref={branch}') or {}
+    raw = ''.join((got.get('content') or '').split())
+    if not raw:
+        raise ApiError(f'{repo}: {path}: the contents API returned no content')
     try:
-        return base64.b64decode(raw).decode('utf-8', errors='replace')
-    except (binascii.Error, ValueError):
-        return ''
+        return base64.b64decode(raw, validate=True).decode('utf-8')
+    except (binascii.Error, ValueError, UnicodeDecodeError) as e:
+        raise ApiError(f'{repo}: {path}: the contents API content is not base64 UTF-8 text: '
+                       f'{e}') from e
 
 
 def caller_manifests(api, repo, branch, pattern):
@@ -412,6 +419,25 @@ def issue_title(check, count, version):
     return f'Rename the {count} {noun} refused by the {check} check in crate-workflows{named}'
 
 
+def findings_bullets(findings):
+    """One bullet per finding, exactly as the issue body lists them."""
+    return [f'- `{found["file"]}:{found["line"]}`: {found["kind"]} `{found["name"]}`: '
+            f'{found["why"]}' for found in findings]
+
+
+def scope_bullets(body):
+    """The `- ` lines between `**Scope:**` and `**Acceptance:**` in an issue body."""
+    out, inside = [], False
+    for line in (body or '').splitlines():
+        if line.startswith('**Scope:**'):
+            inside = True
+        elif line.startswith('**Acceptance:**'):
+            inside = False
+        elif inside and line.startswith('- '):
+            out.append(line)
+    return out
+
+
 def issue_body(check, template_repository, count, sha, findings, manifests):
     """The issue body, with no trailing newline, exactly as the specification gives it."""
     noun = 'name' if count == 1 else 'names'
@@ -420,8 +446,7 @@ def issue_body(check, template_repository, count, sha, findings, manifests):
                          for manifest in manifests or ['Cargo.toml'])
     prose = (', and `helpers/service_model.py --prose` over its non-exempt tracked files reports 0 '
              'refused lines') if check == 'service_model' else ''
-    bullets = '\n'.join(f'- `{found["file"]}:{found["line"]}`: {found["kind"]} '
-                        f'`{found["name"]}`: {found["why"]}' for found in findings)
+    bullets = '\n'.join(findings_bullets(findings))
     return (
         f'{marker(check)}\n\n'
         f'**Customer:** The repository whose workflows call `{template_repository}`, and the '
@@ -460,9 +485,14 @@ def file_issue(api, caller, findings, check, version, template, sha, out=None, e
         print(f'check-census: {repo}: opened issue #{number}', file=out)
         return number
     number = existing['number']
-    if (existing.get('body') or '') == body:
-        print(f'check-census: {repo}: issue #{number} already lists these names; left as it is',
-              file=out)
+    old_bullets = scope_bullets(existing.get('body'))
+    if old_bullets == findings_bullets(findings):
+        if (existing.get('body') or '') == body and existing.get('title') == title:
+            print(f'check-census: {repo}: issue #{number} already lists these names; left as it is',
+                  file=out)
+            return number
+        api('PATCH', f'repos/{repo}/issues/{number}', {'title': title, 'body': body})
+        print(f'check-census: {repo}: issue #{number} lists the same names; refreshed', file=out)
         return number
     api('PATCH', f'repos/{repo}/issues/{number}', {'title': title, 'body': body})
     api('POST', f'repos/{repo}/issues/{number}/comments',
@@ -487,12 +517,10 @@ def close_issue(api, repo, check, out=None):
     return number
 
 
-def note_entry(repo, number, file_issue, failed):
-    """One refused caller as the notes name it: a link, a code span, or a code span and a note."""
-    if file_issue and number is not None:
+def note_entry(repo, number):
+    """One refused caller as the notes name it: an issue link when it has a number, else a span."""
+    if number is not None:
         return f'[{repo}#{number}](https://github.com/{repo}/issues/{number})'
-    if file_issue and failed:
-        return f'`{repo}` (issue not filed)'
     return f'`{repo}`'
 
 
@@ -500,12 +528,17 @@ def write_notes(path, check, count, refused, today, out=None):
     """Write the release-notes bullet for this run; return the text."""
     out = out or sys.stdout
     if refused:
-        names = ', '.join(note_entry(repo, number, file_issue, failed)
-                          for repo, number, file_issue, failed in refused)
+        names = ', '.join(note_entry(repo, number) for repo, number, file_issue, failed in refused)
         refuse = 'caller' if len(refused) == 1 else 'callers'
+        if all(number is not None for repo, number, file_issue, failed in refused):
+            sentence = f'It refuses {len(refused)} {refuse}, each with a rename issue: {names}.'
+        else:
+            sentence = f'It refuses {len(refused)} {refuse}: {names}.'
         text = (f'- The `{check}` caller census covered {count} caller repositories on their main '
-                f'on {today} UTC. It refuses {len(refused)} {refuse}, each with a rename issue: '
-                f'{names}.')
+                f'on {today} UTC. {sentence}')
+        unfiled = [repo for repo, number, file_issue, failed in refused if failed]
+        if unfiled:
+            text += f' No issue was filed for {", ".join(f"`{repo}`" for repo in unfiled)}.'
     else:
         text = (f'- The `{check}` caller census covered {count} caller repositories on their main '
                 f'on {today} UTC and refused none.')
@@ -870,6 +903,11 @@ def selftest():
                 raise CensusError(f'{repo}: git clone failed: no such repository')
             return fetch(repo, branch, dest)
 
+        def head_sha(repo):
+            done = subprocess.run(['git', '-C', repos[repo], 'rev-parse', '--short=7', 'HEAD'],
+                                  capture_output=True, text=True, check=False)
+            return done.stdout.strip()
+
         # 1. Discovery over the fake API.
         template = organization.template_from(settings, 'settings.json')
         out = io.StringIO()
@@ -900,6 +938,19 @@ def selftest():
         proof_names = [caller['repo'] for caller in proofs]
         want(proof_names == ['partsfoundry/other_workflow'],
              f'--workflow proofs.yml must find only its caller, found {proof_names}')
+
+        def response_api(payload):
+            return lambda method, path, body=None: payload
+
+        for payload, label in (({'name': 'check.yml', 'type': 'file'}, 'no content'),
+                               ({'content': base64.b64encode(b'\xff\xfe').decode()},
+                                'undecodable content')):
+            try:
+                workflow_text(response_api(payload), 'partsfoundry/caller', 'main', 'check.yml')
+                want(False, f'workflow_text must raise ApiError for a response with {label}')
+            except ApiError as e:
+                want('partsfoundry/caller' in str(e) and 'check.yml' in str(e),
+                     f'the {label} error must name the repo and file, got {e}')
 
         # 2. A finding, a clean crate, an exempt name, an exempt path and the prose run.
         def findings_of(repo, check='ordinals', manifest='Cargo.toml'):
@@ -936,6 +987,16 @@ def selftest():
         code, shown, errored = run(['census', '--check', 'ordinals', '--repo',
                                     'partsfoundry/clean'], api, fetch, root)
         want(code == 0, f'a clean report mode must exit 0, got {code}: {errored}')
+        report_notes = os.path.join(root, 'report-notes.md')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--repo',
+                                    'partsfoundry/caller', '--notes-file', report_notes],
+                                   api, fetch, root)
+        want(code == 1, f'a refused report mode with notes must exit 1, got {code}: {errored}')
+        report_text = open(report_notes, encoding='utf-8').read()
+        want('It refuses 1 caller: `partsfoundry/caller`.' in report_text,
+             f'report mode notes must name the refused caller in a span: {report_text}')
+        want('each with a rename issue' not in report_text,
+             f'report mode notes must not claim a rename issue: {report_text}')
 
         # 4. Filing: open, leave, rewrite, close, the acceptance lines and the notes.
         notes = os.path.join(root, 'notes.md')
@@ -965,6 +1026,10 @@ def selftest():
             want('[partsfoundry/caller#1](https://github.com/partsfoundry/caller/issues/1)'
                  in open(notes, encoding='utf-8').read(),
                  'the notes must link the opened issue')
+            filed_notes = open(notes, encoding='utf-8').read()
+            want('each with a rename issue' in filed_notes,
+                 f'the notes must claim a rename issue when every refused caller has one: '
+                 f'{filed_notes}')
         api.calls.clear()
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
                                     '--file-issue', '--repo', 'partsfoundry/caller'],
@@ -975,16 +1040,41 @@ def selftest():
              'a second run must open nothing and comment nothing')
         want('already lists these names; left as it is' in shown,
              f'a second run must say the list is unchanged: {shown}')
+        with open(os.path.join(repos['partsfoundry/caller'], 'NOTES.md'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write('an unrelated change\n')
+        fixture_commit(repos['partsfoundry/caller'])
+        moved_sha = head_sha('partsfoundry/caller')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
+                                    '--file-issue', '--repo', 'partsfoundry/caller'],
+                                   api, fetch, root)
+        want(code == 0, f'the refresh run must exit 0, got {code}: {errored}')
+        issue = api.issues['partsfoundry/caller'][0]
+        want(f'(`{moved_sha}`)' in issue['body'],
+             f'the refreshed body must carry the new commit {moved_sha}, got {issue["body"]}')
+        want('lists the same names; refreshed' in shown,
+             f'the refresh run must say it refreshed: {shown}')
+        want(not api.comments.get('partsfoundry/caller'),
+             f'the refresh run must post no comment, got {api.comments.get("partsfoundry/caller")}')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v35',
+                                    '--file-issue', '--repo', 'partsfoundry/caller'],
+                                   api, fetch, root)
+        want(code == 0, f'the version run must exit 0, got {code}: {errored}')
+        issue = api.issues['partsfoundry/caller'][0]
+        want(issue['title'] == 'Rename the 1 ordinal name refused by crate-workflows v35',
+             f'a new --version must refresh the title, got {issue["title"]}')
+        want(not api.comments.get('partsfoundry/caller'),
+             f'a version change must post no comment, got {api.comments.get("partsfoundry/caller")}')
         with open(os.path.join(repos['partsfoundry/caller'], 'src/lib.rs'), 'w',
                   encoding='utf-8') as handle:
             handle.write('pub fn second_boot() {}\npub fn third_boot() {}\n')
         fixture_commit(repos['partsfoundry/caller'])
-        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
+        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v35',
                                     '--file-issue', '--repo', 'partsfoundry/caller'],
                                    api, fetch, root)
         want(code == 0, f'the rewrite run must exit 0, got {code}: {errored}')
         issue = api.issues['partsfoundry/caller'][0]
-        want(issue['title'] == 'Rename the 2 ordinal names refused by crate-workflows v34',
+        want(issue['title'] == 'Rename the 2 ordinal names refused by crate-workflows v35',
              f'the rewritten title must say 2 ordinal names, got {issue["title"]}')
         want(api.comments.get('partsfoundry/caller') == ['The census changed the list above.'],
              f'one comment must note the change, got {api.comments.get("partsfoundry/caller")}')
@@ -1038,9 +1128,13 @@ def selftest():
         want(code == 1, f'a refused POST must exit 1, got {code}')
         want('::error:: check-census: issue not filed for partsfoundry/refused:' in errored,
              f'a refused POST must print the error line, got {errored}')
-        want('`partsfoundry/refused` (issue not filed)'
-             in open(broken_notes, encoding='utf-8').read(),
-             'the notes must name a refused caller whose issue was not filed')
+        broken = open(broken_notes, encoding='utf-8').read()
+        want('It refuses 1 caller: `partsfoundry/refused`.' in broken,
+             f'the notes must name the refused caller in a span: {broken}')
+        want('No issue was filed for `partsfoundry/refused`.' in broken,
+             f'the notes must say no issue was filed: {broken}')
+        want('each with a rename issue' not in broken,
+             f'the notes must not claim a rename issue after a failed filing: {broken}')
         api.deny.discard(('POST', 'repos/partsfoundry/refused/issues'))
 
         # 6. A caller that cannot be judged exits 2, files nothing; an unknown check exits 2.

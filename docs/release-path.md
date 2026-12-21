@@ -88,9 +88,11 @@ runs the check over the crate's tracked `.rs` files after `helpers/naming_exempt
 
 Without `--file-issue` the run reports and exits 1 when any caller is refused. With it, the run
 opens or updates one `triaged` issue per refused caller, marked `<!-- check-census: <check> -->`.
-The issue lists every refused name with its file and line. A rerun rewrites that list, and a run
-that refuses no name closes the issue. Filing needs write access to each caller's issues. A caller
-the census cannot judge exits 2, and no issue is touched on that run.
+The issue lists every refused name with its file and line. A rerun rewrites that list only when
+the refused names change, and a run that refuses no name closes the issue. When the caller's main
+moves but the list is unchanged, the census refreshes the commit and title without a comment.
+Filing needs write access to each caller's issues. A caller the census cannot judge exits 2, and
+no issue is touched on that run.
 
 Put the per-caller issue links in the release notes. The `--notes-file` output is the sentence for
 the `changelog.d/` fragment or the `## Unreleased` section that ships with the check. The weekly
