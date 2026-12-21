@@ -236,13 +236,15 @@ and skip the homepage for that run rather than guess.
 [docs/known-limitations.md](docs/known-limitations.md) records that a first publish does not set
 the homepage yet. Neither script reads team membership, App installation or the organization fork
 approval policy.
-`check-settings` also compares each required check name with the job names in the repository's most
-recent completed run of the workflow that supplies it, and reports a required check that no job
-reports. On a public repository the three Actions reads it makes answered 200 to a GitHub App
-installation token without Actions read (measured 2026-12-20). Not measured: a private repository,
-a `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read, and the weekly
-job's `github.token` fallback (contents: read). When a read is refused, the run prints a notice and
-skips the comparison for that run.
+`check-settings` also compares each required check with the job names in the newest completed run
+of its workflow and reports any required check no job reports. On a public repository the three
+Actions reads answered 200 to a GitHub App installation token without Actions read (measured
+2026-12-20); a `SETTINGS_TOKEN` without Actions read and the weekly `github.token` fallback
+(contents: read) were not measured. On a private repository an installation token of the same App
+and grant, minted for that repository, answered 403 `Resource not accessible by integration` to the
+workflows, runs and jobs endpoints. Measured 2026-12-21; no completed run exists. With that token no
+required check is compared: the workflows read is refused. When a read is refused, the run prints a
+notice and skips the comparison for that workflow's required checks.
 
 ### The template block and the owners entry
 

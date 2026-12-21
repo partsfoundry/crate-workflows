@@ -20,9 +20,14 @@ It also compares each required status check name with the job names in the repos
 completed run of the workflow that supplies it: the workflows read, then that workflow's runs, then
 the run's jobs. A required check no job in that run reports is a finding. On a public repository
 those three reads answered 200 to a GitHub App installation token without Actions read (measured
-2026-12-20). Not measured: a private repository, a `SETTINGS_TOKEN` without Actions read, and the
-weekly job's `github.token` fallback (contents: read). When any of the three reads is refused, the
-run prints a notice and skips that comparison for the run.
+2026-12-20). On a private repository an installation token of the same App with the same grant,
+minted for that repository, answered 403 `Resource not accessible by integration` to the workflows
+read, the runs read and the jobs endpoint. Measured 2026-12-21; no completed run exists. With that
+token the comparison does not run: the workflows read is refused for every workflow, with one notice
+each. Neither a public repository with a `SETTINGS_TOKEN` (a fine-grained personal access token)
+without Actions read nor a public repository with the weekly job's `github.token` fallback
+(contents: read) was measured. When any of the three reads is refused, the run prints a notice and
+skips that comparison for that workflow's required checks.
 
 What this reads: features, merging, the description and the homepage, the topics, security toggles,
 the Actions permission set (including sha_pinning_required and the fork pull request approval
