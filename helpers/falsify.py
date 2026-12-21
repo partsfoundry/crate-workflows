@@ -38,11 +38,11 @@ One record per harness holds: the list goes on the one `Falsification:` line, ne
 comma-separated list right after the state word names patches; prose after it and a second
 `Falsification:` line name none. Each patch in a list is applied and replayed alone, and each must
 turn the one harness red; the replay's red or failure line names the patch, so it still says which
-defect it caught. `--check` is form only: every harness carries a record, every
-`falsifications/*.patch` file is named by a replayable record (a file no record names fails, naming
-the file; there is no baseline), each named patch exists, contains a unified diff, applies with
-`git apply --check -p1`, and an `unfalsifiable` reason is long enough to be a reason. This is the
-half nife runs in its lint, and the half that never needs Kani.
+defect it caught. `--check` is form only: every harness carries a record, a record names no
+patch more than once, every `falsifications/*.patch` file is named by a replayable record (a file
+no record names fails, naming the file; there is no baseline), each named patch exists, contains
+a unified diff, applies with `git apply --check -p1`, and an `unfalsifiable` reason is long enough
+to be a reason. This is the half nife runs in its lint, and the half that never needs Kani.
 
 A patch is anchored on the text it replaces, not its line number. Each hunk of a recorded patch
 carries one line in its prose head, the text before its first `diff --git `, `--- ` or `@@ ` line,
@@ -971,7 +971,8 @@ def records(root):
 
     fn is the harness name inside its file: the enclosing inline modules, then the function
     (`verification::h`). The file's own module path is added in front when Kani is asked for it.
-    paths is a tuple of the patch paths the record names, in order, or () when it names none.
+    For a replayable record, paths is a tuple of the patch paths the record names, in order; it is
+    () for an unfalsifiable record or when it names none.
     """
     out = []
     for f in sorted((root / 'src').rglob('*.rs')):
@@ -1012,7 +1013,7 @@ def records(root):
                 out.append((f, n + 1, name, state, (),
                             f'unknown state {state!r}; want replayable or unfalsifiable'))
                 continue
-            out.append((f, n + 1, name, state, record_paths(rest), rest))
+            out.append((f, n + 1, name, state, record_paths(rest) if state == 'replayable' else (), rest))
     return out
 
 
@@ -1040,8 +1041,9 @@ def body_of(code, start):
 def loom_records(root):
     """[(file, line, fn, state, paths, reason)] for every loom model under root that carries a
     `Falsification:` record. A loom model is a `#[test]` whose body names `loom::model`; a model
-    without a record is skipped, since loom records are opt-in. paths is a tuple of the patch paths
-    the record names, in order, or () when it names none."""
+    without a record is skipped, since loom records are opt-in. For a replayable record, paths is a
+    tuple of the patch paths the record names, in order; it is () for an unfalsifiable record or
+    when it names none."""
     out = []
     for f in sorted((root / 'src').rglob('*.rs')):
         source = f.read_text()
@@ -1084,7 +1086,7 @@ def loom_records(root):
                 out.append((f, n + 1, name, state, (),
                             f'unknown state {state!r}; want replayable or unfalsifiable'))
                 continue
-            out.append((f, n + 1, name, state, record_paths(rest), rest))
+            out.append((f, n + 1, name, state, record_paths(rest) if state == 'replayable' else (), rest))
     return out
 
 
@@ -1355,6 +1357,10 @@ def check(root, recs, exact=False, require_regions=False):
         if state != 'replayable' or len(paths) < 2:
             continue
         where = f'{f.relative_to(root)}:{line}'
+        for path in dict.fromkeys(paths):
+            if paths.count(path) > 1:
+                print(f'falsify: {where}: the record names {path} more than once', file=sys.stderr)
+                bad = True
         declared_sets = []
         for path in paths:
             try:
@@ -2546,6 +2552,31 @@ fn check_add() {
         expect('a list whose patches declare one set passes', code, 0)
         first.write_text(kept_first)
         second.write_text(kept_second)
+        (root / 'src' / 'lib.rs').write_text(
+            source.replace('`falsifications/src.lib.h.second.patch`',
+                           '`falsifications/src.lib.h.patch`'))
+        code, out, err = form()
+        expect('a record naming one patch twice is refused', code, 1)
+        expect('the finding names the repeated patch',
+               'the record names falsifications/src.lib.h.patch more than once' in err, True)
+        (root / 'src' / 'lib.rs').write_text(source)
+
+    # An unfalsifiable record carries no path tuple, even when its reason opens with backticked
+    # paths, so its reason-length finding prints once.
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / 'src').mkdir()
+        (root / 'src' / 'lib.rs').write_text(
+            '/// Falsification: unfalsifiable `falsifications/x.patch`, `falsifications/y.patch` short\n'
+            '#[kani::proof]\nfn h() {}\n')
+        kani = records(root)
+        expect('an unfalsifiable record carries no path tuple', kani[0][4], ())
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['falsify.py', '--manifest-path', str(root / 'Cargo.toml'), '--check'])
+        expect('a short unfalsifiable reason exits 1', code, 1)
+        expect('the short-reason finding prints once',
+               err.getvalue().count('an unfalsifiable reason is'), 1)
 
     # A crate with no harness and an unclaimed patch is refused, not exited 0 (the fixed early
     # return).
