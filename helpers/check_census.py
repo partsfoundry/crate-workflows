@@ -203,11 +203,14 @@ def workflow_names(api, repo, branch):
 
 
 def workflow_text(api, repo, branch, name):
-    """One workflow file's decoded text; a response without usable content is an ApiError."""
+    """One workflow file's decoded text: a zero-byte file decodes to `''`, and any other response
+    without usable content is an ApiError."""
     path = f'.github/workflows/{name}'
     got = api('GET', f'repos/{repo}/contents/{path}?ref={branch}') or {}
     raw = ''.join((got.get('content') or '').split())
     if not raw:
+        if got.get('size') == 0:
+            return ''
         raise ApiError(f'{repo}: {path}: the contents API returned no content')
     try:
         return base64.b64decode(raw, validate=True).decode('utf-8')
@@ -942,7 +945,12 @@ def selftest():
         def response_api(payload):
             return lambda method, path, body=None: payload
 
+        zero = workflow_text(response_api({'content': '', 'encoding': 'base64', 'size': 0}),
+                             'partsfoundry/caller', 'main', 'check.yml')
+        want(zero == '', f'a zero-byte workflow file must decode to an empty string, got {zero!r}')
         for payload, label in (({'name': 'check.yml', 'type': 'file'}, 'no content'),
+                               ({'content': '', 'encoding': 'none', 'size': 1048577},
+                                'empty content with a nonzero size'),
                                ({'content': base64.b64encode(b'\xff\xfe').decode()},
                                 'undecodable content')):
             try:
