@@ -631,7 +631,7 @@ def main(argv, api=gh_api, fetch=None, today=None):
 
 
 def fixture_git(path):
-    """Initialise `path` as a git repository and commit every file in it."""
+    """Initialize `path` as a git repository and commit every file in it."""
     for args in (['init', '-q', '-b', 'main', path],
                  ['-C', path, 'add', '-A'],
                  ['-C', path, '-c', 'user.name=census', '-c', 'user.email=census@example.com',
