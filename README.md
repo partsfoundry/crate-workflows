@@ -235,10 +235,13 @@ approval policy.
 `check-settings` also compares each required check name with the job names in the repository's most
 recent completed run of the workflow that supplies it, and reports a required check that no job
 reports. On a public repository the three Actions reads it makes answered 200 to a GitHub App
-installation token without Actions read (measured 2026-12-20). Not measured: a private repository,
-a `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read, and the weekly
-job's `github.token` fallback (contents: read). When a read is refused, the run prints a notice and
-skips the comparison for that run.
+installation token without Actions read (measured 2026-12-20). On a private repository an
+installation token of the same App with the same grant, minted for that repository, answered 403
+`Resource not accessible by integration` to the workflows read, the runs read and the jobs endpoint.
+Measured 2026-12-21; no completed run exists. Neither a public repository with a `SETTINGS_TOKEN`
+(a fine-grained personal access token) without Actions read nor a public repository with the weekly
+job's `github.token` fallback (contents: read) was measured. When a read is refused, the run prints
+a notice and skips the comparison for that workflow's required checks.
 
 ### The template block and the owners entry
 

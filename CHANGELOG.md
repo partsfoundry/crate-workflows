@@ -30,10 +30,15 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 - `script/check-settings` compares each required status check name with the job names in the
   repository's newest completed run of the workflow that supplies it, and reports a required check
   that no job in that run reports. On a public repository the three Actions reads answered 200 to a
-  GitHub App installation token without Actions read (measured 2026-12-20). Not measured: a private
-  repository, a `SETTINGS_TOKEN` without Actions read, and the weekly job's `github.token` fallback
-  (contents: read). A run read the token cannot make prints a notice and skips that workflow for the
-  run.
+  GitHub App installation token without Actions read (measured 2026-12-20). On a private repository
+  an installation token of the same App with the same grant, minted for that repository, answered
+  403 `Resource not accessible by integration` to the workflows read, the runs read and the jobs
+  endpoint. Measured 2026-12-21; no completed run exists. Neither a public repository with a
+  `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read nor a public
+  repository with the weekly job's `github.token` fallback (contents: read) was measured. The
+  measuring session held no fine-grained personal access token. An Actions secret's value cannot be
+  read. A `github.token` exists only inside a running job. A run read the token cannot make prints a
+  notice and skips that workflow for the run.
 
 ## BUGS
 

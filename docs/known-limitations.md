@@ -26,10 +26,14 @@
 - `check-settings` compares each required check name with the job names in the newest completed run
   of the workflow that supplies it. On a public repository the three Actions reads that comparison
   makes answered 200 to a repository-scoped GitHub App installation token with contents read, issues
-  write and metadata read (measured 2026-12-20 on `partsfoundry/device_tree_blob`). Not measured: a
-  private repository, a `SETTINGS_TOKEN` without Actions read, and the weekly job's `github.token`
-  fallback (contents: read). When a read is refused, the run prints the notice and skips the
-  comparison for that run.
+  write and metadata read (measured 2026-12-20 on `partsfoundry/device_tree_blob`). On a private
+  repository an installation token of the same App with the same grant, minted for that repository,
+  answered 403 `Resource not accessible by integration` to the workflows read, the runs read and the
+  jobs endpoint. Measured 2026-12-21; no completed run exists. Neither a public repository with a
+  `SETTINGS_TOKEN` (a fine-grained personal access token) without Actions read nor a public
+  repository with the weekly job's `github.token` fallback (contents: read) was measured. When a
+  read is refused, the run prints the notice and skips the comparison for that workflow's required
+  checks.
 - Publishing for real needs the trusted publisher configured on crates.io for the crate and
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.
