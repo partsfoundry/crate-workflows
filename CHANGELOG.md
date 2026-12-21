@@ -29,8 +29,11 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
   its own.
 - `script/check-settings` compares each required status check name with the job names in the
   repository's newest completed run of the workflow that supplies it, and reports a required check
-  that no job in that run reports. A run read the token cannot make prints a notice and skips that
-  workflow for the run, because the comparison needs Actions read on the repository.
+  that no job in that run reports. On a public repository the three Actions reads answered 200 to a
+  GitHub App installation token without Actions read (measured 2026-12-20). Not measured: a private
+  repository, a `SETTINGS_TOKEN` without Actions read, and the weekly job's `github.token` fallback
+  (contents: read). A run read the token cannot make prints a notice and skips that workflow for the
+  run.
 
 ## BUGS
 

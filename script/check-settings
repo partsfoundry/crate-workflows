@@ -18,9 +18,11 @@ member the script refuses such a workspace, naming the members in the root `Carg
 2 before it reads any setting.
 It also compares each required status check name with the job names in the repository's most recent
 completed run of the workflow that supplies it: the workflows read, then that workflow's runs, then
-the run's jobs. A required check no job in that run reports is a finding. The token therefore needs
-Actions read on the repository; when a runs read is refused, the run prints a notice and skips that
-comparison for the run.
+the run's jobs. A required check no job in that run reports is a finding. On a public repository
+those three reads answered 200 to a GitHub App installation token without Actions read (measured
+2026-12-20). Not measured: a private repository, a `SETTINGS_TOKEN` without Actions read, and the
+weekly job's `github.token` fallback (contents: read). When any of the three reads is refused, the
+run prints a notice and skips that comparison for the run.
 
 What this reads: features, merging, the description and the homepage, the topics, security toggles,
 the Actions permission set (including sha_pinning_required and the fork pull request approval
