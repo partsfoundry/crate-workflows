@@ -2551,7 +2551,6 @@ fn check_add() {
         code, out, err = form()
         expect('a list whose patches declare one set passes', code, 0)
         first.write_text(kept_first)
-        second.write_text(kept_second)
         second.unlink()
         (root / 'src' / 'lib.rs').write_text(
             source.replace('`falsifications/src.lib.h.second.patch`',
@@ -2560,7 +2559,7 @@ fn check_add() {
         expect('a record naming one patch twice is refused', code, 1)
         expect('the finding names the repeated patch',
                'the record names falsifications/src.lib.h.patch more than once' in err, True)
-        expect('no patch is called unclaimed',
+        expect('the repeated-path case calls no patch unclaimed',
                'no Falsification: record names this patch' in err, False)
         second.write_text(kept_second)
         (root / 'src' / 'lib.rs').write_text(source)
