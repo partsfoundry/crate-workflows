@@ -499,16 +499,15 @@ def note_entry(repo, number, file_issue, failed):
 def write_notes(path, check, count, refused, today, out=None):
     """Write the release-notes bullet for this run; return the text."""
     out = out or sys.stdout
-    caller = 'caller' if count == 1 else 'callers'
     if refused:
         names = ', '.join(note_entry(repo, number, file_issue, failed)
                           for repo, number, file_issue, failed in refused)
         refuse = 'caller' if len(refused) == 1 else 'callers'
-        text = (f'- The `{check}` caller census covered {count} {caller} repositories on their main '
+        text = (f'- The `{check}` caller census covered {count} caller repositories on their main '
                 f'on {today} UTC. It refuses {len(refused)} {refuse}, each with a rename issue: '
                 f'{names}.')
     else:
-        text = (f'- The `{check}` caller census covered {count} {caller} repositories on their main '
+        text = (f'- The `{check}` caller census covered {count} caller repositories on their main '
                 f'on {today} UTC and refused none.')
     with open(path, 'w', encoding='utf-8') as handle:
         handle.write(text + '\n')
