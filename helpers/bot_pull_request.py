@@ -7,8 +7,9 @@
     python3 helpers/bot_pull_request.py --selftest
 
 `classify` needs GH_TOKEN in the environment (any token that reads the repository). `--bot-paths` is
-newline-separated path patterns that this repository's own apps may change; blank lines and lines
-starting with `#` are ignored. Standard output: the first line is `verdict: arm`, `verdict: review`
+newline-separated path patterns (matched one segment at a time by `fnmatch`, so `*` and `[...]`
+never cross a `/`) that this repository's own apps may change; blank lines and lines starting with
+`#` are ignored. Standard output: the first line is `verdict: arm`, `verdict: review`
 or `verdict: leave`; the second is `head: <sha>`, the commit judged; each later line is
 `- <subject>: <finding>`, one per path, commit or dependency judged. With `--github-output PATH`,
 `verdict=<word>` and `head_sha=<sha>` are also appended to PATH, so that a caller arms only the

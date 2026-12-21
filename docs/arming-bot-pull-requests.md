@@ -50,6 +50,12 @@ that two pushes are judged one at a time (`scaffold/caller-workflows/arm.yml` do
 `script/apply-settings` on a repository before it takes the caller: it creates the label, and
 without it a review fails naming the label.
 
+This repository's own caller, `.github/workflows/arm-this-repository.yml`, names the paths the
+weekly fold writes: `CHANGELOG.md`, `CHANGELOG-archive.md`, and the fragments it deletes,
+`changelog.d/[1-9]*.md` and `changelog.d/+*.md`. A pattern is matched one path segment at a
+time, so `*` and a `[...]` class never cross a `/`, and `changelog.d/README.md` is outside the
+list. A fold that reaches any other path is left for a person.
+
 ## BUGS
 
 - `arm.yml` arms only when the repository allows exactly one merge method. On a branch that requires
