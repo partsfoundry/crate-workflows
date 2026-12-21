@@ -36,6 +36,8 @@ does not read: team membership and app installation permissions, which need orga
 those drift silently, and this is the BUGS entry that says so.
 """
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
@@ -69,6 +71,14 @@ def api(*args, method='GET', input_=None):
         return json.loads(run.stdout), None
     except json.JSONDecodeError:
         return {}, None
+
+
+def notice_line(message):
+    """One `::notice::check-settings:` line for `message`, with the workflow-command escapes
+    applied: `%` becomes `%25`, a carriage return `%0D` and a newline `%0A`, in that order, so a
+    message holding a line break cannot split the annotation or the log line."""
+    text = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+    return f'::notice::check-settings: {text}'
 
 
 def rulesets_unreadable(repo, err):
@@ -601,6 +611,28 @@ def selftest():
         print('FAIL required_check_diffs, a trailing-newline error: findings ' + repr(findings) +
               ', notices ' + repr(notices))
 
+    two_line = ('gh: Resource not accessible by integration (HTTP 403)\n'
+                'gh: This API operation needs the "repo" scope.\n')
+    lookup_two = workflow_jobs_lookup('o/r', lambda path: (None, two_line))
+    findings, notices = required_check_diffs('o/r', ['check / fmt'], lookup_two)
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured):
+        for notice in notices:
+            print(notice_line(notice))
+    rendered = captured.getvalue()
+    lines = rendered.splitlines()
+    if (findings or len(notices) != 1 or len(lines) != 1 or
+            not lines[0].startswith('::notice::check-settings: ') or
+            '(HTTP 403)%0Agh: This API operation needs the "repo" scope.' not in lines[0] or
+            'the required checks of that workflow are not compared with job names this run'
+            not in lines[0] or rendered.count('\n') != 1):
+        ok = False
+        print('FAIL required_check_diffs, a two-line error: findings ' + repr(findings) +
+              ', output ' + repr(rendered))
+    if notice_line('a 50% b\r\nc\nd') != '::notice::check-settings: a 50%25 b%0D%0Ac%0Ad':
+        ok = False
+        print('FAIL notice_line escaping: ' + repr(notice_line('a 50% b\r\nc\nd')))
+
     real = json.loads(SETTINGS.read_text())
     not_judged = [repo for repo in (real.get('kinds') or {}) if not repo.startswith('_')
                   and not settings_profile.judged(
@@ -700,7 +732,7 @@ def main(argv):
                                        standalone=standalone))
         findings, notice = homepage_diffs(repo, live, s, crate)
         if notice:
-            print(f'::notice::check-settings: {notice}')
+            print(notice_line(notice))
         diffs.extend(findings)
     if settings_profile.judged(declined, 'topics'):
         diffs.extend(topics_diffs(repo, live, s))
@@ -802,7 +834,7 @@ def main(argv):
         findings, notices = required_check_diffs(
             repo, required_contexts(s), workflow_jobs_lookup(repo))
         for notice in notices:
-            print(f'::notice::check-settings: {notice}')
+            print(notice_line(notice))
         diffs.extend(findings)
 
     if settings_profile.judged(declined, 'labels'):

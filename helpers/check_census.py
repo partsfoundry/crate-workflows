@@ -1,0 +1,1179 @@
+#!/usr/bin/env python3
+"""Census a refusing naming check over every caller's main, and file one rename issue per refusal.
+
+    python3 helpers/check_census.py census --check CHECK [--workflow check.yml]
+        [--repo OWNER/NAME ...] [--version V] [--work DIR] [--file-issue]
+        [--notes-file FILE] [--settings PATH]
+    python3 helpers/check_census.py --selftest
+
+A release that adds or tightens a check which can refuse a caller's code publishes only after it
+runs that check over every caller's main and files one issue per caller it refuses. Otherwise every
+caller turns red on its next pin bump, and no issue is assigned for the renames.
+
+**Callers.** The settings file names the served organizations: `template.organization`, the owner
+of every `kinds` key, the owner of every `owners` key, and the owner of every
+`template.repositories_elsewhere` entry. The census lists every repository of those organizations
+and keeps a caller when one of its `.github/workflows/*.yml` or `*.yaml` files on its default
+branch has a `uses:` line naming the template repository's workflow, check.yml by default and
+`--workflow` for another. The template repository is never a caller, and a private or archived
+repository is skipped with a line saying so, except that a `repositories_elsewhere` entry that is
+private or archived is an error: the census cannot silently pass over a repository the template
+serves. `--repo OWNER/NAME` censuses named repositories only. A workflow file that names the
+template in a comment or a string is not a call. The manifest for each call is the first
+`manifest-path:` in the block the call opens, and `Cargo.toml` when there is none.
+
+**Checks.** `--check` names one of the nine naming checks `check / standalone` runs: spelled_out,
+unit_symbols, access_widths, british_spelling, service_model, contract_names, question_shape,
+ordinals or register_names. For each manifest a caller's workflows name, the census clones the
+caller's default branch, takes the tracked files under the manifest's directory after
+`helpers/naming_exempt_paths.py`, runs the check over the `.rs` files, and for `service_model` also
+runs its `--prose` pass over every non-exempt tracked file. A check that refuses a name records the
+file, line, kind, name and message; findings from every manifest of a caller are one list.
+
+**Issues.** With `--file-issue`, a refused caller gets one open `triaged` issue marked
+`<!-- check-census: <check> -->` on its body's first line, which lists every refused name. A rerun
+whose list of names differs rewrites the issue and adds a comment; a rerun whose list is unchanged
+but whose title or other body text differs (a moved commit or a new `--version`) refreshes the
+title and body without a comment; and a rerun whose body and title are unchanged leaves the issue
+as it is. A run that refuses no name closes the issue. The census creates the `triaged` label when
+the caller lacks it, and files the issue without labels when the creation fails. A census that
+cannot judge a caller files or closes nothing at all.
+
+**Notes.** `--notes-file FILE` writes the release-notes bullet, linking every issue the run opened
+or found. Without `--file-issue` a refused caller is named in a code span, since no issue exists
+to link.
+
+**Exit codes.** 0 when the run did what was asked: report mode with no refusal, or `--file-issue`
+with every caller judged and every issue action done. 1 when a caller is refused in report mode, or
+an issue action failed. 2 for a mistake in the arguments, an unreadable settings file, an unknown
+check, a discovery failure, a private or archived named caller, or a caller the census cannot
+judge.
+
+**Limits.** The census reads GitHub through `gh api`, so it needs `gh` and a token that can read
+every served repository and write issues in each caller. It clones each caller at depth one on its
+default branch, so a refusal that only a merge_group or a pull request would see is not found. It
+runs one check at a time, named by `--check`, and it changes no caller's files, labels it did not
+create, or issues it did not open. The clone reads GitHub over HTTPS; no crate's code runs.
+
+Name: provisional, minted 2026-12-21 (UTC) by lane/405-release-check-census. `check_census`,
+`check-census:` and the issue marker are provisional names.
+"""
+
+import argparse
+import base64
+import binascii
+import contextlib
+import datetime
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+HELPERS = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HELPERS)
+
+import organization  # noqa: E402
+
+CHECKS = ('spelled_out', 'unit_symbols', 'access_widths', 'british_spelling', 'service_model',
+          'contract_names', 'question_shape', 'ordinals', 'register_names')
+AGENT = ('partsfoundry-crate-workflows check-census '
+         '(https://github.com/partsfoundry/crate-workflows)')
+LABEL = 'triaged'
+LABEL_COLOR = 'fbca04'
+LABEL_DESCRIPTION = ('Assessed, ordered and claimable unless a hold label says otherwise.')
+MARKER = '<!-- check-census: {check} -->'
+FINDING = re.compile(r'^(?P<file>[^:\n]+):(?P<line>\d+): (?P<kind>[A-Za-z_]+) '
+                     r'(?P<name>\S+): (?P<why>.+)$')
+PROSE_FINDING = re.compile(r'^(?P<file>[^:\n]+):(?P<line>\d+): (?P<why>.+)$')
+
+
+class ApiError(Exception):
+    """A call to the API that did not succeed; `missing` when the answer was 404."""
+
+    def __init__(self, message, missing=False):
+        super().__init__(message)
+        self.missing = missing
+
+
+class CensusError(Exception):
+    """A caller the census cannot judge, or a command it could not run."""
+
+
+def gh_api(method, path, body=None):
+    cmd = ['gh', 'api', '-X', method, path]
+    if body is not None:
+        cmd += ['--input', '-']
+    try:
+        done = subprocess.run(cmd, input=json.dumps(body) if body is not None else None,
+                              capture_output=True, text=True, check=False)
+    except OSError as e:
+        raise ApiError(f'gh did not start: {e}') from e
+    if done.returncode != 0:
+        lines = (done.stderr or done.stdout or 'no output').strip().splitlines() or ['no output']
+        raise ApiError(f'{method} {path}: {lines[0]}', missing='HTTP 404' in done.stderr)
+    return json.loads(done.stdout) if done.stdout.strip() else None
+
+
+def last_line(text):
+    """The last non-blank line of `text`, or an empty string."""
+    lines = (text or '').strip().splitlines()
+    return lines[-1] if lines else ''
+
+
+def served(settings, template):
+    """The organizations a caller may live in: the template's own, every `kinds` and `owners`
+    entry's owner, and every `repositories_elsewhere` entry's owner."""
+    out = {template['organization']}
+    for key in ('kinds', 'owners'):
+        block = settings.get(key) if isinstance(settings, dict) else None
+        if isinstance(block, dict):
+            for name in block:
+                if not name.startswith('_') and '/' in name:
+                    out.add(name.split('/')[0])
+    for entry in template.get('repositories_elsewhere', []):
+        out.add(entry.split('/')[0])
+    return out
+
+
+def org_repositories(api, org):
+    """Every repository the organization listing returns, one page of 100 at a time."""
+    page, out = 1, []
+    while True:
+        got = api('GET', f'orgs/{org}/repos?per_page=100&page={page}') or []
+        out += got
+        if len(got) < 100:
+            return out
+        page += 1
+
+
+def repo_info(api, full):
+    """`{'full_name', 'branch', 'private', 'archived'}` for one repository, from the API."""
+    got = api('GET', f'repos/{full}') or {}
+    return {'full_name': got.get('full_name') or full,
+            'branch': got.get('default_branch'),
+            'private': bool(got.get('private')),
+            'archived': bool(got.get('archived'))}
+
+
+def call_pattern(template_repository, workflow):
+    """The `uses:` line that calls the template's `workflow`."""
+    return re.compile(r'^\s*uses:\s*[\'"]?' + re.escape(template_repository)
+                      + r'/\.github/workflows/' + re.escape(workflow) + '@')
+
+
+def manifests_of(text, pattern):
+    """Every manifest the workflow's calls name, one per matching `uses:` line."""
+    out, lines = [], text.splitlines()
+    for index, line in enumerate(lines):
+        if not pattern.match(line):
+            continue
+        indent = len(line) - len(line.lstrip())
+        manifest = 'Cargo.toml'
+        for later in lines[index + 1:]:
+            if later.strip() and len(later) - len(later.lstrip()) < indent:
+                break
+            found = re.match(r'^\s*manifest-path:\s*(.+?)\s*$', later)
+            if found:
+                value = re.sub(r'\s+#.*$', '', found.group(1)).strip().strip('\'"')
+                if value:
+                    manifest = value
+                    break
+        out.append(manifest)
+    return out
+
+
+def workflow_names(api, repo, branch):
+    """The `.yml` and `.yaml` files in the repository's `.github/workflows`; none on a 404."""
+    try:
+        listing = api('GET', f'repos/{repo}/contents/.github/workflows?ref={branch}')
+    except ApiError as e:
+        if e.missing:
+            return []
+        raise
+    if not isinstance(listing, list):
+        return []
+    return [item['name'] for item in listing
+            if isinstance(item, dict) and item.get('type') == 'file'
+            and item['name'].endswith(('.yml', '.yaml'))]
+
+
+def workflow_text(api, repo, branch, name):
+    """One workflow file's decoded text: a zero-byte file decodes to `''`, and any other response
+    without usable content is an ApiError."""
+    path = f'.github/workflows/{name}'
+    got = api('GET', f'repos/{repo}/contents/{path}?ref={branch}') or {}
+    raw = ''.join((got.get('content') or '').split())
+    if not raw:
+        if got.get('size') == 0:
+            return ''
+        raise ApiError(f'{repo}: {path}: the contents API returned no content')
+    try:
+        return base64.b64decode(raw, validate=True).decode('utf-8')
+    except (binascii.Error, ValueError, UnicodeDecodeError) as e:
+        raise ApiError(f'{repo}: {path}: the contents API content is not base64 UTF-8 text: '
+                       f'{e}') from e
+
+
+def caller_manifests(api, repo, branch, pattern):
+    """The sorted manifests of every call in the repository, or None when it does not call."""
+    manifests = []
+    for name in workflow_names(api, repo, branch):
+        found = manifests_of(workflow_text(api, repo, branch, name), pattern)
+        if found:
+            manifests += found
+    if not manifests:
+        return None
+    return sorted(set(manifests))
+
+
+def discover(api, template, orgs, workflow, repositories, out=None):
+    """The caller records, sorted by repository; a private or archived elsewhere entry raises."""
+    out = out or sys.stdout
+    pattern = call_pattern(template['repository'], workflow)
+    elsewhere = {entry.lower(): entry for entry in template.get('repositories_elsewhere', [])}
+    candidates = {}
+    if repositories:
+        for full in repositories:
+            candidates[full.lower()] = repo_info(api, full)
+    else:
+        listed = {}
+        for org in sorted(orgs):
+            for item in org_repositories(api, org):
+                listed[item['full_name'].lower()] = item
+        for key, item in listed.items():
+            if key in elsewhere:
+                continue
+            full = item['full_name']
+            if item.get('private'):
+                print(f'check-census: {full}: skipped (private)', file=out)
+                continue
+            if item.get('archived'):
+                print(f'check-census: {full}: skipped (archived)', file=out)
+                continue
+            candidates[key] = {'full_name': full, 'branch': item.get('default_branch'),
+                               'private': False, 'archived': False}
+        for key, full in elsewhere.items():
+            if key not in candidates:
+                candidates[key] = repo_info(api, full)
+    callers = []
+    for key in sorted(candidates):
+        record = candidates[key]
+        if record['full_name'].lower() == template['repository'].lower():
+            continue
+        if record['private']:
+            raise CensusError(f'{record["full_name"]}: private')
+        if record['archived']:
+            raise CensusError(f'{record["full_name"]}: archived')
+        manifests = caller_manifests(api, record['full_name'], record['branch'], pattern)
+        if manifests:
+            callers.append({'repo': record['full_name'], 'branch': record['branch'],
+                            'manifests': manifests})
+    return callers
+
+
+def default_fetch(repo, branch, dest):
+    """Clone the repository's default branch at depth one into `dest`; return its short commit."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
+    done = subprocess.run(['git', '-c', f'http.userAgent={AGENT}', 'clone', '--quiet', '--depth',
+                           '1', '--single-branch', '--branch', branch,
+                           f'https://github.com/{repo}.git', dest],
+                          capture_output=True, text=True, env=env, check=False)
+    if done.returncode != 0:
+        raise CensusError(f'{repo}: git clone failed: {last_line(done.stderr)}')
+    done = subprocess.run(['git', '-C', dest, 'rev-parse', '--short=7', 'HEAD'],
+                          capture_output=True, text=True, env=env, check=False)
+    if done.returncode != 0:
+        raise CensusError(f'{repo}: git rev-parse failed: {last_line(done.stderr)}')
+    return done.stdout.strip()
+
+
+def git_output(args, cwd, repo, what):
+    """The standard output of one git command, or a CensusError naming the repository."""
+    done = subprocess.run(['git'] + args, cwd=cwd, capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise CensusError(f'{repo}: {what}: {last_line(done.stderr) or last_line(done.stdout)}')
+    return done.stdout
+
+
+def run_helper(args, cwd):
+    """Run one helper module and return its completed process."""
+    return subprocess.run([sys.executable] + args, cwd=cwd, capture_output=True, text=True,
+                          check=False)
+
+
+def parse_naming(text):
+    """The findings in a naming check's standard error; other lines are the check's own notes."""
+    findings = []
+    for line in text.splitlines():
+        found = FINDING.match(line)
+        if found:
+            findings.append({'file': found.group('file'), 'line': int(found.group('line')),
+                             'kind': found.group('kind'), 'name': found.group('name'),
+                             'why': found.group('why')})
+    return findings
+
+
+def parse_prose(text):
+    """The findings in service_model's `--prose` standard error."""
+    findings = []
+    for line in text.splitlines():
+        found = PROSE_FINDING.match(line)
+        if found:
+            findings.append({'file': found.group('file'), 'line': int(found.group('line')),
+                             'kind': 'prose', 'name': 'daemon', 'why': found.group('why')})
+    return findings
+
+
+def judge_manifest(repo, dest, manifest, check):
+    """The findings of one check over one manifest's crate, run in `dest`."""
+    crate_dir = os.path.dirname(manifest) or '.'
+    tracked = [line for line in git_output(['ls-files', '--', crate_dir], dest, repo,
+                                           'git ls-files').splitlines()
+               if line and not line.endswith('Cargo.lock')]
+    done = run_helper([os.path.join(HELPERS, 'naming_exempt_paths.py')] + tracked, dest)
+    if done.returncode != 0:
+        raise CensusError(f'{repo}: {manifest}: naming_exempt_paths.py exited '
+                          f'{done.returncode}: {last_line(done.stderr) or last_line(done.stdout)}')
+    files = [line for line in done.stdout.splitlines() if line]
+    rs = [path for path in files if path.endswith('.rs')]
+    findings = []
+    if rs:
+        args = [os.path.join(HELPERS, check + '.py'), '--manifest', manifest]
+        if check == 'register_names':
+            args += ['--exemptions', '.github/register-name-exemptions']
+        done = run_helper(args + rs, dest)
+        if done.returncode == 0:
+            pass
+        elif done.returncode == 1:
+            found = parse_naming(done.stderr)
+            if not found:
+                raise CensusError(f'{repo}: {manifest}: {check}.py exited 1 with no finding in its '
+                                  f'standard error')
+            findings += found
+        else:
+            raise CensusError(f'{repo}: {manifest}: {check}.py exited {done.returncode}: '
+                              f'{last_line(done.stderr) or last_line(done.stdout)}')
+    if check == 'service_model' and files:
+        done = run_helper([os.path.join(HELPERS, 'service_model.py'), '--prose'] + files, dest)
+        if done.returncode == 0:
+            pass
+        elif done.returncode == 1:
+            found = parse_prose(done.stderr)
+            if not found:
+                raise CensusError(f'{repo}: {manifest}: service_model.py --prose exited 1 with no '
+                                  f'finding in its standard error')
+            findings += found
+        else:
+            raise CensusError(f'{repo}: {manifest}: service_model.py --prose exited '
+                              f'{done.returncode}: {last_line(done.stderr) or last_line(done.stdout)}')
+    return findings
+
+
+def marker(check):
+    return MARKER.format(check=check)
+
+
+def ensure_label(api, repo, err=None):
+    """`['triaged']` when the caller has the label or it was created, `[]` when creation failed."""
+    err = err or sys.stderr
+    try:
+        api('GET', f'repos/{repo}/labels/{LABEL}')
+        return [LABEL]
+    except ApiError:
+        pass
+    try:
+        api('POST', f'repos/{repo}/labels',
+            {'name': LABEL, 'color': LABEL_COLOR, 'description': LABEL_DESCRIPTION})
+        return [LABEL]
+    except ApiError as e:
+        print(f'::warning:: check-census: the {LABEL} label could not be created in {repo}: {e}',
+              file=err)
+        return []
+
+
+def open_issue(api, repo, check):
+    """The lowest-numbered open issue whose body opens with this check's marker, or None."""
+    page, found = 1, []
+    while True:
+        items = api('GET', f'repos/{repo}/issues?state=open&per_page=100&page={page}') or []
+        for item in items:
+            if 'pull_request' in item:
+                continue
+            body = item.get('body') or ''
+            if body.splitlines()[:1] == [marker(check)]:
+                found.append(item)
+        if len(items) < 100:
+            break
+        page += 1
+    return min(found, key=lambda item: item['number']) if found else None
+
+
+def issue_title(check, count, version):
+    """The issue title the spec gives: ordinal names for ordinals, the check's name for the rest."""
+    named = f' {version}' if version else ''
+    noun = 'name' if count == 1 else 'names'
+    if check == 'ordinals':
+        return f'Rename the {count} ordinal {noun} refused by crate-workflows{named}'
+    return f'Rename the {count} {noun} refused by the {check} check in crate-workflows{named}'
+
+
+def findings_bullets(findings):
+    """One bullet per finding, exactly as the issue body lists them."""
+    return [f'- `{found["file"]}:{found["line"]}`: {found["kind"]} `{found["name"]}`: '
+            f'{found["why"]}' for found in findings]
+
+
+def scope_bullets(body):
+    """The `- ` lines between `**Scope:**` and `**Acceptance:**` in an issue body."""
+    out, inside = [], False
+    for line in (body or '').splitlines():
+        if line.startswith('**Scope:**'):
+            inside = True
+        elif line.startswith('**Acceptance:**'):
+            inside = False
+        elif inside and line.startswith('- '):
+            out.append(line)
+    return out
+
+
+def issue_body(check, template_repository, count, sha, findings, manifests):
+    """The issue body, with no trailing newline, exactly as the specification gives it."""
+    noun = 'name' if count == 1 else 'names'
+    worked = 'it is' if count == 1 else 'they are'
+    commands = ', '.join(f'`helpers/{check}.py --manifest {manifest}`'
+                         for manifest in manifests or ['Cargo.toml'])
+    prose = (', and `helpers/service_model.py --prose` over its non-exempt tracked files reports 0 '
+             'refused lines') if check == 'service_model' else ''
+    bullets = '\n'.join(findings_bullets(findings))
+    return (
+        f'{marker(check)}\n\n'
+        f'**Customer:** The repository whose workflows call `{template_repository}`, and the '
+        f'owners of the names the `{check}` check refuses.\n\n'
+        f'**Driver:** `check / standalone` runs the `{check}` check (`helpers/{check}.py`, ceiling '
+        f'0, no baseline). At `origin/main` (`{sha}`) it refuses {count} {noun}. A pin bump cannot '
+        f'be green until {worked} renamed.\n\n'
+        f'**Scope:** Rename each name the check refuses, by the standing naming rule: the '
+        f'replacement names the role, or uses `_0` and `_1` where no role exists. No exemption is '
+        f'added, and no other name changes.\n\n'
+        f'{bullets}\n\n'
+        f'**Acceptance:** `check / standalone`\'s naming step passes on the crate\'s main: '
+        f'{commands} over the crate\'s non-exempt `.rs` files reports 0 refused names for each '
+        f'manifest the census judged{prose}, the other naming checks report 0 refused names, and '
+        f'the crate\'s own checks pass.\n\n'
+        f'**Dependencies:** none.\n\n'
+        f'**Priority:** medium\n\n'
+        f'Filed by the caller census (`helpers/check_census.py`); a later census rewrites this '
+        f'list, or closes this issue when it refuses no name.'
+    )
+
+
+def file_issue(api, caller, findings, check, version, template, sha, out=None, err=None):
+    """Open, leave, or rewrite the caller's issue; return its number."""
+    out, err = out or sys.stdout, err or sys.stderr
+    repo = caller['repo']
+    labels = ensure_label(api, repo, err)
+    existing = open_issue(api, repo, check)
+    title = issue_title(check, len(findings), version)
+    body = issue_body(check, template['repository'], len(findings), sha, findings,
+                      caller['manifests'])
+    if existing is None:
+        got = api('POST', f'repos/{repo}/issues',
+                  {'title': title, 'body': body, 'labels': labels}) or {}
+        number = got.get('number')
+        print(f'check-census: {repo}: opened issue #{number}', file=out)
+        return number
+    number = existing['number']
+    old_bullets = scope_bullets(existing.get('body'))
+    if old_bullets == findings_bullets(findings):
+        if (existing.get('body') or '') == body and existing.get('title') == title:
+            print(f'check-census: {repo}: issue #{number} already lists these names; left as it is',
+                  file=out)
+            return number
+        api('PATCH', f'repos/{repo}/issues/{number}', {'title': title, 'body': body})
+        print(f'check-census: {repo}: issue #{number} lists the same names; refreshed', file=out)
+        return number
+    api('PATCH', f'repos/{repo}/issues/{number}', {'title': title, 'body': body})
+    api('POST', f'repos/{repo}/issues/{number}/comments',
+        {'body': 'The census changed the list above.'})
+    print(f'check-census: {repo}: updated issue #{number}', file=out)
+    return number
+
+
+def close_issue(api, repo, check, out=None):
+    """Close the caller's open issue when this census refuses no name; return its number or None."""
+    out = out or sys.stdout
+    existing = open_issue(api, repo, check)
+    if existing is None:
+        print(f'check-census: {repo}: no issue is open', file=out)
+        return None
+    number = existing['number']
+    api('POST', f'repos/{repo}/issues/{number}/comments',
+        {'body': 'This census refuses no name; closing.'})
+    api('PATCH', f'repos/{repo}/issues/{number}',
+        {'state': 'closed', 'state_reason': 'completed'})
+    print(f'check-census: {repo}: closed issue #{number}', file=out)
+    return number
+
+
+def note_entry(repo, number):
+    """One refused caller as the notes name it: an issue link when it has a number, else a span."""
+    if number is not None:
+        return f'[{repo}#{number}](https://github.com/{repo}/issues/{number})'
+    return f'`{repo}`'
+
+
+def write_notes(path, check, count, refused, today, out=None):
+    """Write the release-notes bullet for this run; return the text."""
+    out = out or sys.stdout
+    if refused:
+        names = ', '.join(note_entry(repo, number) for repo, number, file_issue, failed in refused)
+        refuse = 'caller' if len(refused) == 1 else 'callers'
+        if all(number is not None for repo, number, file_issue, failed in refused):
+            sentence = f'It refuses {len(refused)} {refuse}, each with a rename issue: {names}.'
+        else:
+            sentence = f'It refuses {len(refused)} {refuse}: {names}.'
+        text = (f'- The `{check}` caller census covered {count} caller repositories on their main '
+                f'on {today} UTC. {sentence}')
+        unfiled = [repo for repo, number, file_issue, failed in refused if failed]
+        if unfiled:
+            text += f' No issue was filed for {", ".join(f"`{repo}`" for repo in unfiled)}.'
+    else:
+        text = (f'- The `{check}` caller census covered {count} caller repositories on their main '
+                f'on {today} UTC and refused none.')
+    with open(path, 'w', encoding='utf-8') as handle:
+        handle.write(text + '\n')
+    print(f'check-census: notes for the release are in {path}', file=out)
+    return text
+
+
+def census(args, api, fetch, today, out=None, err=None):
+    """Run one census and return its exit code."""
+    out, err = out or sys.stdout, err or sys.stderr
+    if args.check not in CHECKS:
+        print(f'check-census: unknown check {args.check}; known checks: {", ".join(CHECKS)}',
+              file=err)
+        return 2
+    try:
+        settings = organization.read_settings(args.settings)
+        template = organization.template_from(settings, args.settings)
+    except organization.OrganizationError as e:
+        print(f'check-census: {e}', file=err)
+        return 2
+    try:
+        callers = discover(api, template, served(settings, template), args.workflow, args.repo, out)
+    except (ApiError, CensusError) as e:
+        print(f'check-census: {e}', file=err)
+        return 2
+    if args.work:
+        try:
+            workspace = tempfile.mkdtemp(prefix='check-census-', dir=args.work)
+        except OSError as e:
+            print(f'check-census: --work {args.work}: {e}', file=err)
+            return 2
+        cleanup = lambda: shutil.rmtree(workspace, ignore_errors=True)  # noqa: E731
+    else:
+        holder = tempfile.TemporaryDirectory()
+        workspace, cleanup = holder.name, holder.cleanup
+    results, errors = [], []
+    try:
+        for caller in callers:
+            dest = os.path.join(workspace, caller['repo'].replace('/', '-'))
+            try:
+                sha = fetch(caller['repo'], caller['branch'], dest)
+                findings = []
+                for manifest in caller['manifests']:
+                    findings += judge_manifest(caller['repo'], dest, manifest, args.check)
+            except CensusError as e:
+                errors.append(str(e))
+                continue
+            results.append({'caller': caller, 'sha': sha, 'findings': findings})
+    finally:
+        cleanup()
+    for result in results:
+        repo, sha, findings = result['caller']['repo'], result['sha'], result['findings']
+        if findings:
+            print(f'check-census: {repo} ({sha}): refused {len(findings)} name(s)', file=out)
+            for found in findings:
+                print(f'  - {found["file"]}:{found["line"]} {found["kind"]} {found["name"]}',
+                      file=out)
+        else:
+            print(f'check-census: {repo} ({sha}): passes', file=out)
+    if errors:
+        for message in errors:
+            print(f'check-census: {message}', file=err)
+        return 2
+    refused, failed = [], False
+    if args.file_issue:
+        for result in results:
+            caller, findings = result['caller'], result['findings']
+            repo = caller['repo']
+            try:
+                if findings:
+                    number = file_issue(api, caller, findings, args.check, args.version, template,
+                                        result['sha'], out, err)
+                    refused.append((repo, number, True, False))
+                else:
+                    close_issue(api, repo, args.check, out)
+            except ApiError as e:
+                if findings:
+                    print(f'::error:: check-census: issue not filed for {repo}: {e}', file=err)
+                    refused.append((repo, None, True, True))
+                else:
+                    print(f'::error:: check-census: issue not closed for {repo}: {e}', file=err)
+                failed = True
+    else:
+        for result in results:
+            if result['findings']:
+                refused.append((result['caller']['repo'], None, False, False))
+    if args.notes_file:
+        write_notes(args.notes_file, args.check, len(results), refused, today, out)
+    if args.file_issue:
+        return 1 if failed else 0
+    return 1 if any(result['findings'] for result in results) else 0
+
+
+def main(argv, api=gh_api, fetch=None, today=None):
+    """Parse the command line and run it; `api`, `fetch` and `today` are the selftest's seams."""
+    if argv[:1] == ['--selftest']:
+        return selftest()
+    parser = argparse.ArgumentParser(prog='check_census.py')
+    sub = parser.add_subparsers(dest='command', required=True)
+    census_parser = sub.add_parser('census', help='census one check over every caller')
+    census_parser.add_argument('--check', required=True, help='the naming check to census')
+    census_parser.add_argument('--workflow', default='check.yml',
+                               help='the template workflow that runs the check')
+    census_parser.add_argument('--repo', action='append', default=[],
+                               help='census only this OWNER/NAME repository; repeatable')
+    census_parser.add_argument('--version', help='the release name, such as v34, for issue titles')
+    census_parser.add_argument('--work', help='a directory to clone below instead of a temporary one')
+    census_parser.add_argument('--file-issue', action='store_true',
+                               help='open or update one issue per refused caller')
+    census_parser.add_argument('--notes-file', help='write the release-notes bullet to this file')
+    census_parser.add_argument('--settings', default=organization.SETTINGS,
+                               help='the settings file that names the served organizations')
+    args = parser.parse_args(argv)
+    if today is None:
+        today = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d')
+    return census(args, api, fetch or default_fetch, today)
+
+
+# The selftest's fixtures. Each is a local git repository, made here, read by a fake API and a fake
+# fetch: no network, no remote, no cargo.
+
+
+def fixture_git(path):
+    """Initialize `path` as a git repository and commit every file in it."""
+    for args in (['init', '-q', '-b', 'main', path],
+                 ['-C', path, 'add', '-A'],
+                 ['-C', path, '-c', 'user.name=census', '-c', 'user.email=census@example.com',
+                  '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'fixture']):
+        done = subprocess.run(['git'] + args, capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise CensusError(f'fixture git {args[0]} failed: {last_line(done.stderr)}')
+
+
+def fixture_commit(path):
+    """Commit the working tree's changes in a fixture repository."""
+    for args in (['-C', path, 'add', '-A'],
+                 ['-C', path, '-c', 'user.name=census', '-c', 'user.email=census@example.com',
+                  '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'change']):
+        done = subprocess.run(['git'] + args, capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise CensusError(f'fixture git {args[-1]} failed: {last_line(done.stderr)}')
+
+
+def fake_workflow(template='partsfoundry/template', workflow='check.yml', manifest=None):
+    """A caller's workflow text that calls the template's workflow."""
+    text = ('name: check\non: [push, pull_request]\njobs:\n  check:\n'
+            f'    uses: {template}/.github/workflows/{workflow}@0123456789abcdef # v1\n')
+    if manifest:
+        text += f'    with:\n      manifest-path: {manifest}\n'
+    return text
+
+
+CALLER = ('[package]\nname = "caller"\nversion = "0.1.0"\nedition = "2021"\n\n'
+          '[dependencies]\n')
+CLEAN = '[package]\nname = "clean"\nversion = "0.1.0"\nedition = "2021"\n'
+
+
+class FakeApi:
+    """A stand-in for `gh_api` over fixtures: organization listings, contents, labels and issues."""
+
+    def __init__(self):
+        self.orgs = {}
+        self.repos = {}
+        self.workflows = {}
+        self.labels = set()
+        self.issues = {}
+        self.comments = {}
+        self.deny = set()
+        self.calls = []
+
+    def writes(self):
+        return [call for call in self.calls if call[0] != 'GET']
+
+    def find(self, full, number):
+        for item in self.issues.get(full, []):
+            if item['number'] == number:
+                return item
+        return None
+
+    def __call__(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        for denied_method, denied_prefix in self.deny:
+            if method == denied_method and path.startswith(denied_prefix):
+                raise ApiError(f'{method} {path}: HTTP 403 Resource not accessible by integration')
+        if path.startswith('orgs/') and '/repos?' in path:
+            org = path[len('orgs/'):path.index('/repos?')]
+            query = path[path.index('?') + 1:]
+            page = int(re.search(r'[?&]page=(\d+)', query).group(1))
+            items = self.orgs.get(org, [])
+            return items[(page - 1) * 100:page * 100]
+        if not path.startswith('repos/'):
+            raise ApiError(f'{method} {path}: no such path')
+        parts = path[len('repos/'):].split('/')
+        if len(parts) < 2:
+            raise ApiError(f'{method} {path}: no such path')
+        full = parts[0] + '/' + parts[1]
+        tail, _, query = '/'.join(parts[2:]).partition('?')
+        if not tail:
+            entry = self.repos.get(full)
+            if entry is None:
+                raise ApiError(f'{method} {path}: HTTP 404', missing=True)
+            return dict(entry, full_name=full)
+        if tail.startswith('contents/.github/workflows'):
+            name = tail[len('contents/.github/workflows'):].lstrip('/')
+            if name:
+                text = self.workflows.get(full, {}).get(name)
+                if text is None:
+                    raise ApiError(f'{method} {path}: HTTP 404', missing=True)
+                return {'name': name, 'type': 'file',
+                        'content': base64.b64encode(text.encode()).decode()}
+            files = self.workflows.get(full)
+            if files is None:
+                raise ApiError(f'{method} {path}: HTTP 404', missing=True)
+            return [{'name': name, 'type': 'file'} for name in sorted(files)]
+        if tail == f'labels/{LABEL}':
+            if (full, LABEL) not in self.labels:
+                raise ApiError(f'{method} {path}: HTTP 404', missing=True)
+            return {'name': LABEL}
+        if tail == 'labels' and method == 'POST':
+            self.labels.add((full, body['name']))
+            return {'name': body['name']}
+        if tail == 'issues':
+            if method == 'GET':
+                page = int(re.search(r'[?&]page=(\d+)', query).group(1)) if 'page=' in query else 1
+                items = [item for item in self.issues.get(full, []) if item['state'] == 'open']
+                return items[(page - 1) * 100:page * 100]
+            if method == 'POST':
+                numbers = [item['number'] for item in self.issues.get(full, [])]
+                number = (max(numbers) if numbers else 0) + 1
+                item = {'number': number, 'title': body['title'], 'body': body['body'],
+                        'state': 'open',
+                        'labels': [{'name': name} for name in body.get('labels') or []]}
+                self.issues.setdefault(full, []).append(item)
+                return item
+        found = re.fullmatch(r'issues/(\d+)', tail)
+        if found:
+            item = self.find(full, int(found.group(1)))
+            if item is None:
+                raise ApiError(f'{method} {path}: HTTP 404', missing=True)
+            if method == 'PATCH':
+                item.update(body)
+            return item
+        found = re.fullmatch(r'issues/(\d+)/comments', tail)
+        if found and method == 'POST':
+            self.comments.setdefault(full, []).append(body['body'])
+            return {'id': len(self.comments[full])}
+        raise ApiError(f'{method} {path}: no such path')
+
+
+def selftest():
+    """Prove discovery, judging, filing and the notes over fixtures; print ok and exit 0."""
+    failures = []
+
+    def want(condition, message):
+        if not condition:
+            failures.append(message)
+            print(f'check_census selftest: {message}', file=sys.stderr)
+
+    def run(argv, api, fetch, root):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(argv + ['--settings', os.path.join(root, 'settings.json')],
+                        api=api, fetch=fetch, today='2026-12-21')
+        return code, out.getvalue(), err.getvalue()
+
+    with tempfile.TemporaryDirectory() as root:
+        fixtures = os.path.join(root, 'fixtures')
+        os.makedirs(fixtures)
+        settings = {'template': {'organization': 'partsfoundry',
+                                 'repository': 'partsfoundry/template',
+                                 'repositories_elsewhere': ['nifeos/elsewhere']},
+                    'kinds': {'partsfoundry/kind': {}, '_readme': 'not an organization'},
+                    'owners': {'nifeos': {}, '_readme': 'not an organization'}}
+        with open(os.path.join(root, 'settings.json'), 'w', encoding='utf-8') as handle:
+            json.dump(settings, handle)
+        api = FakeApi()
+        api.orgs = {'partsfoundry': [], 'nifeos': []}
+        repos = {}
+
+        def add(full, files, workflows, private=False, archived=False, listed=True):
+            path = os.path.join(fixtures, full.replace('/', '--'))
+            os.makedirs(path, exist_ok=True)
+            for rel, text in files.items():
+                target = os.path.join(path, rel)
+                os.makedirs(os.path.dirname(target) or path, exist_ok=True)
+                with open(target, 'w', encoding='utf-8') as handle:
+                    handle.write(text)
+            fixture_git(path)
+            repos[full] = path
+            api.repos[full] = {'default_branch': 'main', 'private': private,
+                               'archived': archived}
+            api.workflows[full] = workflows
+            if listed:
+                api.orgs[full.split('/')[0]].append(
+                    {'full_name': full, 'default_branch': 'main', 'private': private,
+                     'archived': archived})
+
+        add('partsfoundry/template', {'README.md': 'the template\n'},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/caller', {'Cargo.toml': CALLER,
+                                    'src/lib.rs': 'pub fn second_boot() {}\n'},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/caller_member', {'Cargo.toml': CALLER,
+                                           'member/Cargo.toml': CALLER,
+                                           'member/src/lib.rs': 'pub fn second_word() {}\n'},
+            {'check.yml': fake_workflow(manifest='member/Cargo.toml')})
+        add('partsfoundry/clean', {'Cargo.toml': CLEAN, 'src/lib.rs': 'pub fn start() {}\n'},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/exempt', {'Cargo.toml': CALLER,
+                                    'src/lib.rs': 'pub fn second_boot() {}\n',
+                                    '.github/name-exemptions': 'second_boot a fixture name\n'},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/exempt_paths', {'Cargo.toml': CALLER,
+                                          'src/lib.rs': 'pub fn second_boot() {}\n',
+                                          '.github/naming-exempt-paths':
+                                          'src/lib.rs another project owns this file\n'},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/service', {'Cargo.toml': CLEAN,
+                                     'src/lib.rs': 'pub fn start() {}\n',
+                                     'README.md': 'a daemon is here\nsecond line\n'},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/no_workflows', {'README.md': 'no workflows here\n'}, {})
+        add('partsfoundry/comment_only', {'README.md': 'comment only\n'},
+            {'check.yml': '# uses: partsfoundry/template/.github/workflows/check.yml@0123456\n'
+                          'name: none\non: [push]\njobs: {}\n'})
+        add('partsfoundry/other_workflow', {'Cargo.toml': CLEAN,
+                                            'src/lib.rs': 'pub fn start() {}\n'},
+            {'proofs.yml': fake_workflow(workflow='proofs.yml')})
+        add('partsfoundry/private_caller', {'Cargo.toml': CALLER},
+            {'check.yml': fake_workflow()}, private=True)
+        add('partsfoundry/archived_caller', {'Cargo.toml': CALLER},
+            {'check.yml': fake_workflow()}, archived=True)
+        add('partsfoundry/unreachable', {'README.md': 'a caller the fetch fails for\n'},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/refused', {'Cargo.toml': CALLER,
+                                     'src/lib.rs': 'pub fn second_boot() {}\n'},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/broken_exemptions', {'Cargo.toml': CALLER,
+                                               'src/lib.rs': 'pub fn second_boot() {}\n',
+                                               '.github/name-exemptions': 'second_boot\n'},
+            {'check.yml': fake_workflow()})
+        add('nifeos/elsewhere', {'Cargo.toml': CALLER,
+                                 'src/lib.rs': 'pub fn start() {}\n'},
+            {'check.yml': fake_workflow()})
+        add('nifeos/plain', {'README.md': 'no call\n'}, {})
+
+        def fetch(repo, branch, dest):
+            source = repos.get(repo)
+            if source is None:
+                raise CensusError(f'{repo}: git clone failed: no such repository')
+            shutil.copytree(source, dest)
+            done = subprocess.run(['git', '-C', dest, 'rev-parse', '--short=7', 'HEAD'],
+                                  capture_output=True, text=True, check=False)
+            if done.returncode != 0:
+                raise CensusError(f'{repo}: git rev-parse failed')
+            return done.stdout.strip()
+
+        def failing_fetch(repo, branch, dest):
+            if repo == 'partsfoundry/unreachable':
+                raise CensusError(f'{repo}: git clone failed: no such repository')
+            return fetch(repo, branch, dest)
+
+        def head_sha(repo):
+            done = subprocess.run(['git', '-C', repos[repo], 'rev-parse', '--short=7', 'HEAD'],
+                                  capture_output=True, text=True, check=False)
+            return done.stdout.strip()
+
+        # 1. Discovery over the fake API.
+        template = organization.template_from(settings, 'settings.json')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            callers = discover(api, template, served(settings, template), 'check.yml', [], out)
+        names = [caller['repo'] for caller in callers]
+        manifests = {caller['repo']: caller['manifests'] for caller in callers}
+        want(names.count('nifeos/elsewhere') == 1, 'an elsewhere entry must yield one caller')
+        for excluded in ('partsfoundry/template', 'partsfoundry/no_workflows',
+                         'partsfoundry/comment_only', 'partsfoundry/other_workflow',
+                         'partsfoundry/private_caller', 'partsfoundry/archived_caller',
+                         'nifeos/plain'):
+            want(excluded not in names, f'{excluded} must not be a caller')
+        for found in ('partsfoundry/caller', 'partsfoundry/caller_member', 'partsfoundry/clean',
+                      'partsfoundry/service', 'nifeos/elsewhere'):
+            want(found in names, f'{found} must be a caller')
+        want(manifests.get('partsfoundry/caller') == ['Cargo.toml'],
+             'a call with no manifest-path must name Cargo.toml')
+        want(manifests.get('partsfoundry/caller_member') == ['member/Cargo.toml'],
+             'a call with manifest-path must name that manifest')
+        shown = out.getvalue()
+        want('check-census: partsfoundry/private_caller: skipped (private)' in shown,
+             'a private repository must print the skipped (private) line')
+        want('check-census: partsfoundry/archived_caller: skipped (archived)' in shown,
+             'an archived repository must print the skipped (archived) line')
+        with contextlib.redirect_stdout(io.StringIO()):
+            proofs = discover(api, template, served(settings, template), 'proofs.yml', [])
+        proof_names = [caller['repo'] for caller in proofs]
+        want(proof_names == ['partsfoundry/other_workflow'],
+             f'--workflow proofs.yml must find only its caller, found {proof_names}')
+
+        def response_api(payload):
+            return lambda method, path, body=None: payload
+
+        zero = workflow_text(response_api({'content': '', 'encoding': 'base64', 'size': 0}),
+                             'partsfoundry/caller', 'main', 'check.yml')
+        want(zero == '', f'a zero-byte workflow file must decode to an empty string, got {zero!r}')
+        for payload, label in (({'name': 'check.yml', 'type': 'file'}, 'no content'),
+                               ({'content': '', 'encoding': 'none', 'size': 1048577},
+                                'empty content with a nonzero size'),
+                               ({'content': base64.b64encode(b'\xff\xfe').decode()},
+                                'undecodable content')):
+            try:
+                workflow_text(response_api(payload), 'partsfoundry/caller', 'main', 'check.yml')
+                want(False, f'workflow_text must raise ApiError for a response with {label}')
+            except ApiError as e:
+                want('partsfoundry/caller' in str(e) and 'check.yml' in str(e),
+                     f'the {label} error must name the repo and file, got {e}')
+
+        # 2. A finding, a clean crate, an exempt name, an exempt path and the prose run.
+        def findings_of(repo, check='ordinals', manifest='Cargo.toml'):
+            dest = os.path.join(root, f'dest-{repo.replace("/", "-")}-{check}')
+            fetch(repo, 'main', dest)
+            return judge_manifest(repo, dest, manifest, check)
+
+        refused = findings_of('partsfoundry/caller')
+        want(len(refused) == 1 and refused[0]['name'] == 'second_boot'
+             and refused[0]['file'] == 'src/lib.rs' and refused[0]['line'] == 1
+             and refused[0]['kind'] == 'fn',
+             f'one finding must name second_boot in src/lib.rs line 1, got {refused}')
+        want(findings_of('partsfoundry/clean') == [], 'a clean crate must yield no finding')
+        want(findings_of('partsfoundry/exempt') == [], 'an exempt name must yield no finding')
+        want(findings_of('partsfoundry/exempt_paths') == [],
+             'an exempt path must yield no finding')
+        prose = findings_of('partsfoundry/service', 'service_model')
+        want(len(prose) == 1 and prose[0]['file'] == 'README.md' and prose[0]['line'] == 1
+             and prose[0]['kind'] == 'prose' and prose[0]['name'] == 'daemon',
+             f'service_model must merge one prose finding, got {prose}')
+        want(findings_of('partsfoundry/clean', 'service_model') == [],
+             'a clean service_model crate must yield no finding')
+
+        # 3. Report mode, with no write call; a clean run exits 0.
+        api.calls.clear()
+        code, shown, errored = run(['census', '--check', 'ordinals', '--repo',
+                                    'partsfoundry/caller', '--repo', 'partsfoundry/clean'],
+                                   api, fetch, root)
+        want(code == 1, f'report mode with a refusal must exit 1, got {code}: {errored}')
+        want('partsfoundry/caller (' in shown and 'refused 1 name(s)' in shown
+             and 'partsfoundry/clean (' in shown and 'passes' in shown,
+             f'report mode must print both callers: {shown}')
+        want(api.writes() == [], f'report mode must write nothing, wrote {api.writes()}')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--repo',
+                                    'partsfoundry/clean'], api, fetch, root)
+        want(code == 0, f'a clean report mode must exit 0, got {code}: {errored}')
+        report_notes = os.path.join(root, 'report-notes.md')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--repo',
+                                    'partsfoundry/caller', '--notes-file', report_notes],
+                                   api, fetch, root)
+        want(code == 1, f'a refused report mode with notes must exit 1, got {code}: {errored}')
+        report_text = open(report_notes, encoding='utf-8').read()
+        want('It refuses 1 caller: `partsfoundry/caller`.' in report_text,
+             f'report mode notes must name the refused caller in a span: {report_text}')
+        want('each with a rename issue' not in report_text,
+             f'report mode notes must not claim a rename issue: {report_text}')
+
+        # 4. Filing: open, leave, rewrite, close, the acceptance lines and the notes.
+        notes = os.path.join(root, 'notes.md')
+        api.calls.clear()
+        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
+                                    '--file-issue', '--repo', 'partsfoundry/caller', '--repo',
+                                    'partsfoundry/clean', '--notes-file', notes],
+                                   api, fetch, root)
+        want(code == 0, f'--file-issue must exit 0, got {code}: {errored}')
+        opened = api.issues.get('partsfoundry/caller', [])
+        want(len(opened) == 1, f'one issue must be opened, got {opened}')
+        if opened:
+            issue = opened[0]
+            want(issue['title'] == 'Rename the 1 ordinal name refused by crate-workflows v34',
+                 f'the title must name the release, got {issue["title"]}')
+            want(issue['body'].splitlines()[0] == '<!-- check-census: ordinals -->',
+                 'the body must open with the marker')
+            for heading in ('**Customer:**', '**Driver:**', '**Scope:**', '**Acceptance:**',
+                            '**Dependencies:**', '**Priority:**'):
+                want(heading in issue['body'], f'the body must carry {heading}')
+            want('second_boot' in issue['body'] and '`src/lib.rs:1`' in issue['body'],
+                 'the body must carry the refused name and its location')
+            want([label['name'] for label in issue['labels']] == ['triaged'],
+                 f'the issue must carry the triaged label, got {issue["labels"]}')
+            want('--manifest Cargo.toml`' in issue['body'] and '--prose' not in issue['body'],
+                 'the acceptance line must name --manifest Cargo.toml and no --prose clause')
+            want('[partsfoundry/caller#1](https://github.com/partsfoundry/caller/issues/1)'
+                 in open(notes, encoding='utf-8').read(),
+                 'the notes must link the opened issue')
+            filed_notes = open(notes, encoding='utf-8').read()
+            want('each with a rename issue' in filed_notes,
+                 f'the notes must claim a rename issue when every refused caller has one: '
+                 f'{filed_notes}')
+        api.calls.clear()
+        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
+                                    '--file-issue', '--repo', 'partsfoundry/caller'],
+                                   api, fetch, root)
+        want(code == 0, f'a second run must exit 0, got {code}: {errored}')
+        want(len(api.issues.get('partsfoundry/caller', [])) == 1
+             and not api.comments.get('partsfoundry/caller'),
+             'a second run must open nothing and comment nothing')
+        want('already lists these names; left as it is' in shown,
+             f'a second run must say the list is unchanged: {shown}')
+        with open(os.path.join(repos['partsfoundry/caller'], 'NOTES.md'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write('an unrelated change\n')
+        fixture_commit(repos['partsfoundry/caller'])
+        moved_sha = head_sha('partsfoundry/caller')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
+                                    '--file-issue', '--repo', 'partsfoundry/caller'],
+                                   api, fetch, root)
+        want(code == 0, f'the refresh run must exit 0, got {code}: {errored}')
+        issue = api.issues['partsfoundry/caller'][0]
+        want(f'(`{moved_sha}`)' in issue['body'],
+             f'the refreshed body must carry the new commit {moved_sha}, got {issue["body"]}')
+        want('lists the same names; refreshed' in shown,
+             f'the refresh run must say it refreshed: {shown}')
+        want(not api.comments.get('partsfoundry/caller'),
+             f'the refresh run must post no comment, got {api.comments.get("partsfoundry/caller")}')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v35',
+                                    '--file-issue', '--repo', 'partsfoundry/caller'],
+                                   api, fetch, root)
+        want(code == 0, f'the version run must exit 0, got {code}: {errored}')
+        issue = api.issues['partsfoundry/caller'][0]
+        want(issue['title'] == 'Rename the 1 ordinal name refused by crate-workflows v35',
+             f'a new --version must refresh the title, got {issue["title"]}')
+        want(not api.comments.get('partsfoundry/caller'),
+             f'a version change must post no comment, got {api.comments.get("partsfoundry/caller")}')
+        with open(os.path.join(repos['partsfoundry/caller'], 'src/lib.rs'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write('pub fn second_boot() {}\npub fn third_boot() {}\n')
+        fixture_commit(repos['partsfoundry/caller'])
+        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v35',
+                                    '--file-issue', '--repo', 'partsfoundry/caller'],
+                                   api, fetch, root)
+        want(code == 0, f'the rewrite run must exit 0, got {code}: {errored}')
+        issue = api.issues['partsfoundry/caller'][0]
+        want(issue['title'] == 'Rename the 2 ordinal names refused by crate-workflows v35',
+             f'the rewritten title must say 2 ordinal names, got {issue["title"]}')
+        want(api.comments.get('partsfoundry/caller') == ['The census changed the list above.'],
+             f'one comment must note the change, got {api.comments.get("partsfoundry/caller")}')
+        want('third_boot' in issue['body'], 'the rewritten body must carry the second name')
+        with open(os.path.join(repos['partsfoundry/caller'], 'src/lib.rs'), 'w',
+                  encoding='utf-8') as handle:
+            handle.write('pub fn start() {}\n')
+        fixture_commit(repos['partsfoundry/caller'])
+        code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
+                                    '--file-issue', '--repo', 'partsfoundry/caller'],
+                                   api, fetch, root)
+        want(code == 0, f'the closing run must exit 0, got {code}: {errored}')
+        issue = api.issues['partsfoundry/caller'][0]
+        want(issue['state'] == 'closed' and issue.get('state_reason') == 'completed',
+             f'the issue must close as completed, got {issue}')
+        want('This census refuses no name; closing.' in api.comments['partsfoundry/caller'],
+             'the issue must carry the closing comment')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
+                                    'partsfoundry/caller'], api, fetch, root)
+        want(code == 0 and 'check-census: partsfoundry/caller: no issue is open' in shown,
+             f'a clean caller with no issue must say so: {shown}')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
+                                    'partsfoundry/caller_member'], api, fetch, root)
+        want(code == 0, f'the member caller must exit 0, got {code}: {errored}')
+        member = api.issues.get('partsfoundry/caller_member', [])
+        want(len(member) == 1 and '--manifest member/Cargo.toml`' in member[0]['body'],
+             'a manifest-path caller must name its manifest in the acceptance line')
+        code, shown, errored = run(['census', '--check', 'service_model', '--file-issue',
+                                    '--repo', 'partsfoundry/service'], api, fetch, root)
+        want(code == 0, f'the prose caller must exit 0, got {code}: {errored}')
+        service = api.issues.get('partsfoundry/service', [])
+        want(len(service) == 1
+             and 'Rename the 1 name refused by the service_model check in crate-workflows'
+             == service[0]['title'],
+             f'the prose issue must name its check, got {service}')
+        want('`helpers/service_model.py --prose`' in service[0]['body'],
+             'the prose acceptance line must name the prose run')
+        clean_notes = os.path.join(root, 'clean-notes.md')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--repo',
+                                    'partsfoundry/clean', '--notes-file', clean_notes],
+                                   api, fetch, root)
+        want(code == 0 and 'refused none' in open(clean_notes, encoding='utf-8').read(),
+             'the notes must say refused none when no caller is refused')
+
+        # 5. A refused POST: the error line, exit 1 and the notes naming the failure.
+        api.deny.add(('POST', 'repos/partsfoundry/refused/issues'))
+        broken_notes = os.path.join(root, 'broken-notes.md')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
+                                    'partsfoundry/refused', '--notes-file', broken_notes],
+                                   api, fetch, root)
+        want(code == 1, f'a refused POST must exit 1, got {code}')
+        want('::error:: check-census: issue not filed for partsfoundry/refused:' in errored,
+             f'a refused POST must print the error line, got {errored}')
+        broken = open(broken_notes, encoding='utf-8').read()
+        want('It refuses 1 caller: `partsfoundry/refused`.' in broken,
+             f'the notes must name the refused caller in a span: {broken}')
+        want('No issue was filed for `partsfoundry/refused`.' in broken,
+             f'the notes must say no issue was filed: {broken}')
+        want('each with a rename issue' not in broken,
+             f'the notes must not claim a rename issue after a failed filing: {broken}')
+        api.deny.discard(('POST', 'repos/partsfoundry/refused/issues'))
+
+        # 6. A caller that cannot be judged exits 2, files nothing; an unknown check exits 2.
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
+                                    'partsfoundry/unreachable'], api, failing_fetch, root)
+        want(code == 2 and 'partsfoundry/unreachable' in errored,
+             f'a failed fetch must exit 2 naming the repo, got {code}: {errored}')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
+                                    'partsfoundry/broken_exemptions'], api, fetch, root)
+        want(code == 2 and 'partsfoundry/broken_exemptions' in errored,
+             f'a malformed exemptions file must exit 2 naming the repo, got {code}: {errored}')
+        want(not api.issues.get('partsfoundry/broken_exemptions'),
+             'a caller that cannot be judged must file no issue')
+        code, shown, errored = run(['census', '--check', 'unknown'], api, fetch, root)
+        want(code == 2 and 'check-census: unknown check unknown' in errored,
+             f'an unknown check must exit 2, got {code}: {errored}')
+
+        # 7. --repo censuses only the repositories it names.
+        code, shown, errored = run(['census', '--check', 'ordinals', '--repo',
+                                    'partsfoundry/clean'], api, fetch, root)
+        want('partsfoundry/clean' in shown and 'partsfoundry/caller' not in shown
+             and 'nifeos/elsewhere' not in shown,
+             f'--repo must census only its repository: {shown}')
+
+    for message in failures:
+        print(f'check_census selftest: {message}', file=sys.stderr)
+    if failures:
+        return 1
+    print('check_census selftest: ok')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
