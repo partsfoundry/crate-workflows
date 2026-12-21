@@ -86,6 +86,14 @@ def call(step, *args, method='POST', json_body=None, input_=None):
     return out
 
 
+def notice_line(message):
+    """One `::notice::apply-settings:` line for `message`, with the workflow-command escapes
+    applied: `%` becomes `%25`, a carriage return `%0D` and a newline `%0A`, in that order, so a
+    message holding a line break cannot split the annotation or the log line."""
+    text = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+    return f'::notice::apply-settings: {text}'
+
+
 def installed_on_all(installations, slug):
     """True when the organization's installation of the app `slug` covers every repository, so a
     new repository needs no installation step. `installations` is the parsed answer of
@@ -260,6 +268,17 @@ def selftest():
             ok = False
             print(f'FAIL homepage, {name}: notice does not name {notice_has!r}: {notice}')
 
+    if notice_line('a 50% b\r\nc\nd') != '::notice::apply-settings: a 50%25 b%0D%0Ac%0Ad':
+        ok = False
+        print('FAIL notice_line escaping: ' + repr(notice_line('a 50% b\r\nc\nd')))
+    multi_line = settings_homepage.LookupUnavailable('one\ntwo')
+    fields, notice = homepage_body(homes, 'o/r', 'r', crates_answers({'r': multi_line}))
+    line = notice_line(notice) if notice is not None else ''
+    if (fields or notice is None or '\n' in line or '\r' in line or
+            not line.startswith('::notice::apply-settings: ') or '%0A' not in line):
+        ok = False
+        print('FAIL notice_line, a multi-line crates.io error: ' + repr(line))
+
     real = json.loads(SETTINGS.read_text())
     not_judged = [repo for repo in (real.get('kinds') or {}) if not repo.startswith('_')
                   and not settings_profile.judged(
@@ -387,7 +406,7 @@ def main(argv):
         fields, notice = homepage_body(s, repo, crate)
         body.update(fields)
         if notice:
-            print(f'::notice::apply-settings: {notice}')
+            print(notice_line(notice))
         if args.dry_run and 'homepage' in fields:
             print(f'apply-settings: (dry run) metadata.homepage: {fields["homepage"]!r}')
     for section in ('features', 'merging'):
