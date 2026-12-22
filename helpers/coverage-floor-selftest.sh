@@ -42,6 +42,11 @@ printf 'src/low.rs # 50%%, fixture\n' >"$d/exempt"
 	fail "a doubled slash in the SF path skipped a relative exemption"
 grep -q '^src/low.rs 50%, exempt$' "$work/out" ||
 	fail "a doubled slash in the SF path was not stripped from the root"
+# A shell may keep a `//` it inherits in PWD, so a root reached through a symlink strips too.
+ln -s doubled "$work/link"
+printf 'SF:%s//link/src/low.rs\nLF:10\nLH:5\nend_of_record\n' "$work" >"$d/lcov.info"
+(cd "$work/link" && env PWD="$work//link" sh "$helper" 85 lcov.info exempt) >/dev/null ||
+	fail "a doubled slash in the inherited PWD was not stripped from the root"
 
 # --skip-build-scripts: a build script never runs its failure paths, so it cannot reach a floor.
 b="$work/build"
