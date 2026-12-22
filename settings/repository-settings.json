@@ -265,6 +265,7 @@
     "nifeos/file_system_fixture": "unpublished-crate",
     "nifeos/fuzz-host": "not-rust",
     "nifeos/inter_process_communication": "unpublished-crate",
+    "nifeos/measured_boot": "unpublished-crate",
     "nifeos/memory_region_heap": "unpublished-crate",
     "nifeos/moho_abi": "unpublished-crate",
     "nifeos/nife": "program",
