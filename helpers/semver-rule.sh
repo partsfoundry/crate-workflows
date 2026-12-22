@@ -20,10 +20,10 @@
 # 2. HEAD is checked against the baseline (helpers/semver-run.sh: the newest release tag, else the
 #    last published version). No major finding ends the rule there.
 # 3. Otherwise the merge base is checked against the same baseline, in its own worktree outside the
-#    checkout (two copies of one package under one root make cargo-semver-checks refuse both), and
-#    helpers/semver_major.py keeps only the major findings the merge base did not have. A break
-#    that reached the base branch in an earlier pull request was ruled there, and waits for its
-#    release.
+#    checkout (two copies of one package under one root make cargo-semver-checks refuse both), with
+#    the same release type as HEAD, and helpers/semver_major.py keeps only the major findings the
+#    merge base did not have. A break that reached the base branch in an earlier pull request was
+#    ruled there, and waits for its release.
 
 set -u
 
@@ -55,8 +55,25 @@ rule() {
 	scratch="$(mktemp -d)"
 	tree="$scratch/base"
 	git worktree add --quiet --detach "$tree" "$base" || return 2
+	# cargo-semver-checks names the release type it used on its `Checking` line. The merge base
+	# must run with the same one: a stable base at 0.2.0 against v0.1.0 would otherwise derive a
+	# major change and skip every check, while a pre-release head is checked as minor.
+	head_type="$(sed -nE \
+		-e 's/^ *Checking .*\((assume )?(major|minor|patch) change\)$/\2/p' \
+		-e 's/^ *Checking .*\(no change; assume (major|minor|patch)\)$/\1/p' \
+		semver-report.txt | head -n 1)"
+	if [ -z "$head_type" ]; then
+		git worktree remove --force "$tree"
+		rm -rf "$scratch"
+		echo "semver-rule: the head report names no release type" >&2
+		return 2
+	fi
 	# The baseline is named from HEAD, so both reports use the same one.
-	"$here/semver-run.sh" "$tree/$manifest" semver-base-report.txt "$head"
+	"$here/semver-run.sh" "$tree/$manifest" semver-base-report.txt "$head" "$head_type" || {
+		git worktree remove --force "$tree"
+		rm -rf "$scratch"
+		return 2
+	}
 	cargo semver-checks --list >semver-lints.txt 2>/dev/null
 	git worktree remove --force "$tree"
 	rm -rf "$scratch"
@@ -73,7 +90,7 @@ rule() {
 	return 0
 }
 
-# --selftest: build a throwaway crate repository, run the rule over seven pull requests, and check
+# --selftest: build a throwaway crate repository, run the rule over the pull-request cases below, and check
 # what it decides. Needs cargo and cargo-semver-checks on PATH.
 selftest() {
 	work="$(mktemp -d)"
@@ -177,6 +194,45 @@ selftest() {
 	printf 'pub fn kept() {}\npub fn other() {}\n' >src/lib.rs
 	git commit -qam 'remove doomed'
 	expect 'a renamed package that removes a function fires' "$released" ran fires 'renamed_fixture::doomed'
+
+	# A stable base at 0.2.0 that carries renames, and a head that only bumps the manifest to its
+	# pre-release 0.2.0-pre.1: the merge base must be checked with the head's release type, so
+	# its report runs the checks and the carried renames are not reported as new major breaks.
+	git checkout -q -b stable_prerelease_base "$released"
+	sed 's/^version = "0.1.0"/version = "0.2.0"/' Cargo.toml >Cargo.toml.new
+	mv Cargo.toml.new Cargo.toml
+	printf 'pub fn kept() {}\npub fn renamed() {}\npub fn other() {}\n' >src/lib.rs
+	git commit -qam 'release 0.2.0 with renames'
+	stable_base="$(git rev-parse HEAD)"
+	git checkout -q -b stable_prerelease_head "$stable_base"
+	sed 's/^version = "0.2.0"/version = "0.2.0-pre.1"/' Cargo.toml >Cargo.toml.new
+	mv Cargo.toml.new Cargo.toml
+	git commit -qam 'bump to 0.2.0-pre.1'
+	rm -f semver-base-report.txt
+	expect 'a pre-release head does not report breaks the stable base carries' "$stable_base" ran quiet '' 'fixture::doomed'
+	if ! grep -qE 'Summary semver requires new major version' semver-report.txt; then
+		echo "FAIL a stable-base pre-release-head fixture did not report the carried break on the head"
+		failed=1
+	elif ! grep -qE ' [1-9][0-9]* checks:' semver-base-report.txt; then
+		echo "FAIL the merge-base report ran no checks"
+		failed=1
+	else
+		echo "ok the stable-base pre-release-head fixture ran checks on both trees"
+	fi
+
+	# A crate at 1.0.0 whose version has not moved since its tag: the tool reports
+	# `no change; assume patch`, and a break the base carries must still not fire.
+	git checkout -q -b stable_major "$released"
+	sed 's/^version = "0.1.0"/version = "1.0.0"/' Cargo.toml >Cargo.toml.new
+	mv Cargo.toml.new Cargo.toml
+	git commit -qam 'release 1.0.0'
+	git tag v1.0.0
+	printf 'pub fn kept() {}\npub fn other() {}\n' >src/lib.rs
+	git commit -qam 'remove doomed'
+	stable_major_base="$(git rev-parse HEAD)"
+	printf '/// Kept.\npub fn kept() {}\npub fn other() {}\n' >src/lib.rs
+	git commit -qam 'document kept'
+	expect 'a carried break on an unmoved 1.0.0 does not fire' "$stable_major_base" ran quiet
 
 	# A crate held from crates.io carries only pre-release versions. The tool skips every check on
 	# a pre-release unless told the release type (helpers/semver-run.sh), so a history of its own,
