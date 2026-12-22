@@ -3,7 +3,7 @@
 #
 # helpers/semver-run.sh: run cargo-semver-checks against the previous release tag.
 #
-#     helpers/semver-run.sh <manifest> <report.txt> [ref]
+#     helpers/semver-run.sh <manifest> <report.txt> [ref] [release-type]
 #
 # The baseline is the newest release tag of this crate before <ref> (default HEAD): `v<x>.<y>.<z>`
 # in a repository of one crate, `<crate>-v<x>.<y>.<z>` in a repository of several
@@ -17,13 +17,17 @@
 # manifest (`0.1.0-pre.3`): the tool treats a pre-release as a major change and skips every check,
 # so the report would say nothing. A pre-release is checked as a minor release
 # (`--release-type minor`), and a break against the baseline is reported as it would be before a
-# minor release. A stable version keeps the tool's choice.
+# minor release. A stable version keeps the tool's choice. An optional fourth argument,
+# `release-type`, is `major`, `minor` or `patch` and overrides both: the tool is passed
+# `--release-type` with it whatever the manifest's version says, so helpers/semver-rule.sh can
+# check the merge base with the release type it checked the head with.
 #
 # The report is the text the tool prints, progress and findings together (it has no JSON output),
 # also copied to semver.err for the callers' failure paths; the exit status of the tool is swallowed here on purpose,
 # because a finding is the caller's to judge (helpers/semver_major.py), and this script says so on
 # stderr. The baseline chosen goes to stdout as `baseline: <tag>`, or `baseline: last published`,
-# one line, followed by `, checked as a minor release` for a pre-release.
+# one line, followed by `, checked as a <release-type> release` when a pre-release manifest or a
+# fourth argument chose one.
 # Needs full history with tags (checkout fetch-depth 0). A blobless checkout (`filter: blob:none`)
 # is fine: the baseline's files are fetched here first, because cargo-semver-checks clones the
 # checkout locally and a local clone cannot fetch a file the checkout lacks.
@@ -43,14 +47,28 @@ version="$(python3 "$here/read_version.py" "$manifest")" || {
 	echo "semver-run: could not read the version of $manifest" >&2
 	exit 1
 }
-# The arguments after this are the release type's: none for a stable version. A pre-release is the
-# part after `-`, before any `+` build metadata.
+release_type="${4:-}"
+if [ -z "$release_type" ]; then
+	# A pre-release is the part after `-`, before any `+` build metadata.
+	case "${version%%+*}" in
+	*-*)
+		release_type=minor
+		;;
+	esac
+fi
+# The arguments after this are the release type's: none for a stable version with no fourth argument.
 set --
 as=""
-case "${version%%+*}" in
-*-*)
-	set -- --release-type minor
-	as=", checked as a minor release"
+case "$release_type" in
+"")
+	;;
+major|minor|patch)
+	set -- --release-type "$release_type"
+	as=", checked as a $release_type release"
+	;;
+*)
+	echo "semver-run: unknown release type '$release_type'" >&2
+	exit 1
 	;;
 esac
 tag=""
