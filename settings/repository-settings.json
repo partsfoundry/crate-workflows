@@ -303,6 +303,7 @@
     "partsfoundry/non_volatile_memory_express": "unpublished-crate",
     "partsfoundry/page_frames": "unpublished-crate",
     "partsfoundry/page_tables": "unpublished-crate",
+    "partsfoundry/pci_bus_resource_allocator": "unpublished-crate",
     "partsfoundry/pci_configuration_space": "published-crate",
     "partsfoundry/rsext4": "published-crate",
     "partsfoundry/sha256_digest": "unpublished-crate",
