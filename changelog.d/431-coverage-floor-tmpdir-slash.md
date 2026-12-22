@@ -1,0 +1,1 @@
+- helpers/coverage-floor.sh strips a doubled slash from lcov's SF paths before matching the root, so the per-file floor and its relative exemptions work on a host whose TMPDIR ends with a slash (the macOS default) (#431).
