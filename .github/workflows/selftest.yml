@@ -342,8 +342,9 @@ jobs:
 
   # The labeler's semver rule against a throwaway crate repository: no break passes, a new break
   # fires, a break already on the base does not hold a later pull request, a `_typos.toml`-only
-  # diff never runs the tool, and a pre-release crate runs the checks and fires on a break. label.yml needs a pull request event to run, so the rule's helper is
-  # what this job drives.
+  # diff never runs the tool, a pre-release crate runs the checks and fires on a break, and a
+  # pre-release head does not fire on a break its stable base carries. label.yml needs a pull
+  # request event to run, so the rule's helper is what this job drives.
   semver-rule:
     name: selftest (semver rule)
     needs: lint
