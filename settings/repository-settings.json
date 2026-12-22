@@ -285,6 +285,7 @@
     "partsfoundry/domain_name_stub_resolver": "unpublished-crate",
     "partsfoundry/e1000e_ethernet": "unpublished-crate",
     "partsfoundry/ethernet_link_state": "unpublished-crate",
+    "partsfoundry/ethernet_physical_layer_device": "unpublished-crate",
     "partsfoundry/extensible_host_controller_interface": "unpublished-crate",
     "partsfoundry/file_allocation_table": "published-crate",
     "partsfoundry/generational_table": "published-crate",
