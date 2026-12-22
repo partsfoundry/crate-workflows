@@ -7,9 +7,9 @@
 
 One line: what the crate is for.
 
-The crate is `no_std`-friendly, dual licensed `MIT OR Apache-2.0`, and proven: every property it
-claims is a Kani harness in the tree, and every harness carries a falsification patch that shows
-what turns it red.
+The crate is `no_std`-friendly and dual licensed `MIT OR Apache-2.0`. Where a property it claims
+is carried by a proof harness in the tree, the harness carries a falsification patch that shows
+what turns it red, or a stated reason it cannot.
 
 ## EXAMPLES
 
