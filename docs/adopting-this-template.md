@@ -119,6 +119,9 @@ The first release that publishes a crate moves its row to `published-crate` in t
 creates the environment, so the first green reading includes it. Nothing else moves a row: the census
 asks crates.io and reports a disagreement as a question, and a person settles it.
 
+A crate row for a partsfoundry repository adds the package name to `helpers/own-crates.txt` in the
+same change. The selftest of `helpers/architect-label-rules.py` fails while the name is missing.
+
 `script/settings-census` lists each organization's repositories and fails for every public one the
 table lacks. It never names a private repository, because this file is public; it counts them and says
 how many it skipped.
