@@ -560,6 +560,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
                ['1 provenance block line(s), first src/lib.rs:3',
                 "1 architect's name line(s), first src/lib.rs:3"])
 
+        (root / 'src' / 'lib.rs').write_text('//! A crate.\n')
         # A report a stranger's run leaves is committed unchanged under docs/stranger-test-runs/,
         # so the folder at the crate root is skipped; the same lines in docs/ beside it are still
         # refused, which holds the exclusion to the folder and not to all of docs/.
@@ -576,8 +577,6 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
                 '1 provenance block line(s), first docs/stranger-test.md:2'])
         (root / 'docs' / 'stranger-test.md').unlink()
         (root / 'docs' / 'stranger-test-runs' / '2026-12-22.md').unlink()
-
-        (root / 'src' / 'lib.rs').write_text('//! A crate.\n')
         (root / 'rustfmt.toml').write_text('unstable_features = true\n')
         expect('unstable rustfmt refused', ['rustfmt.toml sets unstable_features, which needs nightly'],
                rustfmt_findings(root))
