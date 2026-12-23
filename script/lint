@@ -395,7 +395,7 @@ echo "==> typos gate (en-us spelling)"
 # missing config or another locale. typos is required: without it the check would prove nothing.
 command -v typos >/dev/null 2>&1 || fail "typos is not installed (the gate pins typos@1.51.1)"
 t="$fixtures/typos"
-mkdir -p "$t/clean" "$t/typo" "$t/british" "$t/noconfig" "$t/locale"
+mkdir -p "$t/clean" "$t/typo" "$t/british" "$t/noconfig" "$t/locale" "$t/report/docs/stranger-test-runs"
 for d in clean typo british noconfig locale; do
 	cp scaffold/_typos.toml "$t/$d/_typos.toml"
 	printf 'The receiver is idle.\n' >"$t/$d/README.md"
@@ -404,12 +404,27 @@ printf 'The receiver is idle, and we recieve nothing.\n' >"$t/typo/README.md"
 printf 'The colour is grey and the buffer is initialised.\n' >"$t/british/README.md"
 rm "$t/noconfig/_typos.toml"
 printf '[default]\nlocale = "en"\n' >"$t/locale/_typos.toml"
+# A stranger run's report is committed unchanged, so the tree form skips a docs/stranger-test-runs/
+# folder and nothing else: the same lines in docs/other.md, or in docs/stranger-test-runs.md beside
+# the folder, are still refused.
+cp scaffold/_typos.toml "$t/report/_typos.toml"
+printf 'The receiver is idle.\n' >"$t/report/README.md"
+printf 'The nife project recieve the colour.\n' >"$t/report/docs/stranger-test-runs/2026-12-22.md"
 sh helpers/typos_gate.sh "$t/clean" >/dev/null || fail "typos gate refused a clean tree"
 for bad in typo british noconfig locale; do
 	if sh helpers/typos_gate.sh "$t/$bad" >/dev/null 2>&1; then
 		fail "typos gate passed the $bad fixture"
 	fi
 done
+sh helpers/typos_gate.sh "$t/report" >/dev/null || fail "typos gate refused a report under docs/stranger-test-runs/"
+cp "$t/report/docs/stranger-test-runs/2026-12-22.md" "$t/report/docs/other.md"
+if sh helpers/typos_gate.sh "$t/report" >/dev/null 2>&1; then
+	fail "typos gate passed the report's lines in docs/other.md"
+fi
+mv "$t/report/docs/other.md" "$t/report/docs/stranger-test-runs.md"
+if sh helpers/typos_gate.sh "$t/report" >/dev/null 2>&1; then
+	fail "typos gate passed the report's lines in docs/stranger-test-runs.md beside the folder"
+fi
 # The file-list form checks only the files it is given, and makes the same refusals.
 sh helpers/typos_gate.sh "$t/typo" "$t/clean/README.md" >/dev/null || fail "typos gate refused a clean file in the file-list form"
 if sh helpers/typos_gate.sh "$t/typo" "$t/typo/README.md" >/dev/null 2>&1; then

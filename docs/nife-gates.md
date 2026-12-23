@@ -21,7 +21,7 @@
 | toolchain drift and bump | weekly build on newest stable and beta | `weekly / drift` |
 | MSRV build | the manifest's `rust-version` builds and tests | `weekly / msrv` |
 | semver check | cargo-semver-checks against the previous release tag (`--baseline-rev`), weekly, as a report | `weekly / semver`; the labeler runs it per pull request (below) |
-| `script/crate-standalone` | the file, license, vocabulary and lint checks run in the repository itself | `check / standalone` |
+| `script/crate-standalone` | the file, license, vocabulary and lint checks run in the repository itself; the vocabulary check skips `docs/stranger-test-runs/`, where a stranger run's report is committed unchanged | `check / standalone` |
 | file-length ratchet, 2,000 lines | same limit, no baseline file (a new repository starts under the cap) | `check / standalone` |
 | comment-block ratchet, 40 lines | same rule | `check / standalone` |
 | workspace lints | `unsafe_op_in_unsafe_fn`, `missing_docs`, and `unexpected_cfgs` naming `cfg(kani)` required in the crate's own `[lints]` | `check / standalone` |
@@ -34,7 +34,7 @@
 | README test-count gate | a README sentence that states a count of tests (`118 unit tests`, `all 147 tests pass`, `tests: 118`) is refused, and the failure says to state the test command instead, for example `cargo test`. Counts of anything else, the word `test` alone, code spans and fenced blocks (a `cargo test` transcript) are not read; exemptions live in `helpers/readme_test_counts.toml`, each with a reason; ceiling 0, no baseline | `check / standalone` |
 | function-length ratchet, 100 code lines | the count clippy's `too_many_lines` makes, read from source; no baseline | `check / standalone` |
 | imperial-units check | `helpers/imperial_units.py FILE...` refuses an imperial quantity (`three feet`, `1.5 ft`, `70 °F`, `12″`; idioms such as `foot gun`, product designations such as `3.5-inch drive`, URLs and Markdown quoted lines are not read) and says to write it in metric units; it reads only the files it is given; ceiling 0, no baseline. `check.yml` does not call it: a crate opts in by calling it from its own lint | nife's `helpers/house_style.py` imperial half, called by the caller |
-| house style, typos | `typos` 1.51.1 with the en-us locale over the tree, through `helpers/typos_gate.sh`; the crate carries its own `_typos.toml` (copied from `scaffold/`), and the gate refuses a missing file or another locale | `check / standalone` |
+| house style, typos | `typos` 1.51.1 with the en-us locale over the tree, through `helpers/typos_gate.sh`; the crate carries its own `_typos.toml` (copied from `scaffold/`), and the gate refuses a missing file or another locale; the tree walk skips `docs/stranger-test-runs/`, where a stranger run's report is committed unchanged | `check / standalone` |
 | markdown links resolve | every relative link resolves | `check / standalone` |
 | `EXAMPLES` and `BUGS` | the README must carry both headings | `check / standalone` |
 | actions pinned to a SHA | each `uses:` in the caller's workflows names a full commit SHA and, in a trailing comment, its release (`@<SHA> # v<N>`) | `check / supply-chain` |

@@ -12,7 +12,9 @@
 # With FILEs, the gate makes the same two refusals and then checks only those files, for a caller
 # that holds part of its tree some other way (a ratchet over the rest). The paths are given to typos
 # as the caller wrote them, so a relative path is read from the caller's directory, not DIR. With no
-# FILE nothing changes: the whole tree under DIR is checked. Exit 0 clean, 1 on a finding or a refused config, 2 on bad usage or a
+# FILE the tree under DIR is checked except any `docs/stranger-test-runs/` under DIR, where a
+# stranger run's report is committed unchanged (`scaffold/docs/stranger-test.md`) and so is quoted
+# text, not the crate's own. Exit 0 clean, 1 on a finding or a refused config, 2 on bad usage or a
 # missing typos binary.
 
 set -eu
@@ -32,6 +34,6 @@ grep -Eq '^locale[[:space:]]*=[[:space:]]*"en-us"[[:space:]]*(#.*)?$' "$config" 
 	exit 1
 }
 if [ $# -eq 0 ]; then
-	exec typos --config "$config" "$dir"
+	exec typos --config "$config" --exclude '**/docs/stranger-test-runs/**' "$dir"
 fi
 exec typos --config "$config" "$@"

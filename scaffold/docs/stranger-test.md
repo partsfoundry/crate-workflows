@@ -21,7 +21,8 @@ What a run is:
 4. Commit the agent's report unchanged as `docs/stranger-test-runs/YYYY-MM-DD.md`, record its date
    on the line below, and add a paragraph after that line that begins `Result of that run:`, states
    the outcome in a sentence and links the report. Each finding becomes an issue, linked from that
-   paragraph. The report sits in its own folder because the prose gates read `docs/*.md`, and a
-   report kept unchanged is not written to pass them.
+   paragraph. The report sits in its own folder because the prose gates read `docs/*.md` only, and
+   the standalone vocabulary and spelling checks skip `docs/stranger-test-runs/`; a report kept
+   unchanged is not written to pass them.
 
 Last run: none
