@@ -15,11 +15,13 @@ survivors wait for the release gate to read the run.
 - One open issue for each crate, carrying the label `mutation-survivors` (provisional), which the
   job creates when the repository lacks it. A repository of several crates calls the workflow
   once for each crate, and the calls run at the same time, so each crate has an issue of its own,
-  told apart by the marker `<!-- mutation-issue: <manifest-path> -->` on the body's first line:
+  told apart by the marker `<!-- mutation-issue: <manifest-path> -->` on a line of its own:
   one shared issue would be edited by every call at once, and could close only when every crate
   was green.
-- A red verdict (`failure`) opens the issue, or rewrites the open one's body and adds one comment
-  that links the new run. The body names each SURVIVOR, TIMEOUT, stale or ambiguous exemption and
+- A red verdict (`failure`) opens the issue, or rewrites its marker block and adds one comment
+  that links the new run; a rewrite keeps triage text above the marker, and moves there any it
+  finds between the marker and the rendered paragraph. The body names each SURVIVOR, TIMEOUT,
+  stale or ambiguous exemption and
   malformed exemption line from the `--findings` file (helpers/mutants_gate.py writes it), links the run, and
   says how each is resolved. Over BODY_LIMIT characters, the rows that do not fit are counted
   instead; the run's log names every one. No findings file means the judge never ran: the plan or
@@ -34,6 +36,9 @@ survivors wait for the release gate to read the run.
   `issues: write` is the usual one) is one `::warning::` line and exit 0, and the job carries
   `continue-on-error`, so a fault here cannot turn a green run red; the verdict job alone sets
   whether the run is red.
+
+A rewrite drops text a person puts below the rendered paragraph, and an edit to that paragraph or
+its findings. Triage text goes above the marker.
 """
 
 import argparse
@@ -79,6 +84,24 @@ def crate_key(manifest_path):
 
 def marker(manifest_path):
     return f'<!-- mutation-issue: {crate_key(manifest_path)} -->'
+
+
+def triage_text(body, manifest_path):
+    """The triage text of an issue body, or None when no line of the body is the marker.
+
+    It is the text above the marker line, then any text between the marker line and the rendered
+    paragraph, which starts `The [full mutation run](`. A body without that paragraph gives only
+    the text above the marker. Lines are compared after CRLF is read as LF.
+    """
+    lines = (body or '').replace('\r\n', '\n').split('\n')
+    key = marker(manifest_path)
+    if key not in lines:
+        return None
+    at = lines.index(key)
+    rest = lines[at + 1:]
+    end = next((n for n, line in enumerate(rest) if line.startswith('The [full mutation run](')), 0)
+    between = '\n'.join(rest[:end]).strip('\n')
+    return ''.join(line + '\n' for line in lines[:at]) + (between + '\n\n' if between else '')
 
 
 def title(manifest_path):
@@ -202,7 +225,7 @@ def open_issues(api, repository):
 def find_issue(api, repository, manifest_path):
     """This crate's open issue, the oldest when somehow there are two, or None."""
     mine = [i for i in open_issues(api, repository)
-            if (i.get('body') or '').startswith(marker(manifest_path))]
+            if triage_text(i.get('body'), manifest_path) is not None]
     return min(mine, key=lambda i: i['number']) if mine else None
 
 
@@ -226,14 +249,20 @@ def act(api, args, findings):
         return (f'plan {args.plan_result}, shards {args.shards_result}: the run was cancelled, '
                 'so the issue is left as it is')
     if args.verdict == 'failure':
-        body = render(findings, manifest, args.run_url, args.branch, args.sha)
         issue = find_issue(api, repository, manifest)
+        current = ((issue or {}).get('body') or '').replace('\r\n', '\n')
+        triage = triage_text(current, manifest) or ''
+        rendered = render(findings, manifest, args.run_url, args.branch, args.sha,
+                          limit=BODY_LIMIT - len(triage))
         if issue is None:
             ensure_label(api, repository)
             made = api('POST', f'repos/{repository}/issues',
-                       {'title': title(manifest), 'body': body, 'labels': [LABEL]})
+                       {'title': title(manifest), 'body': rendered, 'labels': [LABEL]})
             return f'opened issue #{made["number"]}'
         n = issue['number']
+        body = triage + rendered
+        if current == body:
+            return f'issue #{n} already lists these findings; left as it is'
         api('PATCH', f'repos/{repository}/issues/{n}', {'title': title(manifest), 'body': body})
         api('POST', f'repos/{repository}/issues/{n}/comments',
             {'body': f'The [full mutation run]({args.run_url}) at `{args.sha[:12]}` is red '
@@ -424,6 +453,70 @@ def selftest():
                       'body': marker('Cargo.toml')}
     rc, out = go(fake)
     expect('a pull request is never the issue', 'opened issue #10' in out, True)
+
+    # A triaged issue: the marker line sits below the triage fields. find_issue finds it, and a
+    # red run rewrites only its marker block; a green full run closes it with the triage text kept.
+    triage = ('**Customer:** the maintainer triaging a mutation-survivors issue\n'
+              '**Driver:** triage moves the marker below the six fields\n'
+              '**Scope:** helpers/mutation_issue.py\n'
+              '**Acceptance:** a triaged issue is found, updated and closed\n'
+              '**Dependencies:** none\n'
+              '**Priority:** medium\n\n')
+    old_block = render(findings, 'Cargo.toml', url, 'main', 'a' * 40)
+    look = Fake([{'number': 3, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                  'body': triage + old_block}])
+    found = find_issue(look, 'o/r', 'Cargo.toml')
+    expect('find_issue finds a triaged issue by its marker line',
+           found['number'] if found else None, 3)
+    expect('find_issue does not take another crate\'s marker',
+           find_issue(look, 'o/r', 'member/Cargo.toml'), None)
+    quoted = Fake([{'number': 4, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                    'body': 'The marker `<!-- mutation-issue: Cargo.toml -->` is missing.\n'}])
+    expect('find_issue wants the marker on a line of its own',
+           find_issue(quoted, 'o/r', 'Cargo.toml'), None)
+
+    triaged = Fake([{'number': 1, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                     'body': triage + old_block}])
+    rc, out = go(triaged, sha='b' * 40)
+    expect('triaged issue: marker block rewritten, triage text kept',
+           ('updated issue #1' in out, len(triaged.issues),
+            triaged.issues[1]['body'].startswith(triage),
+            'aaaaaaaaaaaa' not in triaged.issues[1]['body'],
+            'bbbbbbbbbbbb' in triaged.issues[1]['body'],
+            len(triaged.issues[1]['comments'])),
+           (True, 1, True, True, True, 1))
+    kept = triaged.issues[1]['body']
+    rc, out = go(triaged, sha='b' * 40)
+    expect('triaged issue unchanged: left as it is, no new comment',
+           ('left as it is' in out, triaged.issues[1]['body'] == kept,
+            len(triaged.issues[1]['comments'])), (True, True, 1))
+    rc, out = go(triaged, verdict='success')
+    expect('triaged issue closed when green, triage text kept',
+           ('closed issue #1' in out, triaged.issues[1]['state'],
+            triaged.issues[1]['body'] == kept, len(triaged.issues[1]['comments'])),
+           (True, 'closed', True, 2))
+    head = marker('Cargo.toml') + '\n'
+    below = Fake([{'number': 1, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                   'body': head + triage + old_block[len(head) + 1:]}])
+    rc, out = go(below, sha='b' * 40)
+    expect('triage text between the marker and the paragraph: kept, moved above the marker',
+           ('updated issue #1' in out, len(below.issues), below.issues[1]['body'] == kept),
+           (True, 1, True))
+    long_triage = '**Customer:** ' + 'x' * 5986 + '\n\n'
+    big = {'refused': [{'verdict': 'SURVIVOR', 'where': f'src/a.rs:{n}', 'mutant': 'x' * 300}
+                       for n in range(3000)], 'stale': [], 'malformed': [], 'error': None}
+    big_body = render(big, 'Cargo.toml', url, 'main', 'a' * 40)
+    big_fake = Fake([{'number': 1, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                      'body': long_triage + big_body}])
+    big_args = parser().parse_args(['file', '--verdict', 'failure', '--mode', 'full',
+                                    '--manifest-path', 'Cargo.toml', '--repository', 'o/r',
+                                    '--run-url', url, '--branch', 'main', '--sha', 'b' * 40,
+                                    '--plan-result', 'success', '--shards-result', 'success'])
+    big_out = act(big_fake, big_args, big)
+    expect('long triage text: kept, body within the limit',
+           (big_out, big_fake.issues[1]['body'].startswith(long_triage),
+            len(big_fake.issues[1]['body']) <= BODY_LIMIT),
+           ('updated issue #1', True, True))
 
     # A token without issues: write: every write refused, a warning, and exit 0 all the same.
     denied = Fake(refuse={'POST', 'PATCH'})

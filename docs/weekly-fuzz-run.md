@@ -32,7 +32,8 @@ inputs private.
 The run files nothing: no issue, advisory or comment. A crash, timeout, out-of-memory or leak turns
 it red, and it uploads `fuzz/artifacts` for 14 days. Daily,
 `fuzz-watch.yml` keeps one `fuzz-red` issue here (provisional names) that links each repository's red
-or disabled fuzz run, and closes when none is.
+or disabled fuzz run, is found by its marker line anywhere in its body, keeps any triage text above
+the marker, and closes when none is.
 
 The job never runs on a pull request, a fork or a self-hosted runner; `script/lint` holds those
 rules.

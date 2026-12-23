@@ -48,7 +48,7 @@ A scheduled or dispatched run on the default branch keeps one `mutation-survivor
 
 | the run | the crate's issue |
 |---|---|
-| red | opened, or its body rewritten and one comment linking the run |
+| red | opened, or its marker block rewritten with any triage text kept above it and one comment linking the run |
 | green, every mutant tested | a comment linking the run, then closed |
 | tested nothing (deferred, repeat, unchanged) | left as it is |
 
