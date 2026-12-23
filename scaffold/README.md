@@ -33,7 +33,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .github/coverage-exemptions | empty; a file that cannot run on the host goes here with a reason |
 | .github/dependabot.yml | cargo and github-actions ecosystems, both weekly; each waits 7 days after a third-party release, and security updates and our own workflows do not wait |
 | .github/pull_request_template.md | the `## Blocked on` prompt a draft needs, what changed and why, then the EXAMPLES and BUGS checks |
-| .github/ISSUE_TEMPLATE/ | bug report, feature request and work forms, blank issues off |
+| .github/ISSUE_TEMPLATE/ | bug report, escaped defect, feature request and work forms, blank issues off |
 | `CODEOWNERS` | the crate-maintainers team owns every path |
 | caller `weekly.yml` | forwards the `SETTINGS_TOKEN` secret to the template's weekly workflow, and grants `issues: write` for the compared-crates issue |
 | `CONTRIBUTING.md` | that outside contributions are welcome, how they are reviewed, and that any tools may be used |
