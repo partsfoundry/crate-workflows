@@ -15,11 +15,14 @@ repository keeps the row it had. A failure, a timeout or a startup failure is li
 with a link to the run, and so is a workflow GitHub or a person has disabled, which no longer runs.
 The issue holds links and outcomes only, never a run's output.
 
-The issue is found by its label and the marker on the body's first line. It is opened when the list
-is not empty, rewritten with a comment when the list changes, left alone when it does not, and
-closed when the list is empty. A repository that could not be read keeps the row it had, the issue
-is not closed, and the exit code is 1. Closing the issue by hand, or taking its label off, opens a new
-one the next day while anything is red.
+The issue is found by its label and the marker on a line of its own. It is opened when the list
+is not empty, its marker block rewritten with any triage text kept above it and a comment when the
+list changes, left alone when it does not, and closed when the list is empty. A repository that
+could not be read keeps the row it had, the issue is not closed, and the exit code is 1. Closing the
+issue by hand, or taking its label off, opens a new one the next day while anything is red.
+
+A rewrite drops text a person puts below the rendered paragraph, and an edit to that paragraph or
+its rows. Triage text goes above the marker.
 
 Exit codes: 0 done; 1 something could not be read or the issue could not be written; 2 a mistake in
 the arguments. Workflow, label, marker and file names are provisional.
@@ -139,9 +142,30 @@ def render(rows):
         'This issue closes by itself when every newest run is green.', ''])
 
 
+def triage_text(body):
+    """The triage text of an issue body, or None when no line of the body is the marker.
+
+    It is the text above the marker line, then any text between the marker line and the rendered
+    paragraph, which starts `The newest weekly fuzz run`. A body without that paragraph gives only
+    the text above the marker. Lines are compared after CRLF is read as LF.
+    """
+    lines = (body or '').replace('\r\n', '\n').split('\n')
+    if MARKER not in lines:
+        return None
+    at = lines.index(MARKER)
+    rest = lines[at + 1:]
+    end = next((n for n, line in enumerate(rest) if line.startswith('The newest weekly fuzz run')), 0)
+    between = '\n'.join(rest[:end]).strip('\n')
+    return ''.join(line + '\n' for line in lines[:at]) + (between + '\n\n' if between else '')
+
+
 def rows_in(body):
-    return [x for x in (body or '').split('### How to resolve')[0].splitlines()
-            if x.startswith('- ')]
+    lines = (body or '').replace('\r\n', '\n').split('\n')
+    at = lines.index(MARKER) if MARKER in lines else 0
+    start = next((n for n in range(at, len(lines))
+                  if lines[n].startswith('The newest weekly fuzz run')), at)
+    block = '\n'.join(lines[start:]).split('### How to resolve')[0]
+    return [x for x in block.splitlines() if x.startswith('- ')]
 
 
 def name_in(row):
@@ -152,7 +176,7 @@ def act(api, repository, rows, unread=(), going=frozenset()):
     """What the list asks of the issue. Returns a line saying what was done."""
     issues = every_page(api, f'repos/{repository}/issues?labels={LABEL}&state=open')
     mine = [i for i in issues if 'pull_request' not in i
-            and (i.get('body') or '').startswith(MARKER)]
+            and triage_text(i.get('body')) is not None]
     issue = min(mine, key=lambda i: i['number'], default=None)
     path = f'repos/{repository}/issues'
     before = rows_in(issue['body']) if issue else []
@@ -174,12 +198,15 @@ def act(api, repository, rows, unread=(), going=frozenset()):
             made = api('POST', path, {'title': TITLE, 'body': render(rows), 'labels': [LABEL]})
             return f'opened issue #{made["number"]}'
         n = issue['number']
-        if before == rows:
+        current = (issue.get('body') or '').replace('\r\n', '\n')
+        body = (triage_text(current) or '') + render(rows)
+        if current == body:
             return f'issue #{n} already says this'
-        api('PATCH', f'{path}/{n}', {'body': render(rows)})
+        api('PATCH', f'{path}/{n}', {'body': body})
         gone, new = [r for r in before if r not in rows], [r for r in rows if r not in before]
         said = (['New:', ''] + new + [''] if new else []) + (['No longer listed:', ''] + gone if gone else [])
-        api('POST', f'{path}/{n}/comments', {'body': '\n'.join(said)})
+        if said:
+            api('POST', f'{path}/{n}/comments', {'body': '\n'.join(said)})
         return f'updated issue #{n}'
     if issue is None:
         return 'every newest run is green, and no issue is open'
@@ -327,6 +354,64 @@ def selftest():
     expect('an empty organization is a problem', go(Fake({}))[0], 1)
     many = Fake({f'r{n:03}': None for n in range(150)} | {'z': [run('failure', 1)]})
     expect('the second page is read', len(collect(many, 'o')[0]), 1)
+
+    # A triaged issue: the marker line sits below the triage fields. The watch finds it and
+    # rewrites only its marker block, keeping the triage text; a second run leaves it alone, and a
+    # green run closes it.
+    triage = ('**Customer:** the maintainer triaging a fuzz-red issue\n'
+              '**Driver:** triage moves the marker below the six fields\n'
+              '**Scope:** helpers/fuzz_watch.py\n'
+              '**Acceptance:** a triaged issue is found, updated and closed\n'
+              '**Dependencies:** none\n'
+              '**Priority:** medium\n\n')
+    old_row = '- o/red: [fuzz.yml of 2026-11-17](https://example.invalid/17) ended `failure`'
+    new_row = '- o/red: [fuzz.yml of 2026-11-24](https://example.invalid/24) ended `failure`'
+    expect('rows_in ignores bullet lines above the paragraph',
+           rows_in('- a triage bullet\n\n' + render(['- o/red: x'])), ['- o/red: x'])
+    expect('rows_in reads past triage text that quotes the rendered text',
+           rows_in('### How to resolve\n\nThe newest weekly fuzz run is red.\n- a note\n\n'
+                   + render([new_row])), [new_row])
+    look = Fake({'red': [run('failure', 24)], 'green': [run('success', 24)]})
+    look.issues[3] = {'number': 3, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                      'body': triage + render([old_row])}
+    rc, out = go(look)
+    expect('triaged issue: marker block rewritten, triage text kept',
+           (rc, 'updated issue #3' in out, len(look.issues), look.issues[3]['body'].startswith(triage),
+            '2026-11-17' not in look.issues[3]['body'], new_row in look.issues[3]['body'],
+            len(look.issues[3]['comments'])),
+           (0, True, 1, True, True, True, 1))
+    kept = look.issues[3]['body']
+    rc, out = go(look)
+    expect('triaged issue unchanged: left alone, no new comment',
+           (rc, 'already says' in out, look.issues[3]['body'] == kept,
+            len(look.issues[3]['comments'])), (0, True, True, 1))
+    look.runs['red'] = [run('success', 24)]
+    rc, out = go(look)
+    expect('triaged issue closed when green, triage text kept',
+           (rc, 'closed issue #3' in out, look.issues[3]['state'],
+            look.issues[3]['body'] == kept, len(look.issues[3]['comments'])),
+           (0, True, 'closed', True, 2))
+    quoted = Fake({'red': [run('failure', 24)]})
+    quoted.issues[1] = {'number': 1, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                        'body': 'The marker `<!-- fuzz-watch -->` is missing.\n'}
+    rc, out = go(quoted)
+    expect('marker on a line of its own only', ('opened issue #2' in out, len(quoted.issues)),
+           (True, 2))
+    head = MARKER + '\n'
+    below = Fake({'red': [run('failure', 24)]})
+    below.issues[1] = {'number': 1, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                       'body': head + triage + render([old_row])[len(MARKER) + 2:]}
+    rc, out = go(below)
+    expect('triage text between the marker and the paragraph: kept, moved above the marker',
+           ('updated issue #1' in out, len(below.issues), below.issues[1]['body'] == kept),
+           (True, 1, True))
+    same = Fake({'red': [run('failure', 24)]})
+    same.issues[1] = {'number': 1, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                      'body': head + triage + render([new_row])[len(MARKER) + 2:]}
+    rc, out = go(same)
+    expect('same rows, triage text below the marker: moved above it, no comment',
+           (rc, same.issues[1]['body'] == kept, same.issues[1]['comments']), (0, True, []))
+
     print('fuzz_watch selftest: ok' if ok else 'fuzz_watch selftest: FAILED')
     return 0 if ok else 1
 
