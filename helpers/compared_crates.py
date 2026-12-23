@@ -117,12 +117,14 @@ clone that fetches no file contents, or when the commit is no longer on that bra
 
 With `--file-issue` (the caller's scheduled or dispatched run on its default branch), it keeps one
 issue in the crate's repository, labeled `compared-crates` (provisional) and told apart from another
-crate's by the marker `<!-- compared-crates: <manifest-path> -->` on its first line:
+crate's by the marker `<!-- compared-crates: <manifest-path> -->` on a line of its own. A rewrite
+keeps triage text above the marker, and moves there any it finds between the marker and the
+rendered paragraph:
 
 | crates.io says | the crate's issue |
 |---|---|
 | a crate is behind, and no issue is open | opened, listing what to re-read |
-| a crate is behind, and the list differs from the open issue's | body rewritten, one comment linking the run |
+| a crate is behind, and the list differs from the open issue's | marker block rewritten, triage text kept above it, one comment linking the run |
 | a crate is behind, and the list is the open issue's | left as it is: no weekly comment |
 | nothing is behind | one comment, then closed |
 
@@ -137,6 +139,9 @@ mutation_issue.py, and the job carries `continue-on-error`.
 A crate named in the prose, without a version, by a word that is also English (`slab`, `slots`) or
 in snake case inside backticks (`` `core_io` ``) is not recognized as a crate. The heading and the
 version beside every compared crate cover the usual case; the rest is the reviewer's.
+
+A weekly rewrite drops text a person puts below the rendered paragraph, and an edit to that
+paragraph or its table. Triage text goes above the marker.
 
 # REJECTED
 
@@ -653,6 +658,24 @@ def marker(manifest_path):
     return f'<!-- compared-crates: {crate_key(manifest_path)} -->'
 
 
+def triage_text(body, manifest_path):
+    """The triage text of an issue body, or None when no line of the body is the marker.
+
+    It is the text above the marker line, then any text between the marker line and the rendered
+    paragraph, which starts `The [README](`. A body without that paragraph gives only the text
+    above the marker. Lines are compared after CRLF is read as LF.
+    """
+    lines = (body or '').replace('\r\n', '\n').split('\n')
+    key = marker(manifest_path)
+    if key not in lines:
+        return None
+    at = lines.index(key)
+    rest = lines[at + 1:]
+    end = next((n for n, line in enumerate(rest) if line.startswith('The [README](')), 0)
+    between = '\n'.join(rest[:end]).strip('\n')
+    return ''.join(line + '\n' for line in lines[:at]) + (between + '\n\n' if between else '')
+
+
 def title(manifest_path):
     key = crate_key(manifest_path)
     where = '' if key == 'Cargo.toml' else f' of {key.rsplit("/Cargo.toml", 1)[0]}'
@@ -709,7 +732,7 @@ def find_issue(api, repository, manifest_path):
         got = api('GET', f'repos/{repository}/issues?labels={LABEL}&state=open&per_page=100'
                   f'&page={page}') or []
         mine += [i for i in got if 'pull_request' not in i
-                 and (i.get('body') or '').startswith(marker(manifest_path))]
+                 and triage_text(i.get('body'), manifest_path) is not None]
         if len(got) < 100:
             break
         page += 1
@@ -740,14 +763,16 @@ def file_issue(api, args, behind, entries, projects=None):
                      'version read, or none newer. Closing.'})
         api('PATCH', f'repos/{repository}/issues/{n}', {'state': 'closed', 'state_reason': 'completed'})
         return f'closed issue #{n}'
-    body = render(behind, entries, manifest, repository, args.branch, projects)
+    rendered = render(behind, entries, manifest, repository, args.branch, projects)
     if issue is None:
         ensure_label(api, repository)
         made = api('POST', f'repos/{repository}/issues',
-                   {'title': title(manifest), 'body': body, 'labels': [LABEL]})
+                   {'title': title(manifest), 'body': rendered, 'labels': [LABEL]})
         return f'opened issue #{made["number"]}'
     n = issue['number']
-    if (issue.get('body') or '').replace('\r\n', '\n') == body:
+    current = (issue.get('body') or '').replace('\r\n', '\n')
+    body = (triage_text(current, manifest) or '') + rendered
+    if current == body:
         return f'issue #{n} already lists these crates; left as it is'
     api('PATCH', f'repos/{repository}/issues/{n}', {'title': title(manifest), 'body': body})
     api('POST', f'repos/{repository}/issues/{n}/comments',
@@ -1235,6 +1260,63 @@ read = 2026-12-01
     rc, out = go(denied, '--file-issue')
     expect('not granted: a warning naming the permission, exit 0',
            (rc, '::warning::' in out, 'issues: write' in out), (0, True, True))
+
+    # A triaged issue: the marker line sits below the triage fields. find_issue finds it, and a
+    # weekly run rewrites only its marker block and closes it when its row lands.
+    triage = ('**Customer:** the maintainer triaging a compared-crates issue\n'
+              '**Driver:** triage moves the marker below the six fields\n'
+              '**Scope:** helpers/compared_crates.py\n'
+              '**Acceptance:** a triaged issue is found, updated and closed\n'
+              '**Dependencies:** none\n'
+              '**Priority:** medium\n\n')
+    old_block = render([{'name': 'slots', 'version': '0.4.0', 'why': 'released 0.4.1 since'}],
+                       {'slots': ('0.4.0', datetime.date(2026, 11, 8))},
+                       'Cargo.toml', 'o/r', 'main')
+    look = Fake()
+    look.issues[3] = {'number': 3, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                      'body': triage + old_block}
+    found = find_issue(look, 'o/r', 'Cargo.toml')
+    expect('find_issue finds a triaged issue by its marker line',
+           found['number'] if found else None, 3)
+    expect('find_issue does not take another crate\'s marker',
+           find_issue(look, 'o/r', 'member/Cargo.toml'), None)
+    quoted = Fake()
+    quoted.issues[4] = {'number': 4, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                        'body': 'The marker `<!-- compared-crates: Cargo.toml -->` is missing.\n'}
+    expect('find_issue wants the marker on a line of its own',
+           find_issue(quoted, 'o/r', 'Cargo.toml'), None)
+
+    registry.update(fatfs=answer('0.3.6'), lamfat=answer('0.4.3'), slab=answer('0.4.12'),
+                    slots=answer('0.4.0', '0.5.0'), x86_64=answer('0.15.5'))
+    triaged = Fake()
+    triaged.issues[1] = {'number': 1, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                         'body': triage + old_block}
+    rc, out = go(triaged, '--file-issue')
+    expect('triaged issue: marker block rewritten, triage text kept',
+           ('updated issue #1' in out, len(triaged.issues),
+            triaged.issues[1]['body'].startswith(triage),
+            'released 0.4.1 since' not in triaged.issues[1]['body'],
+            'released 0.5.0 since' in triaged.issues[1]['body'],
+            len(triaged.issues[1]['comments'])),
+           (True, 1, True, True, True, 1))
+    kept = triaged.issues[1]['body']
+    rc, out = go(triaged, '--file-issue')
+    expect('triaged issue unchanged: left as it is, no new comment',
+           ('left as it is' in out, triaged.issues[1]['body'] == kept,
+            len(triaged.issues[1]['comments'])), (True, True, 1))
+    head = marker('Cargo.toml') + '\n'
+    below = Fake()
+    below.issues[1] = {'number': 1, 'state': 'open', 'labels': [LABEL], 'comments': [],
+                       'body': head + triage + old_block[len(head) + 1:]}
+    rc, out = go(below, '--file-issue')
+    expect('triage text between the marker and the paragraph: kept, moved above the marker',
+           ('updated issue #1' in out, below.issues[1]['body'] == kept), (True, True))
+    registry['slots'] = answer('0.4.0')
+    rc, out = go(triaged, '--file-issue')
+    expect('triaged issue closed when its row lands, triage text kept',
+           ('closed issue #1' in out, triaged.issues[1]['state'],
+            triaged.issues[1]['body'] == kept, len(triaged.issues[1]['comments'])),
+           (True, 'closed', True, 2))
 
     pd = crate(project_readme, project_file)
     probes = {'nvmed': None, 'Linux': None}
