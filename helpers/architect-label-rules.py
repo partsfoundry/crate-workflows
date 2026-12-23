@@ -512,6 +512,20 @@ trybuild = "1"
     expect('the shipped list names moho_abi and generational_table',
            {'moho_abi', 'generational_table'} <= shipped, True)
     expect('the shipped list names no look-alike', {'moho_abi2', 'moho-abi', 'log'} & shipped, set())
+    # Every partsfoundry crate row of `kinds` is a library crate whose package name is its
+    # repository name with '-' written '_', except crate-workflows-test, the throwaway canary.
+    partsfoundry_crates = {
+        repo.split('/', 1)[1].replace('-', '_')
+        for repo, kind in settings['kinds'].items()
+        if repo.startswith('partsfoundry/')
+        and kind in ('published-crate', 'unpublished-crate')
+        and repo != 'partsfoundry/crate-workflows-test'}
+    expect('the shipped list names every partsfoundry library crate',
+           sorted(partsfoundry_crates - shipped), [])
+    for name in sorted(partsfoundry_crates):
+        expect(f'a plain crates.io requirement on {name} passes', manifest_deps(
+            f'[dependencies]\n{name} = "0.1"\n', 'Cargo.toml', own=shipped, judging=owner,
+            template=template), set())
     # A repository in another organization judges its own git dependencies as ours, and the
     # template organization's as third-party, without changing a helper.
     adopter = frozenset({'byte_glob'})
