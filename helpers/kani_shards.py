@@ -25,6 +25,10 @@ Kani 0.68.0 reads the manifest's `[package.metadata.kani] unstable` table for a 
 `list`, so `run` passes `-Z <feature>` to `list` for each feature the table sets to true, in the
 table's order. Without it a crate that uses `#[kani::stub]` fails to compile while listing.
 
+Kani 0.69.0 writes the list under `<target-dir>/kani/` rather than beside the manifest, so `run`
+reads the path it wrote from the `Wrote list results to` line Kani prints, and both 0.68.0 and
+0.69.0 work.
+
 `cargo kani list` takes none of the arguments that choose harnesses, so with more than one shard
 `--kani-args` may hold only `--jobs`, `-j` and `--output-format`. Anything else (`--tests`,
 `--workspace`, a feature) could make the run and the list disagree, and is refused. A crate that
@@ -67,6 +71,15 @@ def listed(text):
     if said != len(names):
         raise ValueError(f'cargo kani list names {len(names)} harness(es) but totals {said}')
     return sorted(names)
+
+
+def written_path(output):
+    """The path `cargo kani list --format json` printed it wrote, or None."""
+    found = None
+    for line in output.splitlines():
+        if line.startswith('Wrote list results to '):
+            found = line[len('Wrote list results to '):].strip()
+    return Path(found) if found else None
 
 
 def refused_args(args):
@@ -193,11 +206,18 @@ def run(manifest, shard, n, kani_args, cargo='cargo'):
             print(f'kani_shards: {bad} in kani-args may change which harnesses run, and '
                   f'an apart list cannot follow it; remove it', file=sys.stderr)
         return 1
-    out = root / 'kani-list.json'
-    out.unlink(missing_ok=True)
     manifest_file = Path(manifest).resolve()
     flags = unstable_flags(manifest_file.read_text()) if manifest_file.is_file() else []
-    subprocess.run([cargo, 'kani', 'list', *flags, '--format', 'json'], cwd=root, check=True)
+    code, output = kani([cargo, 'kani', 'list', *flags, '--format', 'json'], root)
+    if code != 0:
+        return 1
+    out = written_path(output)
+    if out is None:
+        print('kani_shards: `cargo kani list --format json` printed no '
+              '`Wrote list results to <path>` line', file=sys.stderr)
+        return 1
+    if not out.is_absolute():
+        out = root / out
     names = listed(out.read_text())
     out.unlink()
     path = root / SECONDS_FILE
@@ -256,13 +276,20 @@ def main(argv):
     return run(args.manifest_path, args.shard, args.shards, args.kani_args)
 
 
-# Stands in for cargo in the selftest: `list` writes LIST; a run writes its arguments to ran.txt and
-# closes with the harness count plus DRIFT.
+# Stands in for cargo in the selftest: `list` writes list.json's text to the path in `list-path`, or
+# to kani-list.json without that file, and prints the path unless `list-unprinted` exists; a run
+# writes its arguments to ran.txt and closes with the harness count plus the number in `drift`.
 FAKE_CARGO = '''#!/usr/bin/env python3
 import os, sys
 if sys.argv[2] == 'list':
     open('listed.txt', 'w').write(' '.join(sys.argv[1:]))
-    open('kani-list.json', 'w').write(open('list.json').read())
+    path = open('list-path').read().strip() if os.path.exists('list-path') else 'kani-list.json'
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    open(path, 'w').write(open('list.json').read())
+    if not os.path.exists('list-unprinted'):
+        print(f'Wrote list results to {os.path.abspath(path)}')
     sys.exit(0)
 open('ran.txt', 'a').write(' '.join(sys.argv[1:]) + '\\n')
 n = sys.argv.count('--harness') + int(open('drift').read())
@@ -326,6 +353,12 @@ def selftest():
     except ValueError:
         pass
     doc['totals']['standard-harnesses'] = 2
+
+    expect('written path', written_path('noise\nWrote list results to /tmp/x/kani-list.json\n'),
+           Path('/tmp/x/kani-list.json'))
+    expect('written path absent',
+           written_path('Complete - 0 successfully verified harnesses, 0 failures, 0 total.\n'),
+           None)
 
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -398,6 +431,24 @@ def selftest():
                ['kani --exact --harness p::a --harness p::b',
                 'kani --exact --harness q::c'])
         (root / APART_FILE).unlink()
+        (root / 'list-path').write_text('target/kani/kani-list.json\n')
+        (root / 'ran.txt').unlink(missing_ok=True)
+        expect('run: the list under the target directory is read', (go(1), go(2)), (0, 0))
+        expect('run: the target directory list, the commands',
+               (root / 'ran.txt').read_text().splitlines(),
+               ['kani --jobs 2 --exact --harness p::a --harness q::c',
+                'kani --jobs 2 --exact --harness p::b'])
+        expect('run: the target directory list is unlinked',
+               (root / 'target/kani/kani-list.json').exists(), False)
+        (root / 'list-path').unlink()
+        (root / 'list-unprinted').write_text('x\n')
+        with (contextlib.redirect_stdout(io.StringIO()),
+              contextlib.redirect_stderr(io.StringIO()) as err):
+            code = run(root / 'Cargo.toml', 1, 2, '--jobs 2', str(cargo))
+        expect('run: no printed path is red and says so',
+               (code, 'printed no `Wrote list results to <path>` line' in err.getvalue()), (1, True))
+        (root / 'list-unprinted').unlink()
+        (root / 'kani-list.json').unlink(missing_ok=True)
 
     with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()):
         expect('matrix', main(['', 'matrix', '--shards', '3']), 0)
