@@ -179,34 +179,52 @@ merge queue, and the required status checks do not yet exist.
 Commit the filled tree on your local `main`. After `script/apply-settings` succeeds, push the first
 commit in this order instead:
 
-1. Push the commit to a temporary branch. Because the repository has no commits yet, GitHub makes
-   that branch the default branch:
+1. Push the commit to a temporary branch. Because the repository has no commits yet, GitHub may
+   make that branch the default branch, or it may keep `main`; step 2 sets it either way:
 
    ```sh
    git push origin HEAD:bootstrap
    ```
 
-2. Push the same commit to `main`. The ruleset targets the temporary default branch, not `main`,
+2. Make the temporary branch the default branch and read the setting back:
+
+   ```sh
+   gh api -X PATCH repos/example/example_thing -f default_branch=bootstrap
+   gh api repos/example/example_thing --jq .default_branch
+   ```
+
+   Push to `main` only when the read answers `bootstrap`.
+
+3. Push the same commit to `main`. The ruleset targets the temporary default branch, not `main`,
    so this push succeeds:
 
    ```sh
    git push origin HEAD:main
    ```
 
-3. Point `default_branch` back at `main`:
+4. Check that the ruleset covers `main` again:
+
+   ```sh
+   gh api repos/example/example_thing/rules/branches/main --jq '[.[].type]'
+   ```
+
+5. Point `default_branch` back at `main`:
 
    ```sh
    gh api -X PATCH repos/example/example_thing -f default_branch=main
    ```
 
-4. Delete the temporary branch:
+6. Delete the temporary branch:
 
    ```sh
    git push origin --delete bootstrap
    ```
 
 The order ran for real on `nifeos/nifefs` on 2026-12-18 (UTC), while creating that repository for
-nifeos/nife#5033. It changes no rule or workflow: the ruleset stays active as it is.
+nifeos/nife#5033. On 2026-12-22 (UTC) the first push to `partsfoundry/ethernet_physical_layer_device`
+left `main` as the default branch after step 1. GitHub refused the push to `main` with `GH013`, so
+step 2 sets the default branch explicitly. It changes no rule or workflow: the ruleset stays active
+as it is.
 
 ### The notice
 
