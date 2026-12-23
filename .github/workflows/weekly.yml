@@ -334,11 +334,12 @@ jobs:
   # A README's `## How it differs from` section makes claims about other crates at the versions its
   # docs/compared-crates.toml records (check / standalone holds the two together). This job asks
   # crates.io whether any of them has released since, and keeps one `compared-crates` issue in the
-  # caller's repository listing what to re-read: opened when one is behind, rewritten with one
-  # comment when the list changes, closed when none is (helpers/compared_crates.py). A network
-  # failure is a notice and touches no issue. The issue is filed only on the caller's scheduled or
-  # dispatched run on its default branch, with caller-checks on; elsewhere the job reports in its
-  # summary. It takes the caller's token as granted: the caller's weekly job grants `issues: write`,
+  # caller's repository listing what to re-read: opened when one is behind, its marker block
+  # rewritten with one comment when the list changes, closed when none is
+  # (helpers/compared_crates.py). A network failure is a notice and touches no issue. The issue is
+  # filed only on the caller's scheduled or dispatched run on its default branch, with
+  # caller-checks on; elsewhere the job reports in its summary. It takes the caller's token as
+  # granted: the caller's weekly job grants `issues: write`,
   # and without it the filing ends in a warning. Filing never turns the run red.
   compared-crates:
     name: compared crates
