@@ -119,6 +119,9 @@ The first release that publishes a crate moves its row to `published-crate` in t
 creates the environment, so the first green reading includes it. Nothing else moves a row: the census
 asks crates.io and reports a disagreement as a question, and a person settles it.
 
+A crate row for a partsfoundry repository adds the package name to `helpers/own-crates.txt` in the
+same change. The selftest of `helpers/architect-label-rules.py` fails while the name is missing.
+
 `script/settings-census` lists each organization's repositories and fails for every public one the
 table lacks. It never names a private repository, because this file is public; it counts them and says
 how many it skipped.
@@ -179,34 +182,52 @@ merge queue, and the required status checks do not yet exist.
 Commit the filled tree on your local `main`. After `script/apply-settings` succeeds, push the first
 commit in this order instead:
 
-1. Push the commit to a temporary branch. Because the repository has no commits yet, GitHub makes
-   that branch the default branch:
+1. Push the commit to a temporary branch. Because the repository has no commits yet, GitHub may
+   make that branch the default branch, or it may keep `main`; step 2 sets it either way:
 
    ```sh
    git push origin HEAD:bootstrap
    ```
 
-2. Push the same commit to `main`. The ruleset targets the temporary default branch, not `main`,
+2. Make the temporary branch the default branch and read the setting back:
+
+   ```sh
+   gh api -X PATCH repos/example/example_thing -f default_branch=bootstrap
+   gh api repos/example/example_thing --jq .default_branch
+   ```
+
+   Push to `main` only when the read answers `bootstrap`.
+
+3. Push the same commit to `main`. The ruleset targets the temporary default branch, not `main`,
    so this push succeeds:
 
    ```sh
    git push origin HEAD:main
    ```
 
-3. Point `default_branch` back at `main`:
+4. Point `default_branch` back at `main`:
 
    ```sh
    gh api -X PATCH repos/example/example_thing -f default_branch=main
    ```
 
-4. Delete the temporary branch:
+5. Check that the ruleset covers `main` again:
+
+   ```sh
+   gh api repos/example/example_thing/rules/branches/main --jq '[.[].type]'
+   ```
+
+   Delete the temporary branch only when the list names `pull_request` and
+   `required_status_checks`.
+
+6. Delete the temporary branch:
 
    ```sh
    git push origin --delete bootstrap
    ```
 
-The order ran for real on `nifeos/nifefs` on 2026-12-18 (UTC), while creating that repository for
-nifeos/nife#5033. It changes no rule or workflow: the ruleset stays active as it is.
+The order, steps 2 and 5 included, ran for real on `partsfoundry/ethernet_physical_layer_device`
+on 2026-12-22 (UTC). It changes no rule or workflow: the ruleset stays active as it is.
 
 ### The notice
 
