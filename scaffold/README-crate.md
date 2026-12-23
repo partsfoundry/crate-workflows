@@ -58,7 +58,7 @@ harnesses, 0 failures, N total.`) as the answer.
 ```sh
 patch -p1 --no-backup-if-mismatch < falsifications/<module>.<harness>.patch
 cargo kani --harness <module>::<harness> --exact   # ends VERIFICATION:- FAILED
-git checkout -- src
+patch -R -p1 --no-backup-if-mismatch < falsifications/<module>.<harness>.patch
 ```
 
 Give one real example from the crate in place of these placeholders, and say what the failing run
@@ -68,7 +68,7 @@ command in place of `cargo kani`:
 ```sh
 patch -p1 --no-backup-if-mismatch < falsifications/<module>.<model>.patch
 RUSTFLAGS="--cfg loom" cargo test --release --lib <module>::<model> -- --exact   # ends 1 failed
-git checkout -- src
+patch -R -p1 --no-backup-if-mismatch < falsifications/<module>.<model>.patch
 ```
 
 A patch is recorded rather than typed. Each hunk's `Region:` line, in the prose head beside
