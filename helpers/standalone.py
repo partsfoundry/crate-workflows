@@ -26,6 +26,9 @@ What each check is, and where it came from:
   standalone crate must carry it.
 - vocabulary: the citations nife's `crate-standalone` refuses, read in the crate's own text files.
   A standalone crate cites issues in its own repository, not another tree's milestones or sections.
+  A report a stranger's run leaves at `docs/stranger-test-runs/` is skipped, because
+  `scaffold/docs/stranger-test.md` has a maintainer commit it unchanged: it is quoted text, not the
+  crate's own.
   A `Name:` block is the exception, and only the paragraph it sits in: a crate carries blocks at its
   names (ruled in `AGENTS.md`), and the block is where the ruling and the name of whoever made it
   are written, so the `provenance block` and architect's-name checks skip that one paragraph and
@@ -168,13 +171,17 @@ def text_files(root):
     Repository plumbing is excluded: `.github/` and CONTRIBUTING.md legitimately describe the
     organization's process (how contributions are reviewed), and a gate that
     reads them for nife's vocabulary would refuse the scaffold itself. The crate's own text,
-    source, manifests and patches are what must stand alone.
+    source, manifests and patches are what must stand alone. `docs/stranger-test-runs/` at the
+    crate root is excluded too: the scaffold has a maintainer commit a stranger run's report there
+    unchanged (`scaffold/docs/stranger-test.md`), so it is quoted text, not the crate's own.
     """
     out = {}
     for path in sorted(root.rglob('*')):
         if not path.is_file() or path.suffix not in TEXT:
             continue
         parts = path.relative_to(root).parts
+        if parts[:2] == ('docs', 'stranger-test-runs'):
+            continue
         if any(p in ('.git', 'target', '.crate-workflows') for p in parts):
             continue
         if '.github' in parts or path.name == 'CONTRIBUTING.md':
@@ -552,6 +559,23 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
                citation_findings(text_files(root)),
                ['1 provenance block line(s), first src/lib.rs:3',
                 "1 architect's name line(s), first src/lib.rs:3"])
+
+        # A report a stranger's run leaves is committed unchanged under docs/stranger-test-runs/,
+        # so the folder at the crate root is skipped; the same lines in docs/ beside it are still
+        # refused, which holds the exclusion to the folder and not to all of docs/.
+        report = ('Quoted `helpers/falsify.py`, milestones 12, `design/naming.md` and calef.\n'
+                  'Name: ratified 2026-12-22 (UTC).\n')
+        (root / 'docs' / 'stranger-test-runs').mkdir(parents=True)
+        (root / 'docs' / 'stranger-test-runs' / '2026-12-22.md').write_text(report)
+        expect('an excluded stranger report passes', citation_findings(text_files(root)), [])
+        (root / 'docs' / 'stranger-test.md').write_text(report)
+        expect('the same lines in docs/ refused', citation_findings(text_files(root)),
+               ['1 milestone citation line(s), first docs/stranger-test.md:1',
+                '1 path into the nife tree line(s), first docs/stranger-test.md:1',
+                "1 architect's name line(s), first docs/stranger-test.md:1",
+                '1 provenance block line(s), first docs/stranger-test.md:2'])
+        (root / 'docs' / 'stranger-test.md').unlink()
+        (root / 'docs' / 'stranger-test-runs' / '2026-12-22.md').unlink()
 
         (root / 'src' / 'lib.rs').write_text('//! A crate.\n')
         (root / 'rustfmt.toml').write_text('unstable_features = true\n')
