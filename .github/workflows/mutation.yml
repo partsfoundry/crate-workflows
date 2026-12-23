@@ -377,8 +377,9 @@ jobs:
           printf '### Mutation record\n\n`%s` (verdict: %s)\n' "${RECORD:-none}" "$VERDICT" >> "$GITHUB_STEP_SUMMARY"
 
   # The crate's issue for a red full run (helpers/mutation_issue.py has the rules): a red verdict
-  # opens it, or rewrites the open one's marker block and comments with the run's link; a green full run comments
-  # and closes it. Scheduled and dispatched runs only: this workflow is not a pull request gate.
+  # opens it, or rewrites the open one's marker block and comments with the run's link; a green
+  # full run comments and closes it. Scheduled and dispatched runs only: this workflow is not a
+  # pull request gate.
   #
   # A cancelled run (`gh run cancel`) leaves the plan or the shards `cancelled`, which turns the
   # verdict red although nothing was found; helpers/mutation_issue.py then leaves the issue as it

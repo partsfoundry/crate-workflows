@@ -18,9 +18,9 @@ nobody: a Miri job cancelled at its time limit sat unread for days.
   and files nothing. A `skipped` job is not red.
 - One open issue for each crate, labeled `weekly-failure` (provisional) and told apart by the marker
   `<!-- weekly-issue: <manifest-path> -->` on a line of its own. A red run opens it, or rewrites its
-  marker block and adds one comment that links the run; a rewrite keeps triage text above the marker,
-  and moves there any it finds between the marker and the rendered paragraph. A green run comments
-  and closes it.
+  marker block and adds one comment that links the run; a rewrite keeps triage text above the
+  marker, and moves there any it finds between the marker and the rendered paragraph. A green run
+  comments and closes it.
 - Filing never changes the run's conclusion. Every refusal of the API (a caller whose token lacks
   `issues: write` is the usual one) is one `::warning::` line and exit 0, and the job carries
   `continue-on-error`.

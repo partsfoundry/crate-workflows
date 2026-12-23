@@ -20,7 +20,8 @@ survivors wait for the release gate to read the run.
   was green.
 - A red verdict (`failure`) opens the issue, or rewrites its marker block and adds one comment
   that links the new run; a rewrite keeps triage text above the marker, and moves there any it
-  finds between the marker and the rendered paragraph. The body names each SURVIVOR, TIMEOUT, stale or ambiguous exemption and
+  finds between the marker and the rendered paragraph. The body names each SURVIVOR, TIMEOUT,
+  stale or ambiguous exemption and
   malformed exemption line from the `--findings` file (helpers/mutants_gate.py writes it), links the run, and
   says how each is resolved. Over BODY_LIMIT characters, the rows that do not fit are counted
   instead; the run's log names every one. No findings file means the judge never ran: the plan or

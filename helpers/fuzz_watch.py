@@ -16,10 +16,11 @@ with a link to the run, and so is a workflow GitHub or a person has disabled, wh
 The issue holds links and outcomes only, never a run's output.
 
 The issue is found by its label and the marker on a line of its own. It is opened when the list
-is not empty, its marker block rewritten with any triage text kept above it and a comment when the
-list changes, left alone when it does not, and closed when the list is empty. A repository that
-could not be read keeps the row it had, the issue is not closed, and the exit code is 1. Closing the
-issue by hand, or taking its label off, opens a new one the next day while anything is red.
+is not empty, and closed when the list is empty. Its marker block is rewritten, with any triage
+text kept above it, when the body differs from what the run would write, even when the list is the
+same; a comment is added only when the list changes. A repository that could not be read keeps the
+row it had, the issue is not closed, and the exit code is 1. Closing the issue by hand, or taking
+its label off, opens a new one the next day while anything is red.
 
 A rewrite drops text a person puts below the rendered paragraph, and an edit to that paragraph or
 its rows. Triage text goes above the marker.
