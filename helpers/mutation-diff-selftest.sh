@@ -298,7 +298,7 @@ repos/partsfoundry/example/actions/runs/4242/jobs\?*)
 esac
 GH
 chmod +x "$work/bin/gh"
-# helpers/cargo-mutants.sh execs `cargo mutants`, which this one turns into a sleep that outlasts
+# helpers/cargo-mutants.sh runs `cargo mutants`, which this one turns into a sleep that outlasts
 # every cap the cases pass. Any other cargo command (crate_info.py's `cargo metadata`) is the real one.
 real_cargo="$(command -v cargo)"
 cat >"$work/bin/cargo" <<CARGO
