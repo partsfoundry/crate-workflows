@@ -8,7 +8,8 @@
 # - push to main: lint alone when a merge_group run passed at this commit, else everything.
 #
 # CodeQL runs on a pull request that selects a check call, on the weekly run and on a full push run,
-# never in a merge group. The Rust it scans is the fixtures, whose changes select the check calls.
+# never in a merge group. It scans all the Rust here, and only a change to sample/ or
+# sample-workspace/ selects a check call; the weekly run scans the rest.
 
 name: selftest
 
