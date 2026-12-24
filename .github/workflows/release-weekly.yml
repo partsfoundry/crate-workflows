@@ -240,7 +240,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     if: ${{ github.ref == 'refs/heads/main' && (inputs.refold != '' || inputs.fragments-commit != '') }}
-    # A newer refold replacing a waiting one does the same work, so it may cancel the wait.
+    # A newer refold may cancel a waiting one. The two do the same work unless the waiting one names
+    # `fragments-commit` and the newer one does not, as a re-cut does not: dispatch it again then.
     concurrency:
       group: release-weekly-refold
       cancel-in-progress: false
