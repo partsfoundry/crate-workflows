@@ -299,7 +299,13 @@ Each caller fixes its job ids, and that is what makes these names resolve.
 
 ### The label set
 
-`apply-settings` creates six labels:
+`label_palette` in `settings/repository-settings.json` holds the one palette for every label's
+color, and `label_palette` decides every label's color. The helpers and `stale-pull-requests.yml`
+repeat the color of each label they create, and `script/lint` refuses a copy that differs.
+`script/lint` also refuses a duplicate or malformed color in the palette. The key name is
+provisional until calef's naming pass.
+
+`labels` names the six labels every repository gets, and `apply-settings` creates them:
 
 | label | meaning |
 |---|---|
@@ -309,6 +315,17 @@ Each caller fixes its job ids, and that is what makes these names resolve.
 | `dependency-review` | a bot pull request not armed; a review reads it before arming |
 | `triaged` | assessed, ordered and claimable unless a hold label says otherwise |
 | `blocked` | assessed, and waiting on a named event or issue |
+
+The other palette labels are recolored only where a repository already has them and are never
+created. A live label whose name is not in the palette is never renamed or deleted.
+`check-settings` compares colors of both kinds and reports a live label the palette does not name.
+To repair a repository's labels without applying any other setting, run:
+
+```sh
+script/apply-settings <owner>/<name> --labels-only
+```
+
+Add `--dry-run` to preview the plan without writing.
 
 The workflows create `stalled`, `starved-pool`, `mutation-survivors` and `weekly-failure` when they
 need one. `arm.yml` fails a review that names `dependency-review` when the labels were not applied.
