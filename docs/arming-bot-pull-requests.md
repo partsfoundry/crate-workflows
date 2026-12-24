@@ -80,6 +80,8 @@ list. A fold that reaches any other path is left for a person.
   particular wait, since it builds the entry on the current `main`. A push to `main` also re-cuts an
   armed app pull request that is behind (`recut.yml`, `helpers/recut_pull_requests.py`), so a person
   no longer dispatches the refold. The canary's adoption pull request has its own re-cut
-  (`canary-adopt.yml`, `helpers/canary_recut.py`); Dependabot's (#243) still has no such step.
+  (`canary-adopt.yml`, `helpers/canary_recut.py`); Dependabot's (#243) still has no such step. The
+  re-cut names no `fragments-commit`. For a fold that used one, the dispatched refold refuses and
+  changes nothing, and a person dispatches it again with the commit.
 - The selftest's dry runs judge and decide but change nothing, so the jobs that arm, label and
   comment run only on a real pull request.

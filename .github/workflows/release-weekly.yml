@@ -21,6 +21,12 @@
 # pull request as the app's own commit, which arm-this-repository.yml trusts, and a person's update
 # from the GitHub page still adds a commit that is not the app's, which arm.yml disarms.
 #
+# A refold may also name `fragments-commit`, a commit on `main` that holds corrected `changelog.d/`
+# text for the release. The fold takes its text for each fragment the tag shipped and the commit
+# holds, keeps the tag's text for a shipped name the commit lacks, and leaves a fragment the tag did
+# not ship for a later release. The commit must be on `main`, and `fragments-commit` needs `refold`,
+# since a commit alone names no release to refold.
+#
 # A release whose fold did not appear, because `releases/latest` still named the older release
 # after the open step's retry, waits a second minute for the marker in `wait for the missing fold`;
 # when `refold-check` then answers `open-fold`, the release job dispatches this workflow with
@@ -39,6 +45,11 @@ on:
         type: string
         required: false
         default: ''
+      fragments-commit:
+        description: 'With refold: take corrected changelog.d fragments from this commit on main instead of the tag'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -52,7 +63,7 @@ jobs:
     name: tag the newest green main commit
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ github.ref == 'refs/heads/main' && !inputs.refold }}
+    if: ${{ github.ref == 'refs/heads/main' && !inputs.refold && inputs.fragments-commit == '' }}
     # A run waiting in a group is cancelled when another joins it, so a refold never waits in the
     # weekly release's group.
     concurrency:
@@ -228,7 +239,7 @@ jobs:
     name: cut or open the changelog pull request from main
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    if: ${{ github.ref == 'refs/heads/main' && inputs.refold != '' }}
+    if: ${{ github.ref == 'refs/heads/main' && (inputs.refold != '' || inputs.fragments-commit != '') }}
     # A newer refold replacing a waiting one does the same work, so it may cancel the wait.
     concurrency:
       group: release-weekly-refold
@@ -245,7 +256,11 @@ jobs:
       - name: what to refold
         id: check
         run: |
-          out="$(sh helpers/changelog-pull-request.sh refold-check "$REFOLD")"
+          if [ -z "$REFOLD" ]; then
+            echo "::error::fragments-commit needs refold; name the release to refold in refold"
+            exit 1
+          fi
+          out="$(sh helpers/changelog-pull-request.sh refold-check "$REFOLD" "$FRAGMENTS_COMMIT")"
           echo "$out"
           case "$out" in
             refold\ *)
@@ -264,6 +279,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REFOLD: ${{ inputs.refold }}
+          FRAGMENTS_COMMIT: ${{ inputs.fragments-commit }}
       - name: the app credentials exist
         if: steps.check.outputs.number != '' || steps.check.outputs.missing_fold != ''
         run: |
@@ -292,10 +308,11 @@ jobs:
           permission-pull-requests: write
       - name: cut or open the pull request from main
         if: steps.check.outputs.number != '' || steps.check.outputs.missing_fold != ''
-        run: sh helpers/changelog-pull-request.sh open "$REFOLD"
+        run: sh helpers/changelog-pull-request.sh open "$REFOLD" "$FRAGMENTS_COMMIT"
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REFOLD: ${{ inputs.refold }}
+          FRAGMENTS_COMMIT: ${{ inputs.fragments-commit }}
       - name: budget
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

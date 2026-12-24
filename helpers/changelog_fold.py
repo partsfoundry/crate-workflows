@@ -4,10 +4,10 @@
     python3 helpers/changelog_fold.py notes  <released-changelog> [--released-fragments <dir>]
     python3 helpers/changelog_fold.py fold   <current-changelog> <released-changelog> <tag> <date>
                                              [--fragments <dir>] [--released-fragments <dir>]
-                                             [--trim-to <n>]
+                                             [--corrected-fragments <dir>] [--trim-to <n>]
     python3 helpers/changelog_fold.py apply  <current-changelog> <released-changelog> <tag> <date>
                                              [--fragments <dir>] [--released-fragments <dir>]
-                                             [--trim-to <n>]
+                                             [--corrected-fragments <dir>] [--trim-to <n>]
     python3 helpers/changelog_fold.py --selftest
 
 `notes` prints the entries a release publishes: the `changelog.d/` fragments first, then the
@@ -21,9 +21,11 @@ its bullets) that was already in the released commit's Unreleased section moves 
 `--fragments` is the fragment directory as it stands, `changelog.d` beside the current changelog by
 default; an absent directory is no fragment and not an error. `--released-fragments` is the
 fragment directory the released commit held, read by the caller at the tag; it defaults to absent,
-which states that the released commit had no `changelog.d/`. Every entry a release publishes is the
-released directory's text, never a reread of the worktree. `--trim-to` is the number of released
-sections kept, 2 by default, the count `changelog_sections.py` judges at.
+which states that the released commit had no `changelog.d/`. `--corrected-fragments` is the
+fragment directory a named commit on main held: a corrected fragment's text replaces the tag's in
+`fold` and `apply`, while `notes` still prints the tag's text, and a shipped name it lacks keeps the
+tag's text. `--trim-to` is the number of released sections kept, 2 by default, the count
+`changelog_sections.py` judges at.
 """
 
 import sys
@@ -124,23 +126,29 @@ def read_fragments(directory):
     return read(directory)
 
 
-def fold(current, released, tag, date, released_fragments=(), current_fragments=(), trim_to=2):
+def fold(current, released, tag, date, released_fragments=(), current_fragments=(), trim_to=2,
+         corrected_fragments=()):
     """(text, names) from `changelog_fragments.fold`, which owns the fold from the fragment on.
 
     A caller with no fragment directory passes the defaults, and the text is the one this command
-    printed before the fragments existed, byte for byte.
+    printed before the fragments existed, byte for byte. `corrected_fragments` is the named
+    commit's pairs: its text replaces the tag's in the fold, and `notes` still prints the tag's.
     """
     from changelog_fragments import fold as fragments_fold
     return fragments_fold(current, released, released_fragments, current_fragments, tag, date,
-                          trim_to)
+                          trim_to, corrected_fragments)
 
 
 def apply(changelog, released_changelog, tag, date, released_fragments, current_fragments,
-          trim_to=2):
-    """0 with the changelog written, from `changelog_fragments.apply`, which owns the steps."""
+          trim_to=2, corrected_fragments=()):
+    """0 with the changelog written, from `changelog_fragments.apply`, which owns the steps.
+
+    `corrected_fragments` is the named commit's pairs: its text replaces the tag's in the fold, and
+    `notes` still prints the tag's text.
+    """
     from changelog_fragments import apply as fragments_apply
     return fragments_apply(changelog, released_changelog, released_fragments, current_fragments,
-                           tag, date, trim_to)
+                           tag, date, trim_to, corrected_fragments=corrected_fragments)
 
 
 def selftest():
@@ -168,10 +176,16 @@ def selftest():
         got = split(shape)[1]
         assert got == want, (label, got, want)
         assert all('Nothing yet.' not in entry for entry in got), (label, got)
+    # A corrected fragment's text replaces the tag's in the fold, and the released names stand.
+    corrected = [('271-starved-pool.md', '- corrected starved')]
+    got, names = fold(released, released, 'v2', '2026-02-02', fragments, fragments,
+                      corrected_fragments=corrected)
+    assert names == ['297-queue-armed.md', '271-starved-pool.md'], names
+    assert '- corrected starved' in got and '- starved' not in got, got
     print('changelog_fold: selftest ok')
 
 
-OPTIONS = ('--fragments', '--released-fragments', '--trim-to')
+OPTIONS = ('--fragments', '--released-fragments', '--corrected-fragments', '--trim-to')
 
 
 def parse(argv):
@@ -213,12 +227,14 @@ def main(argv):
             directory = options.get('--fragments', str(Path(current).parent / 'changelog.d'))
             released_fragments = read_fragments(options.get('--released-fragments'))
             current_fragments = read_fragments(directory)
+            corrected_fragments = read_fragments(options.get('--corrected-fragments'))
             if positional[0] == 'fold':
                 sys.stdout.write(fold(open(current).read(), open(released).read(), tag, date,
-                                      released_fragments, current_fragments, trim_to)[0])
+                                      released_fragments, current_fragments, trim_to,
+                                      corrected_fragments)[0])
                 return 0
             return apply(current, released, tag, date, released_fragments, current_fragments,
-                         trim_to)
+                         trim_to, corrected_fragments)
     except FragmentsError as error:
         print(f'changelog_fold: {error}', file=sys.stderr)
         return 1

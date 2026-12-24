@@ -60,6 +60,21 @@ repository, with contents write.
 
 A release reaches a crate repository through the canary first: [testing-a-release.md](testing-a-release.md).
 
+### The weekly release's changelog fold
+
+The fold reads the release's `changelog.d/` fragments at the tag, so a released entry is the text
+the tag held. A refold dispatch may name a commit on `main` with `fragments-commit`, a provisional
+name, and that commit must be an ancestor of `main`. Its text replaces the tag's for each shipped
+fragment the commit holds. A shipped name the commit lacks keeps the tag's text. A fragment `main`
+added after the tag stays in `changelog.d/` for a later release, and the fold never ships it. A
+fragment on `main` whose bytes differ still refuses the fold, because shipping it would release new
+text under an old entry. The tag and its release never change: the refold rewrites only the
+`changelog-v<N>` branch and pull request. Dispatch the v36 refold with:
+
+```sh
+gh workflow run release-weekly.yml --ref main -f refold=v36 -f fragments-commit=<commit>
+```
+
 ## Censusing callers before a refusing check
 
 A release that adds or tightens a check that can refuse a caller's code censuses every caller's
