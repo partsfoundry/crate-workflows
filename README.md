@@ -283,9 +283,9 @@ Each caller fixes its job ids, and that is what makes these names resolve.
 
 ### The label set
 
-`label_palette` in `settings/repository-settings.json` holds the one palette for every label's
-color, and `label_palette` decides every label's color. The helpers and `stale-pull-requests.yml`
-repeat the color of each label they create, and `script/lint` refuses a copy that differs.
+`label_palette` in `settings/repository-settings.json` decides every label's color. The helpers
+and `stale-pull-requests.yml` repeat the color of each label they create, and `script/lint` refuses
+a copy that differs.
 `script/lint` also refuses a duplicate or malformed color in the palette. The key name is
 provisional until calef's naming pass.
 
@@ -301,7 +301,9 @@ provisional until calef's naming pass.
 | `blocked` | assessed, and waiting on a named event or issue |
 
 The other palette labels are recolored only where a repository already has them and are never
-created. A live label whose name is not in the palette is never renamed or deleted.
+created. Dependabot creates `dependencies` in its own color when a repository lacks it, so
+`check-settings` reports it until the labels-only repair runs. A live label whose name is not in the
+palette is never renamed or deleted.
 `check-settings` compares colors of both kinds and reports a live label the palette does not name.
 To repair a repository's labels without applying any other setting, run:
 
