@@ -20,6 +20,9 @@ question too, because the homepage rule leaves that repository's homepage empty 
 name is stays unproven until a person settles it. It never changes a row: a person settles it, and
 a first release moves the row in the change that creates the environment.
 
+An archived repository is not listed, so it is neither unclassified nor questioned: GitHub refuses
+every settings change to one, and a profile for it would judge nothing.
+
 Exit 0 when every public repository has a row, 1 when one lacks it, 2 on bad usage.
 """
 
@@ -45,10 +48,15 @@ def gh(*args):
         return None
 
 
+def listing(org):
+    """The command that lists one organization's repositories, the archived ones left out. The name
+    is provisional."""
+    return ['gh', 'repo', 'list', org, '--limit', '200', '--no-archived', '--json', 'name,isPrivate']
+
+
 def repositories(org):
     """[(name, is_private)] for one organization, or None when the list cannot be read."""
-    run = subprocess.run(['gh', 'repo', 'list', org, '--limit', '200', '--json', 'name,isPrivate'],
-                         capture_output=True, text=True)
+    run = subprocess.run(listing(org), capture_output=True, text=True)
     if run.returncode != 0:
         return None
     return [(r['name'], bool(r['isPrivate'])) for r in json.loads(run.stdout)]
@@ -137,6 +145,9 @@ def selftest():
             ok = False
             print(f'FAIL {name}: expected {want!r}, got {got!r}')
 
+    expect('an archived repository is not listed', listing('o'),
+           ['gh', 'repo', 'list', 'o', '--limit', '200', '--no-archived', '--json',
+            'name,isPrivate'])
     repos = [('a', False), ('b', False), ('secret', True)]
     kinds = {'o/a': 'published-crate', 'o/b': 'not-rust', 'o/secret': 'unpublished-crate'}
     expect('a private repository is not judged here', unclassified(kinds, 'o', repos), [])

@@ -117,7 +117,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           if ! gh api "repos/$REPOSITORY/labels/stalled" --silent 2>/dev/null; then
-            gh label create stalled --repo "$REPOSITORY" --color fbca04 \
+            gh label create stalled --repo "$REPOSITORY" --color ff8800 \
               --description "No activity for the idle window; any activity removes it"
           fi
       - name: Create the blocked label when it is missing
@@ -130,7 +130,7 @@ jobs:
         run: |
           encoded="$(jq -rn --arg label "$LABEL" '$label|@uri')"
           if ! gh api "repos/$REPOSITORY/labels/$encoded" --silent 2>/dev/null; then
-            gh label create "$LABEL" --repo "$REPOSITORY" --color b60205 \
+            gh label create "$LABEL" --repo "$REPOSITORY" --color 554400 \
               --description "Conflicts, behind while armed, a failing armed check, or a draft with no blocker"
           fi
       - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11
@@ -284,7 +284,7 @@ jobs:
           REPOSITORY: ${{ github.repository }}
         run: |
           if ! gh api "repos/$REPOSITORY/labels/starved-pool" --silent 2>/dev/null; then
-            gh label create starved-pool --repo "$REPOSITORY" --color d93f0b \
+            gh label create starved-pool --repo "$REPOSITORY" --color 553399 \
               --description "Every queued run, none in progress: the runner pool is starved"
           fi
       # The newest hundred runs, one page and no --paginate: runs answer newest first, so a queued

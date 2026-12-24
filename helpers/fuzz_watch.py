@@ -35,7 +35,7 @@ import sys
 
 WATCHED = ('fuzz.yml',)
 LABEL = 'fuzz-red'
-LABEL_COLOR = 'b60205'
+LABEL_COLOR = '9900ee'
 LABEL_DESCRIPTION = 'A weekly fuzz run is red (helpers/fuzz_watch.py)'
 MARKER = '<!-- fuzz-watch -->'
 TITLE = 'A weekly fuzz run is red'
