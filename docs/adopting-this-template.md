@@ -127,9 +127,9 @@ asks crates.io and reports a disagreement as a question, and a person settles it
 A crate row for a partsfoundry repository adds the package name to `helpers/own-crates.txt` in the
 same change. The selftest of `helpers/architect-label-rules.py` fails while the name is missing.
 
-`script/settings-census` lists each organization's repositories and fails for every public one the
-table lacks. It never names a private repository, because this file is public; it counts them and says
-how many it skipped.
+`script/settings-census` lists each organization's repositories that are not archived and fails for
+every public one the table lacks. It never names a private repository, because this file is public; it
+counts them and says how many it skipped. A repository's row leaves when it is archived.
 
 ### The homepage rule
 
