@@ -32,7 +32,7 @@ on:
     outputs:
       verdict:
         description: classify's verdict (arm, review or leave).
-        value: ${{ jobs.judge.outputs.verdict }}
+        value: broken
       action:
         description: decide's action (arm, review, disarm or none).
         value: ${{ jobs.judge.outputs.action }}
