@@ -5,7 +5,7 @@
 - The required-check names above describe what GitHub shows for cross-repository reusable workflow
   calls. The canary repository's runs are the evidence; if GitHub names the checks
   differently, this section and the ruleset in the settings file are both wrong until they match.
-- The coverage floor here is 85, matching nife's current floor.
+- The coverage floor here is 85, the same as nife's current floor.
 - The semver baseline is the newest `v<x>.<y>.<z>` tag before the commit, pre-release tags
   included (`helpers/semver_baseline.py`), so a crate not yet on crates.io has one; a package
   renamed since that tag is compared under its new name (`helpers/semver_renamed.py`). With no tag
