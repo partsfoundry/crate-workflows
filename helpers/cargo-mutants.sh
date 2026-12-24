@@ -39,11 +39,13 @@ set -eu
 # The share is an address-space limit (`prlimit --as`), set as cargo's runner for the host target,
 # so it binds each test binary that cargo test or nextest starts, and not rustc or a build script.
 # A crate whose tests need more than the share fails its unmutated baseline, which cargo-mutants
-# runs under the same limit first, so a share too small turns the run red and never reads as a
-# catch. MUTANTS_TEST_MEMORY_BYTES replaces the share; 0 turns the limit off. A runner the caller
-# already set for the host target in the environment is kept, without a limit. When the unmutated
-# baseline fails and each test process was limited to the share the script set (`cargo mutants`
-# exits 4), the script prints that MUTANTS_TEST_MEMORY_BYTES raises the limit, and 0 turns it off.
+# runs under the same limit first, so a share well below the need turns the run red. A share the
+# tests only just fit can pass the baseline and then fail a mutant's run, which reads as a catch:
+# leave a wide margin, or turn the limit off. MUTANTS_TEST_MEMORY_BYTES replaces the share; 0 turns
+# the limit off. A runner the caller already set for the host target in the environment is kept,
+# without a limit. When the unmutated baseline fails and each test process was limited to the share
+# the script set (`cargo mutants` exits 4), the script prints that MUTANTS_TEST_MEMORY_BYTES raises
+# the limit, and 0 turns it off.
 jobs=1
 previous=
 for argument in "$@"; do
@@ -92,6 +94,6 @@ while kill -0 "$child" 2>/dev/null; do
 	wait "$child" || rc=$?
 done
 if [ "$rc" -eq 4 ] && [ "$limit_applied" = yes ]; then
-	echo "cargo-mutants.sh: the unmutated baseline failed, and each test process was limited to $((share / 1048576)) MiB of address space; if a test ran out of memory or could not start a thread, raise the limit with MUTANTS_TEST_MEMORY_BYTES=<bytes>, or set it to 0 to turn the limit off" >&2
+	echo "cargo-mutants.sh: the unmutated baseline failed, and each test process was limited to $((share / 1048576)) MiB of address space; if a test ran out of memory or could not start a thread, raise the limit with MUTANTS_TEST_MEMORY_BYTES=<bytes>, well above what the tests need, since a limit they only just fit can count a mutant as caught, or set it to 0 to turn the limit off" >&2
 fi
 exit "$rc"
