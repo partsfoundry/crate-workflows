@@ -159,11 +159,12 @@ jobs:
       # install runs from the runner's temp directory so it uses the runner's default toolchain,
       # not a crate-pinned one; `cargo kani` itself runs in the crate and honors its
       # rust-toolchain.toml. The marketplace action is not used: it calls unpinned actions inside.
+      # The helper runs `cargo kani setup` and retries a transient failure of its bundle download.
       - name: Install Kani
         run: |
           cd "$RUNNER_TEMP"
           cargo install --locked kani-verifier --version "$(cat "$GITHUB_WORKSPACE/.crate-workflows/.kani-version")"
-          cargo kani setup
+          "$GITHUB_WORKSPACE/.crate-workflows/helpers/kani-setup-retry.sh"
       # One shard goes through the helper too, so a `.github/kani-harness-apart` list proves its
       # harnesses alone there; with no list the helper runs plain `cargo kani`. More shards, and
       # each runs its part of Kani's own list.
@@ -299,7 +300,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           cargo install --locked kani-verifier --version "$(cat "$GITHUB_WORKSPACE/.crate-workflows/.kani-version")"
-          cargo kani setup
+          "$GITHUB_WORKSPACE/.crate-workflows/helpers/kani-setup-retry.sh"
       # Truth: each patch in this shard turns exactly its own harness red. A survivor, a stale
       # patch, or an unparseable verdict fails the shard. Round-robin spreads the harnesses of one
       # file, which are often slow together, over every shard.
