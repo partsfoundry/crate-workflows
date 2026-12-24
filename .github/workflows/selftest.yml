@@ -72,29 +72,7 @@ jobs:
   # visibility, so the job installs the toolchain and builds fixtures/name-census with every
   # feature. Without --require-live the helper's own cases would prove only the walk.
   census:
-    name: selftest (census reads the crate)
-    needs: lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - name: clock
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: rustup toolchain install nightly --profile minimal
-      - run: python3 helpers/name_census_json.py --selftest --require-live
-      - name: budget
-        if: always()
-        run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
-
-  # The release path's own refusal, on a real rustdoc artifact. The fixture crate is fully
-  # ratified, so the gate passes it; one block removed from one file must turn the same command
-  # red with exit 1 and name that one name, and restoring the block must make it green again.
-  release-names:
-    name: selftest (a publish refuses an unratified name)
+    name: selftest (census reads the crate, and a publish refuses an unratified name)
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -107,6 +85,10 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install nightly --profile minimal
+      - run: python3 helpers/name_census_json.py --selftest --require-live
+      # The release path's own refusal, on a real rustdoc artifact. The fixture crate is fully
+      # ratified, so the gate passes it; one block removed from one file must turn the same command
+      # red with exit 1 and name that one name, and restoring the block must make it green again.
       - name: the gate passes a fully ratified crate and refuses exactly one missing block
         run: |
           set -e
@@ -346,7 +328,7 @@ jobs:
   # pre-release head does not fire on a break its stable base carries. label.yml needs a pull
   # request event to run, so the rule's helper is what this job drives.
   semver-rule:
-    name: selftest (semver rule)
+    name: selftest (semver rule, and cargo-deny allows only organization git sources)
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -358,8 +340,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
-          tool: cargo-semver-checks
+          tool: cargo-semver-checks,cargo-deny@0.20.2
       - run: helpers/semver-rule.sh --selftest
+      # The supply-chain policy allows a git dependency on the organization, pinned by `rev`, and refuses
+      # one anywhere else. The script runs cargo-deny on three throwaway crates, with the template's
+      # pinned version, against both copies of deny.toml.
+      - run: helpers/deny-sources-selftest.sh
       - name: budget
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
@@ -391,7 +377,7 @@ jobs:
   # same script the workflow runs, with the real cargo-fuzz, and the job passes only when the
   # script is red and left a crashing input behind.
   fuzz-crash:
-    name: selftest (fuzz fails on a seeded crash)
+    name: selftest (fuzz fails on a seeded crash, and refuses a crate with unsafe code)
     needs: lint
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -401,6 +387,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      # A reusable workflow's failure cannot be inverted by its caller, so the refusal is proved by the
+      # script the workflow runs, on a crate that holds an unsafe block.
+      - run: |
+          if helpers/fuzz-weekly.sh fixtures/unsafe-scan/unsafe-block/Cargo.toml 20 20; then
+            echo "the fuzz script passed on a crate with unsafe code; the gate is broken"
+            exit 1
+          fi
+          echo "==> the fuzz script refused a crate with unsafe code"
       - run: rustup toolchain install nightly --profile minimal
       - run: cargo install --locked cargo-fuzz --version 0.13.2
       - run: |
@@ -413,45 +407,6 @@ jobs:
             exit 1
           fi
           echo "==> the fuzz script was red on a seeded crash and kept the input"
-
-  # A reusable workflow's failure cannot be inverted by its caller, so the refusal is proved by the
-  # script the workflow runs, on a crate that holds an unsafe block.
-  fuzz-unsafe:
-    name: selftest (fuzz refuses a crate with unsafe code)
-    needs: lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - run: |
-          if helpers/fuzz-weekly.sh fixtures/unsafe-scan/unsafe-block/Cargo.toml 20 20; then
-            echo "the fuzz script passed on a crate with unsafe code; the gate is broken"
-            exit 1
-          fi
-          echo "==> the fuzz script refused a crate with unsafe code"
-
-  # The supply-chain policy allows a git dependency on the organization, pinned by `rev`, and refuses
-  # one anywhere else. The script runs cargo-deny on three throwaway crates, with the template's
-  # pinned version, against both copies of deny.toml.
-  deny-sources:
-    name: selftest (cargo-deny allows only organization git sources)
-    needs: lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
-        with:
-          tool: cargo-deny@0.20.2
-      - run: helpers/deny-sources-selftest.sh
 
   # The release workflow is not called here: sample/ carries publish = false, on purpose, because a
   # fixture crate must never reach crates.io. Its gate and dry-run publish are exercised in a
@@ -566,7 +521,10 @@ jobs:
 
   release:
     name: selftest (release gate refuses a red commit)
-    needs: lint
+    needs: [lint, arm-ours, arm-person, arm-dependabot, arm-fold, arm-fold-archive, stale-dry-run]
+    # A failed call must not skip this required job, which GitHub would count as passed. It leaves
+    # its output empty, and the step that reads the output fails.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -623,6 +581,29 @@ jobs:
           cat err
           grep -q 'no green full mutation run at this commit' err || { echo "refused, but not for the reason under test"; exit 1; }
           echo "==> the mutation gate refused a commit with no green run"
+      # What the arm dry runs decided. A step here and not a job: seconds of work need no runner of
+      # their own.
+      - env:
+          OURS: ${{ needs.arm-ours.outputs.verdict }} ${{ needs.arm-ours.outputs.action }}
+          PERSON: ${{ needs.arm-person.outputs.verdict }} ${{ needs.arm-person.outputs.action }}
+          DEPENDABOT: ${{ needs.arm-dependabot.outputs.verdict }} ${{ needs.arm-dependabot.outputs.action }}
+          FOLD: ${{ needs.arm-fold.outputs.verdict }} ${{ needs.arm-fold.outputs.action }}
+          FOLD_ARCHIVE: ${{ needs.arm-fold-archive.outputs.verdict }} ${{ needs.arm-fold-archive.outputs.action }}
+        run: |
+          echo "our app's pull request: $OURS; a person's: $PERSON; a Dependabot bump: $DEPENDABOT; a fold: $FOLD; a fold that archives: $FOLD_ARCHIVE"
+          [ "$OURS" = "arm arm" ] || { echo "our app's pull request should be armed: arm arm"; exit 1; }
+          [ "$PERSON" = "leave none" ] || { echo "a person's pull request should be left: leave none"; exit 1; }
+          [ "$DEPENDABOT" = "review review" ] || { echo "a Dependabot bump of another's code should go to review: review review"; exit 1; }
+          [ "$FOLD" = "arm arm" ] || { echo "our app's fold that deletes fragments should be armed: arm arm"; exit 1; }
+          [ "$FOLD_ARCHIVE" = "arm arm" ] || { echo "our app's fold that archives should be armed: arm arm"; exit 1; }
+          echo "==> the arm workflow judged and decided all five"
+      # What the stale dry run listed.
+      - env:
+          LABELS: ${{ needs.stale-dry-run.outputs.exempt-labels }}
+        run: |
+          echo "exempt labels: $LABELS"
+          [ "$LABELS" = "needs-architect,needs-bench,bump-blocked,held" ] || { echo "expected needs-architect,needs-bench,bump-blocked,held"; exit 1; }
+          echo "==> the stale workflow listed its own exempt label, then the caller's"
 
   # The arm workflow, live and dry: #202 is our app's weekly changelog pull request (arm), #206
   # is a person's (nothing), and #166 is a Dependabot bump (review). #421 is a fold that deletes
@@ -690,28 +671,6 @@ jobs:
         changelog.d/+*.md
       dry-run: true
       pull-request: 370
-  arm-verdicts:
-    name: selftest (arm, what the dry runs decided)
-    needs: [arm-ours, arm-person, arm-dependabot, arm-fold, arm-fold-archive]
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - env:
-          OURS: ${{ needs.arm-ours.outputs.verdict }} ${{ needs.arm-ours.outputs.action }}
-          PERSON: ${{ needs.arm-person.outputs.verdict }} ${{ needs.arm-person.outputs.action }}
-          DEPENDABOT: ${{ needs.arm-dependabot.outputs.verdict }} ${{ needs.arm-dependabot.outputs.action }}
-          FOLD: ${{ needs.arm-fold.outputs.verdict }} ${{ needs.arm-fold.outputs.action }}
-          FOLD_ARCHIVE: ${{ needs.arm-fold-archive.outputs.verdict }} ${{ needs.arm-fold-archive.outputs.action }}
-        run: |
-          echo "our app's pull request: $OURS; a person's: $PERSON; a Dependabot bump: $DEPENDABOT; a fold: $FOLD; a fold that archives: $FOLD_ARCHIVE"
-          [ "$OURS" = "arm arm" ] || { echo "our app's pull request should be armed: arm arm"; exit 1; }
-          [ "$PERSON" = "leave none" ] || { echo "a person's pull request should be left: leave none"; exit 1; }
-          [ "$DEPENDABOT" = "review review" ] || { echo "a Dependabot bump of another's code should go to review: review review"; exit 1; }
-          [ "$FOLD" = "arm arm" ] || { echo "our app's fold that deletes fragments should be armed: arm arm"; exit 1; }
-          [ "$FOLD_ARCHIVE" = "arm arm" ] || { echo "our app's fold that archives should be armed: arm arm"; exit 1; }
-          echo "==> the arm workflow judged and decided all five"
-
   # The stale pull requests workflow, dry: it reads this repository's open pull requests, changes
   # none, and reports the exempt labels it used. The caller's list splits on a comma and a newline.
   stale-dry-run:
@@ -728,20 +687,6 @@ jobs:
       exempt-labels: |
         needs-bench, bump-blocked
         held
-  stale-exempt-labels:
-    name: selftest (stale pull requests, the exempt labels)
-    needs: stale-dry-run
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - env:
-          LABELS: ${{ needs.stale-dry-run.outputs.exempt-labels }}
-        run: |
-          echo "exempt labels: $LABELS"
-          [ "$LABELS" = "needs-architect,needs-bench,bump-blocked,held" ] || { echo "expected needs-architect,needs-bench,bump-blocked,held"; exit 1; }
-          echo "==> the stale workflow listed its own exempt label, then the caller's"
-
   # The recut plan, live and read-only: it reads this repository's own open pull requests, prints
   # what it would dispatch for each armed app pull request that is behind main, and dispatches
   # nothing. No pull request is armed or changed.
