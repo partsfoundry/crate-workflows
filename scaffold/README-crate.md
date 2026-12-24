@@ -43,7 +43,9 @@ kani-verifier --version <the version in the template's .kani-version>`, then `ca
 The setup step downloads a model checker, so say that it needs network access.
 
 Then say how long `cargo kani` takes and its peak memory, as you measured them (`/usr/bin/time -v
-cargo kani`), and how to run one harness: `cargo kani --harness <module>::<name> --exact`, with the
+cargo kani`, from Ubuntu's `time` package; name it in the README with its install command,
+`sudo apt-get update && sudo apt-get install time`), and how to run one harness:
+`cargo kani --harness <module>::<name> --exact`, with the
 full path, since `--exact` refuses a bare name. If the crate's `proofs.yml` passes `kani-args`
 (for example `--jobs 2 --output-format=terse`), give those flags and why.
 
