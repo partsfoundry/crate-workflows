@@ -46,7 +46,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from job_budget import jobs_of  # noqa: E402
+from job_budget import jobs_of, steps_of  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORKFLOW = '.github/workflows/selftest.yml'
@@ -82,6 +82,24 @@ REQUIRED_CONTEXTS = (
     'selftest (mutation plan reads earlier runs)',
     'selftest (loom fails on a broken ordering and on a model that checks nothing)',
     'selftest (proofs, a crate that uses loom) / loom',
+)
+
+
+# `release` judges a cancelled merge group too, and runs on a push only when everything is selected.
+RELEASE_IF = ("    if: ${{ (github.event_name == 'merge_group' || !cancelled()) && "
+              "(github.event_name != 'push' || "
+              "contains(needs.lint.outputs.jobs, ',release,')) }}")
+# The lines of a step that must be in a job, and run whenever the job does.
+VERDICT_STEP = (
+    '          NEEDS: ${{ toJSON(needs) }}',
+    '        run: python3 helpers/selftest_jobs.py verdict',
+)
+# The one condition of the draft step is part of what it must hold.
+DRAFT_STEP = (
+    "        if: github.event_name == 'pull_request'",
+    '          PR_DRAFT: ${{ github.event.pull_request.draft }}',
+    '          PR_BODY: ${{ github.event.pull_request.body }}',
+    '        run: printf \'%s\' "$PR_BODY" | python3 helpers/draft_blocked_on.py --draft "$PR_DRAFT"',
 )
 
 
@@ -464,6 +482,17 @@ def verdict_problems():
     return problems
 
 
+def holds_step(body, wanted):
+    """Whether one step of a job has every `wanted` line, and no `if:` or `continue-on-error` that
+    is not among them."""
+    for step in steps_of(body) or []:
+        guards = [line for line in step
+                  if re.match(r'^      [- ] (if|continue-on-error):', line)]
+        if all(line in step for line in wanted) and all(line in wanted for line in guards):
+            return True
+    return False
+
+
 def structure_problems(tree, root=ROOT):
     """selftest.yml and selftest-not-selected.yml hold the shape that `select` relies on."""
     problems = []
@@ -480,6 +509,17 @@ def structure_problems(tree, root=ROOT):
             problems.append(f'{job} does not carry exactly the if: with its own id')
         if 'lint' not in needs_of(tree.jobs[job]):
             problems.append(f'{job} does not need lint, whose output its if: reads')
+    if conditions(tree.jobs['release']) != [RELEASE_IF]:
+        problems.append('release does not carry exactly its if:')
+    if not holds_step(tree.jobs['release'], VERDICT_STEP):
+        problems.append('release has no verdict step that always runs and reads NEEDS')
+    if not holds_step(tree.jobs['lint'], DRAFT_STEP):
+        problems.append('lint has no step that refuses a draft with no Blocked on: line')
+    for job, body in tree.jobs.items():
+        for line in (line for step in steps_of(body) or [] for line in step):
+            for named in re.findall(r"contains\(needs\.lint\.outputs\.jobs, ',([^']*),'\)", line):
+                if named not in tree.selectable:
+                    problems.append(f'a step of {job} waits for {named}, which is not a job')
     others = [job for job in tree.jobs if job != 'release' and not job.endswith(TWIN)]
     if sorted(needs_of(tree.jobs['release'])) != sorted(others):
         missing = sorted(set(others) ^ set(needs_of(tree.jobs['release'])))

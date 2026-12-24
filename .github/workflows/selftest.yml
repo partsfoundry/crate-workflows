@@ -6,6 +6,9 @@
 # - merge_group, schedule, workflow_dispatch: every job.
 # - pull_request: lint, release and what the diff touches; everything when a path cannot be placed.
 # - push to main: lint alone when a merge_group run passed at this commit, else everything.
+#
+# CodeQL runs on a pull request that selects a check call, on the weekly run and on a full push run,
+# never in a merge group. The Rust it scans is the fixtures, whose changes select the check calls.
 
 name: selftest
 
@@ -55,6 +58,14 @@ jobs:
         with:
           # The merge ref and both its parents, whose diff the selection reads.
           fetch-depth: 2
+      # The live call of this in check.yml runs only on a pull request, and most pull requests do
+      # not select it.
+      - name: a draft says what it is blocked on
+        if: github.event_name == 'pull_request'
+        env:
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s' "$PR_BODY" | python3 helpers/draft_blocked_on.py --draft "$PR_DRAFT"
       # script/lint's typos gate needs the tool; the same exact version check.yml installs.
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:

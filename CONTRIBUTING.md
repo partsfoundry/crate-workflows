@@ -7,7 +7,6 @@ workflow against `sample/` and come back green. A change that only edits YAML an
 green selftest is not done.
 
 A pull request runs the selftest jobs that its diff touches, and the merge queue runs all of them.
-To run all of them on a branch, use `gh workflow run selftest.yml --ref <branch>`.
 
 A job can fail for a reason outside this repository, such as an outage. On a pull request, the way
 out is to re-run the failed jobs. In the merge queue, the failure removes the pull request, so the
