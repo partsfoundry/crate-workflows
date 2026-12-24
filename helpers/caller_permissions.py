@@ -15,9 +15,10 @@ level. A caller that grants `contents: read` where the workflow asks `contents: 
 finding, and so is one that names the permission nowhere.
 
 A job that takes the caller's token as granted names no permission, so the workflow cannot say what
-it needs: INHERITED does. A caller that grants less than that does not fail; the job's write is
-refused and ends in a warning nobody reads. The cases are the issue jobs of weekly.yml and
-mutation.yml, and the jobs of hold.yml and label.yml that rerun a hold check.
+it needs: INHERITED does. A caller that grants less than that does not fail at startup; the job's
+write is refused, and most of these writes end in a warning nobody reads. The cases are the issue
+jobs of weekly.yml and mutation.yml, the job of hold.yml that reruns a hold check, and the job of
+label.yml that writes the pull request's labels and reruns a hold check.
 
 The scaffold callers are the source a crate repository copies, so they are checked here by
 default. A crate repository can run the same command against its own `.github/workflows`.
@@ -37,7 +38,7 @@ CHECKED = ('release.yml', 'weekly.yml', 'mutation.yml', 'hold.yml', 'label.yml')
 # grant (helpers/workflow_shape.py, INHERITS_CALLER, lists those jobs).
 INHERITED = {
     'hold.yml': {'actions': 'write'},
-    'label.yml': {'actions': 'write'},
+    'label.yml': {'actions': 'write', 'pull-requests': 'write'},
     'mutation.yml': {'issues': 'write'},
     'weekly.yml': {'issues': 'write'},
 }
@@ -270,6 +271,25 @@ def selftest():
         expect('one of two weekly callers grants no issues: write', len(got), 1)
         expect('the finding names the job and the permission',
                bool(got) and "'second'" in got[0] and 'issues: nothing' in got[0], True)
+
+        # The label job writes labels and reruns hold checks with the caller's inherited token.
+        label_uses = 'partsfoundry/crate-workflows/.github/workflows/label.yml@' + '0' * 40
+        label_good = ('name: label\non:\n  pull_request:\npermissions:\n  contents: read\n'
+                      '  pull-requests: write\n  actions: write\njobs:\n  label:\n    uses: '
+                      + label_uses + '\n')
+        label_bad = label_good.replace('  pull-requests: write\n', '')
+        label_callers = root / 'label-callers'
+        label_callers.mkdir()
+        write(label_callers, 'good.yml', label_good)
+        write(label_callers, 'bad.yml', label_bad)
+        write(wf, 'label.yml', 'on:\n  workflow_call:\njobs:\n  label:\n    runs-on: x\n')
+        label_found = check((str(label_callers),), wf)
+        expect('a label caller that grants pull-requests: write passes',
+               [f for f in label_found if 'good.yml' in f], [])
+        got = [f for f in label_found if 'bad.yml' in f]
+        expect('a label caller that omits pull-requests: write fails', len(got), 1)
+        expect('the label finding names the job and the permission',
+               bool(got) and "the 'label' job grants pull-requests: nothing" in got[0], True)
 
     print('caller_permissions selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
