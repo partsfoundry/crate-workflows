@@ -27,6 +27,7 @@
     "display-terminal": "nife's display terminal: a terminal drawn on a screen, full screen or in a window, built on libghostty-vt.",
     "ext4": "An ext4 file server, its rsext4 adapter, and the host tool that writes a volume through it, with an oracle that judges the server against debugfs and e2fsck.",
     "fuzz-host": "Tooling for the continuous fuzz host",
+    "glyph_atlas": "DejaVu Sans Mono at a 14x26 cell as four coverage tables, with the cell geometry and an integer linear-light color blend, no_std and with no dependencies",
     "nife": "A capability microkernel in Rust for aarch64, riscv64 and x86_64, with machine-checked proofs of the capability core. Built from the first instruction; benchmarked against Linux, macOS, and seL4.",
     "nifeos.org": "The website at nifeos.org, built from the design record.",
     "record": "The design record of nife: its decisions, roadmap, tenets and notes, with their history."
@@ -44,6 +45,7 @@
     "extensible_host_controller_interface": ["driver", "embedded", "usb", "usb-host", "xhci"],
     "file_allocation_table": ["filesystem"],
     "generational_table": ["data-structures"],
+    "glyph_atlas": ["font", "framebuffer", "terminal"],
     "non_volatile_memory_express": ["nvme"],
     "rsext4": ["filesystem"]
   },
@@ -293,6 +295,7 @@
     "partsfoundry/file_allocation_table": "published-crate",
     "partsfoundry/generational_table": "published-crate",
     "partsfoundry/globally_unique_id_partition_table": "unpublished-crate",
+    "partsfoundry/glyph_atlas": "unpublished-crate",
     "partsfoundry/intrusive_queue": "unpublished-crate",
     "partsfoundry/jh7110_audio_output": "unpublished-crate",
     "partsfoundry/jh7110_clock_and_reset": "published-crate",
