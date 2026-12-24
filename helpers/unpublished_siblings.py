@@ -1,23 +1,34 @@
 #!/usr/bin/env python3
 """The release rehearsal's stand-in for a sibling dependency that crates.io does not have yet.
 
-    python3 helpers/unpublished_siblings.py patch MANIFEST OWNER_URL OUT.toml
+    python3 helpers/unpublished_siblings.py patch MANIFEST OUT.toml
     python3 helpers/unpublished_siblings.py --selftest
 
-A crate may depend on a crate of its own organization that has no release yet, written as
-`name = { version = "0.1.0", git = "OWNER_URL/name", rev = "..." }`. `cargo package` keeps only the
-version in the packaged manifest and then resolves that manifest against crates.io, so the rehearsal
-of such a crate fails on `no matching package named ...` before it can check anything of its own.
+A crate may depend on a crate of nifeos or partsfoundry that has no release yet, written as
+`name = { version = "0.1.0", git = "https://github.com/partsfoundry/name", rev = "..." }`.
+`cargo package` keeps only the version in the packaged manifest and then resolves that manifest
+against crates.io, so the rehearsal of such a crate fails on `no matching package named ...` before
+it can check anything of its own.
 
 `patch` writes OUT.toml, a cargo configuration file with one `[patch.crates-io]` entry for each
 direct dependency (of any kind) that
 
-- comes from a git repository under OWNER_URL (the calling repository's organization, written
-  `https://github.com/OWNER` and compared with the dependency's URL exactly, case included, so a
-  third party's git dependency is never stood in for; one from another owner is named in a notice
-  and left alone),
+- comes from a git repository directly under one of SIBLING_OWNERS, the two organizations whose
+  crates are siblings of each other (the owner part of the dependency's URL is compared whole and
+  exactly, case included, so a third party's git dependency is never stood in for; one from another
+  owner is named in a notice and left alone),
 - has a version requirement (one with none is not packaged as a git source at all), and
 - names a package crates.io does not have at all (404).
+
+The set is this file's and nobody passes it: the calling workflow, its inputs and the owner of the
+calling repository do not change it. A crate in a third organization is judged by the same two
+owners, so its own organization's crates are not stood in for.
+
+Names here (`SIBLING_OWNERS`, `REPOSITORY`, `owner_of`) are provisional.
+
+`patch` refuses a MANIFEST that may be published (no `publish = false`): such a crate rehearses with
+`cargo publish --dry-run`, unpatched, and fails on an unpublished dependency as its real publish
+would.
 
 Each entry points at the git repository and the exact commit `cargo metadata` resolved, so the
 rehearsal builds what the manifest already builds. The step passes OUT.toml to `cargo package
@@ -43,6 +54,7 @@ hide a missing release or stand in for one that exists.
 import http.client
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -51,6 +63,12 @@ import urllib.request
 
 API = 'https://crates.io/api/v1/crates/'
 AGENT = 'crate-workflows release rehearsal (https://github.com/partsfoundry/crate-workflows)'
+
+# The organizations whose crates count as siblings. A trust boundary: a crate of either one may be
+# built from its git commit in place of a release. A set, so membership is equality with one entry.
+SIBLING_OWNERS = frozenset({'https://github.com/nifeos', 'https://github.com/partsfoundry'})
+# One repository name: no escape, no empty name and, with the check in owner_of, no dot segment.
+REPOSITORY = re.compile(r'[A-Za-z0-9_.-]+')
 
 
 def crate_exists(name, attempts=3, pause_seconds=5, opener=urllib.request.urlopen):
@@ -92,8 +110,14 @@ def git_url(source):
     return rest.partition('?')[0], commit
 
 
-def plan(meta, manifest, owner_url, lookup=crate_exists, skipped=None):
-    """{package name: (url, commit)} for each direct git dependency under owner_url that is absent.
+def owner_of(url):
+    """The owner part of `OWNER/NAME`, or '' when NAME is not one plain repository name."""
+    owner, _, name = url.rpartition('/')
+    return owner if REPOSITORY.fullmatch(name) and name not in ('.', '..') else ''
+
+
+def plan(meta, manifest, owners=SIBLING_OWNERS, lookup=crate_exists, skipped=None):
+    """{package name: (url, commit)} for each direct git dependency of `owners` that is absent.
 
     The commit is the one this crate's own dependency resolved to (its node in cargo's resolve), so
     a sibling that another dependency pins at a different commit does not confuse it. A dependency
@@ -105,7 +129,9 @@ def plan(meta, manifest, owner_url, lookup=crate_exists, skipped=None):
     root = next((p for p in meta['packages'] if os.path.realpath(p['manifest_path']) == here), None)
     if root is None:
         raise RuntimeError(f'{manifest} is not a package (a virtual workspace root names none)')
-    prefix = owner_url.rstrip('/') + '/'
+    if root.get('publish') != []:
+        raise RuntimeError(f'{root["name"]} may be published, so nothing stands in for its '
+                           'dependencies: publish them first')
     by_id = {p['id']: p for p in meta['packages']}
     node = next((n for n in (meta.get('resolve') or {}).get('nodes', []) if n['id'] == root['id']),
                 None)
@@ -120,7 +146,7 @@ def plan(meta, manifest, owner_url, lookup=crate_exists, skipped=None):
             continue
         url, _ = git_url(source)
         name = dep['name']
-        if not url.startswith(prefix):
+        if owner_of(url) not in owners:
             if skipped is not None:
                 skipped.append(f'{name} ({url})')
             continue
@@ -186,6 +212,31 @@ def selftest():
            '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'empty')
         return commit(path, 'crate')
 
+    for label, url, want in [
+            ('nifeos', 'https://github.com/nifeos/x', True),
+            ('partsfoundry', 'https://github.com/partsfoundry/x', True),
+            ('a .git suffix', 'https://github.com/nifeos/x.git', True),
+            ('an owner that a sibling owner prefixes', 'https://github.com/nifeos-fork/x', False),
+            ('an owner that ends in a sibling owner', 'https://github.com/not-nifeos/x', False),
+            ('part of a sibling owner', 'https://github.com/nife/x', False),
+            ('a sibling owner on another host', 'https://example.invalid/nifeos/x', False),
+            ('a host that the sibling host prefixes', 'https://github.com.example.invalid/nifeos/x',
+             False),
+            ('a sibling owner inside a path', 'https://example.invalid/https://github.com/nifeos/x',
+             False),
+            ('a sibling owner as a user name', 'https://github.com%2Fnifeos@example.invalid/x', False),
+            ('a dot segment', 'https://github.com/nifeos/../other/x', False),
+            ('a bare dot segment', 'https://github.com/nifeos/..', False),
+            ('an escaped slash', 'https://github.com/nifeos/..%2Fother%2Fx', False),
+            ('a path below a repository', 'https://github.com/nifeos/x/y', False),
+            ('no repository', 'https://github.com/nifeos/', False),
+            ('another scheme', 'http://github.com/nifeos/x', False),
+            ('another case', 'https://github.com/NifeOS/x', False),
+            ('a third owner', 'https://github.com/other/x', False)]:
+        check(f'the owner set, {label}', owner_of(url) in SIBLING_OWNERS, want)
+    check('the owner set names two organizations', sorted(SIBLING_OWNERS),
+          ['https://github.com/nifeos', 'https://github.com/partsfoundry'])
+
     def org_url(path):
         return f'file://{path}'
 
@@ -226,7 +277,9 @@ def selftest():
         return 1
     with tempfile.TemporaryDirectory() as d:
         org = os.path.join(d, 'org')
-        other = os.path.join(d, 'other')
+        # The second organization of the set, and an owner outside it whose name the first prefixes.
+        second = os.path.join(d, 'second')
+        other = os.path.join(d, 'org-other')
         sibling_rev = git_crate(os.path.join(org, 'sibling'), 'sibling', '0.2.0')
         # A second commit of the sibling, which another dependency pins: the graph then holds the
         # sibling at two commits, and only the crate's own one may be chosen.
@@ -239,16 +292,19 @@ def selftest():
         git_crate(os.path.join(org, 'unversioned'), 'unversioned', '0.1.0')
         tester_rev = git_crate(os.path.join(org, 'tester'), 'tester', '0.4.0')
         optional_rev = git_crate(os.path.join(org, 'optional_sibling'), 'optional_sibling', '0.5.0')
+        second_rev = git_crate(os.path.join(second, 'second_sibling'), 'second_sibling', '0.6.0')
         git_crate(os.path.join(other, 'stranger'), 'stranger', '0.1.0')
         crate = os.path.join(d, 'crate')
         os.makedirs(os.path.join(crate, 'src'))
         owner = f'file://{org}'
+        owners = frozenset({owner, f'file://{second}'})
         with open(os.path.join(crate, 'Cargo.toml'), 'w') as f:
             f.write('[package]\nname = "crate_under_test"\nversion = "0.1.0"\nedition = "2021"\n'
-                    'license = "MIT"\ndescription = "fixture"\n\n[dependencies]\n'
+                    'license = "MIT"\ndescription = "fixture"\npublish = false\n\n[dependencies]\n'
                     f'sibling = {{ version = "0.2.0", git = "{owner}/sibling", rev = "{sibling_rev}" }}\n'
                     f'middle = {{ version = "0.3.0", git = "{owner}/middle" }}\n'
                     f'published_sibling = {{ version = "1.0.0", git = "{owner}/published_sibling" }}\n'
+                    f'second_sibling = {{ version = "0.6.0", git = "file://{second}/second_sibling" }}\n'
                     f'stranger = {{ version = "0.1.0", git = "file://{other}/stranger" }}\n'
                     f'optional_sibling = {{ version = "0.5.0", git = "{owner}/optional_sibling", '
                     'optional = true }\n'
@@ -265,7 +321,7 @@ def selftest():
             asked.append(name)
             return name == 'published_sibling'
         skipped = []
-        patches = plan(meta, manifest, owner, lookup=registry, skipped=skipped)
+        patches = plan(meta, manifest, owners, lookup=registry, skipped=skipped)
         middle_rev = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=os.path.join(org, 'middle'),
                                     check=True, capture_output=True, text=True).stdout.strip()
         check('the absent siblings are patched, each at the commit the crate itself resolved '
@@ -273,22 +329,25 @@ def selftest():
               'an optional one', patches, {'sibling': (f'{owner}/sibling', sibling_rev),
                         'optional_sibling': (f'{owner}/optional_sibling', optional_rev),
                         'middle': (f'{owner}/middle', middle_rev),
+                        'second_sibling': (f'file://{second}/second_sibling', second_rev),
                         'tester': (f'{owner}/tester', tester_rev)})
-        check('crates.io is asked once per versioned crate of the organization', sorted(asked),
-              ['middle', 'optional_sibling', 'published_sibling', 'sibling', 'tester'])
+        check('crates.io is asked once per versioned crate of the two organizations', sorted(asked),
+              ['middle', 'optional_sibling', 'published_sibling', 'second_sibling', 'sibling', 'tester'])
         check('a versioned git dependency of another owner is named', skipped,
               [f'stranger (file://{other}/stranger)'])
-        check('a trailing slash on the owner changes nothing',
-              plan(meta, manifest, owner + '/', lookup=registry), patches)
-        check('another owner patches nothing', plan(meta, manifest, f'file://{d}/elsewhere',
+        check('one owner alone patches none of the other', sorted(plan(
+            meta, manifest, frozenset({f'file://{second}'}), lookup=registry)), ['second_sibling'])
+        check('another owner patches nothing', plan(meta, manifest, frozenset({f'file://{d}/elsewhere'}),
                                                     lookup=registry), {})
+        check('by default the two organizations are the set, and no fixture is under them',
+              plan(meta, manifest, lookup=registry), {})
         check('the rendered file', render({'sibling': patches['sibling']}),
               f'[patch.crates-io]\nsibling = {{ git = "{owner}/sibling", rev = "{sibling_rev}" }}\n')
 
         def broken(_):
             raise OSError('timed out')
         try:
-            plan(meta, manifest, owner, lookup=broken)
+            plan(meta, manifest, owners, lookup=broken)
             check('a failed lookup is a failure', 'returned', 'raised')
         except OSError:
             pass
@@ -297,35 +356,54 @@ def selftest():
         # crate whose only dependency is the patched sibling, so no registry is reached.
         with open(manifest, 'w') as f:
             f.write('[package]\nname = "crate_under_test"\nversion = "0.1.0"\nedition = "2021"\n'
-                    'license = "MIT"\ndescription = "fixture"\n\n[dependencies]\n'
+                    'license = "MIT"\ndescription = "fixture"\npublish = false\n\n[dependencies]\n'
                     f'sibling = {{ version = "0.2.0", git = "{owner}/sibling", rev = "{sibling_rev}" }}\n')
         config = os.path.join(d, 'patch.toml')
         with open(config, 'w') as f:
-            f.write(render(plan(metadata(manifest), manifest, owner, lookup=lambda n: False)))
+            f.write(render(plan(metadata(manifest), manifest, owners, lookup=lambda n: False)))
 
         # The command itself: the file the step tests for exists only when there is a patch, and a
         # stale one from an earlier call never survives.
         out = os.path.join(d, 'out.toml')
 
-        def command(owner_url, lookup):
+        def command(owners, lookup, *extra):
             printed = io.StringIO()
-            with contextlib.redirect_stdout(printed):
-                code = main(['unpublished_siblings.py', 'patch', manifest, owner_url, out],
-                            lookup=lookup)
+            with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(printed):
+                code = main(['unpublished_siblings.py', 'patch', manifest, *extra, out],
+                            lookup=lookup, owners=owners)
             return code, printed.getvalue()
-        code, printed = command(owner, lambda n: False)
+        code, printed = command(owners, lambda n: False)
         with open(out) as f:
             written = f.read()
         check('an absent sibling writes the file and names it', (code, written, 'sibling is not on '
               'crates.io' in printed), (0, render({'sibling': (f'{owner}/sibling', sibling_rev)}),
                                         True))
-        code, printed = command(owner, lambda n: True)
+        code, printed = command(owners, lambda n: True)
         check('with nothing to patch the stale file is removed and none is written',
               (code, os.path.exists(out)), (0, False))
-        code, printed = command(owner.upper(), lambda n: False)
+        code, printed = command(frozenset({owner.upper()}), lambda n: False)
         check('an owner that differs only in case patches nothing and says so',
               (code, os.path.exists(out), 'differs from the owner only in case' in printed),
               (0, False, True))
+        code, printed = command(frozenset({f'file://{d}/elsewhere'}), lambda n: False)
+        check('an unrelated owner patches nothing, is named and gets no hint about case',
+              (code, os.path.exists(out), f'sibling ({owner}/sibling)' in printed,
+               'differs from the owner only in case' in printed), (0, False, True, False))
+        code, _ = command(owners, lambda n: False, owner)
+        check('a caller that names an owner is a usage error', (code, os.path.exists(out)), (2, False))
+
+        # A crate that may be published: refused, and the file of an earlier call is gone with it.
+        command(owners, lambda n: False)
+        with open(manifest) as f:
+            held = f.read()
+        for key in ('', 'publish = ["a-registry"]\n'):
+            with open(manifest, 'w') as f:
+                f.write(held.replace('publish = false\n', key))
+            code, printed = command(owners, lambda n: False)
+            check(f'a crate that may be published is refused ({key.strip() or "no publish key"})',
+                  (code, os.path.exists(out), 'may be published' in printed), (1, False, True))
+        with open(manifest, 'w') as f:
+            f.write(held)
         sh(crate, 'git', 'init', '-q')
         sh(crate, 'git', 'add', '-A')
         sh(crate, 'git', '-c', 'user.name=selftest', '-c', 'user.email=selftest@example.invalid',
@@ -352,29 +430,31 @@ def selftest():
     return 0 if ok else 1
 
 
-def main(argv, lookup=crate_exists):
+def main(argv, lookup=crate_exists, owners=SIBLING_OWNERS):
     if argv[1:] == ['--selftest']:
         return selftest()
-    if len(argv) != 5 or argv[1] != 'patch':
+    if len(argv) != 4 or argv[1] != 'patch':
         print(__doc__, file=sys.stderr)
         return 2
-    manifest, owner_url, out = argv[2], argv[3], argv[4]
+    manifest, out = argv[2], argv[3]
     skipped = []
+    if os.path.exists(out):
+        os.remove(out)
     try:
-        patches = plan(metadata(manifest), manifest, owner_url, lookup=lookup, skipped=skipped)
+        patches = plan(metadata(manifest), manifest, owners, lookup=lookup, skipped=skipped)
     except Exception as e:  # noqa: BLE001 (any failure to look is one failure to report)
         print(f'unpublished_siblings: {e}; not guessing', file=sys.stderr)
         return 1
+    named = ' and '.join(sorted(owners))
+    lowered = {owner.lower() for owner in owners}
     for entry in skipped:
         hint = ''
-        if entry.lower().partition('(')[2].startswith(owner_url.rstrip('/').lower() + '/'):
+        if owner_of(entry.partition('(')[2].rstrip(')')).lower() in lowered:
             hint = ' Its URL differs from the owner only in case; write the owner as GitHub does.'
-        print(f'::notice::{entry} is a git dependency from outside {owner_url}; the rehearsal leaves '
+        print(f'::notice::{entry} is a git dependency from outside {named}; the rehearsal leaves '
               f'it to crates.io.{hint}')
-    if os.path.exists(out):
-        os.remove(out)
     if not patches:
-        print('==> every git dependency of the organization is on crates.io, or there is none')
+        print('==> every git dependency of the two organizations is on crates.io, or there is none')
         return 0
     with open(out, 'w') as f:
         f.write(render(patches))

@@ -72,6 +72,11 @@ define `SMELTER_APP_ID` or `SMELTER_PRIVATE_KEY` at repository level: a secret o
 shadows the organization one silently. The release path is in
 [the release path](release-path.md).
 
+### A dependency that is not on crates.io yet
+
+A release rehearsal of a crate with `publish = false` does not stand in for an unpublished crate of
+`example`; [the known limitations](known-limitations.md) say which organizations it covers.
+
 ### The pin
 
 Each caller pins this template by a full 40-hex commit SHA with the release tag in a trailing
