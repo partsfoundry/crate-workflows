@@ -48,7 +48,7 @@ not be armed):
 `decide` (name provisional) turns a verdict into what the arm workflow does, in this order:
 - A head that is not the event's: nothing (the later push's run decides).
 - An author that is not Dependabot or one of our apps: nothing.
-- A push sent by anyone but the author: Dependabot's becomes a review, our app's is not ours.
+- A `--sender` that is not the author: Dependabot's becomes a review, our app's is not ours.
 - `arm` with the dependency-review label on: disarm when armed, otherwise nothing (the review arms
   it).
 - `arm`: arm. `review`: review (disarm, label, comment). Otherwise: disarm when armed.
@@ -61,8 +61,9 @@ carries `mergeQueueEntry { position state }`; a missing file means the caller as
 pull request is judged on `auto_merge` alone. `--event-head` and `--sender` are the event's
 `pull_request.head.sha` and `sender.login`; the workflow leaves both out on a dry run of another
 pull request. The workflow passes `--sender` on `synchronize`, where `sender.login` is whoever
-pushed, and on `reopened` unless the author is Dependabot, since our apps never reopen a pull
-request; it passes none on `opened`. Standard output is `action: <word>` (`arm`, `review`, `disarm`
+pushed, and on every other event but `opened` (`reopened` and `ready_for_review` in our callers)
+unless the author is Dependabot: our app's pull request is armed only when the app itself acted. It
+passes none on `opened`. Standard output is `action: <word>` (`arm`, `review`, `disarm`
 or `none`), then `reason: <text>`; with `--github-output PATH`, `action=<word>` and `reason=<text>`
 are also appended to PATH. The exit code is 0 whatever the action, 1 when the JSON file cannot be
 read or lacks a field or the reason would hold a newline, 2 for bad usage or an unreadable or
@@ -636,7 +637,8 @@ def decide(verdict, head, author, labels, armed, event_head='', sender='', queue
     why = ''
     if sender and sender != author:
         verdict = 'review' if author == DEPENDABOT else 'leave'
-        why = f'the push was sent by {sender}, not {author}'
+        event = 'push' if author == DEPENDABOT else 'event'  # Dependabot's sender is only ever a push's
+        why = f'the {event} was sent by {sender}, not {author}'
     if verdict == 'arm' and REVIEW_LABEL in labels:
         if holds:
             return 'disarm', why or (
@@ -1324,9 +1326,11 @@ def selftest():
         ("decide, a person's pull request", ('leave', H, 'calef', [], True, H, 'calef'), 'none',
          'calef is not a bot'),
         ('decide, Dependabot pushed by a person', ('arm', H, DEP, [], False, H, 'calef'), 'review',
-         f'sent by calef, not {DEP}'),
+         f'the push was sent by calef, not {DEP}'),
         ('decide, our app pushed by a person', ('arm', H, OURS, [], True, H, 'calef'), 'disarm',
-         'sent by calef'),
+         'the event was sent by calef'),
+        ('decide, our app marked ready by a person', ('arm', H, OURS, [], False, H, 'calef'), 'none',
+         'the event was sent by calef'),
         ('decide, the review label on', ('arm', H, DEP, [REVIEW_LABEL], False, H, DEP), 'none',
          'dependency-review is on'),
         ('decide, the review label on, armed', ('arm', H, DEP, [REVIEW_LABEL], True, H, DEP), 'disarm',

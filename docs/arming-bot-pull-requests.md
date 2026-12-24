@@ -2,9 +2,9 @@
 
 `arm.yml` (provisional name) arms a pull request that one of our bots opened when every change in
 it is ours, so that nobody merges it by hand. The caller runs it on `pull_request_target` each time
-a pull request opens, reopens or takes a push. A Dependabot run on `pull_request` gets a read-only
-token and no secret; `pull_request_target` gets both. The workflow never checks out the pull
-request. It reads it through the API with `helpers/bot_pull_request.py`, whose module
+a pull request opens, reopens, takes a push or is marked ready. A Dependabot run on `pull_request`
+gets a read-only token and no secret; `pull_request_target` gets both. The workflow never checks out
+the pull request. It reads it through the API with `helpers/bot_pull_request.py`, whose module
 documentation states the rules, and only the jobs that act hold the app's key.
 
 | the verdict | what the workflow does |
@@ -14,11 +14,12 @@ documentation states the rules, and only the jobs that act hold the app's key.
 | `leave` | disarms a pull request from Dependabot or our app, and leaves anyone else's alone |
 
 The required checks still gate the merge. A push sent by anyone but the pull request's own bot is
-never armed: Dependabot's becomes a review, and our app's is left. Our apps never reopen a pull
-request, so a reopen of theirs is not armed either. A pull request with `dependency-review`
-(provisional name) on is never armed here, and is disarmed at each push; the dependency review arms
-it again, or a person does. A run that fails or is cancelled disarms a pull request from Dependabot
-or our app.
+never armed: Dependabot's becomes a review, and our app's is left. A reopen, or a mark as ready, may
+follow a push that an earlier run declined. Our app's pull request is therefore armed on either only
+when the app itself did it, and Dependabot's is judged again by its signed commits. A pull request
+with `dependency-review` (provisional name) on is never armed here, and is disarmed at each push;
+the dependency review arms it again, or a person does. A run that fails or is cancelled disarms a
+pull request from Dependabot or our app.
 
 The `main` ruleset carries a merge queue, so a pull request that falls behind `main` while its
 checks run waits armed and joins the queue without an update: the queue builds each entry on the
@@ -67,12 +68,16 @@ list. A fold that reaches any other path is left for a person.
 - An arm outlives a push by anyone with write access. Between that push and the arm run that judges
   it, the pull request stays armed, and the required checks, which run again on every push, hold
   the merge.
+- A person who marks a bot's draft ready and arms it at once can find it disarmed: the run that the
+  mark starts judges it, and disarms what it does not arm. Arm it after that run ends.
 - When a run fails or is cancelled, it disarms a pull request from Dependabot or our app. If that
   disarm also fails (the app's secrets are missing), the pull request stays armed until the next
   push or a rerun judges it.
 - Our app's commits are unsigned, so `arm.yml` trusts our app's pull request only through the
-  sender of its last push. That holds because every app job force-pushes its branch from main. An
-  app job that pushes on top of a branch must sign its commits first.
+  sender of the event it judges. If the app reopened its pull request or marked it ready after a
+  person pushed to it, that act would count as the app's; no workflow here does either. The trust
+  holds because every app job force-pushes its branch from main. An app job that pushes on top of a
+  branch must sign its commits first.
 - Whether a pull request that our app armed merges on its own is not yet shown: the queue, not a
   branch update, now decides when it goes in, and the extra approval for unattributed changes still
   holds the merge. #238, this repository's v24 changelog pull request, was armed and fell behind
