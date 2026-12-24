@@ -22,8 +22,8 @@
 #
 # KANI_SETUP_RETRY_ATTEMPTS (default 4) bounds the attempts. KANI_SETUP_RETRY_BACKOFF_SECONDS
 # (default 5) is the first wait, tripled after each failure: 5, 15, 45. Each must be a whole number
-# with no leading zero, and the attempts at least 1. curl sets no limit of its own on a transfer that
-# stalls, so there the job's timeout is the bound.
+# with no leading zero, and the attempts from 1 to 999. curl sets no limit of its own on a transfer
+# that stalls, so there the job's timeout is the bound.
 #
 # helpers/kani-setup-retry-selftest.sh, run by script/lint, holds all of this against a stub cargo.
 #
@@ -34,10 +34,11 @@ set -eu
 attempts=${KANI_SETUP_RETRY_ATTEMPTS:-4}
 wait=${KANI_SETUP_RETRY_BACKOFF_SECONDS:-5}
 
-# A value the loop's comparison cannot read would be false every time, and the loop would never end.
+# A value the loop's comparison cannot read, or one with more than three digits that can exceed
+# the shell's integer type, would be false every time, and the loop would never end.
 case "$attempts" in
-0* | *[!0-9]*)
-    echo "kani-setup-retry: KANI_SETUP_RETRY_ATTEMPTS must be a whole number above zero, found '$attempts'" >&2
+0* | ????* | *[!0-9]*)
+    echo "kani-setup-retry: KANI_SETUP_RETRY_ATTEMPTS must be a whole number above zero with at most three digits, found '$attempts'" >&2
     exit 1
     ;;
 esac

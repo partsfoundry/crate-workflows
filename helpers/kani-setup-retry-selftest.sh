@@ -90,12 +90,16 @@ for real in 'bundle: curl: (22) The requested URL returned error: 404' \
     says "$real" 'not retrying'
 done
 
-for bad in 0 03 three -1; do
+for bad in 0 03 three -1 99999999999999999999 1000; do
     attempts=$bad
     run ok
     expect "attempts '$bad'" 1 0
     says "attempts '$bad'" KANI_SETUP_RETRY_ATTEMPTS
 done
+unset attempts
+attempts=999
+run ok
+expect "attempts '999'" 0 1
 unset attempts
 for bad in 1.5 08 -1; do
     backoff=$bad
