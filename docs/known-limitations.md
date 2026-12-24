@@ -60,7 +60,9 @@
 - `proofs.yml` retries only the Kani release bundle download of `cargo kani setup`
   (`helpers/kani-setup-retry.sh`). A failed `cargo install` of kani-verifier, or a failed download
   of the Rust toolchain that setup installs, still fails the job, and so does a bundle download that
-  fails four times.
+  fails four times. No gate checks the string the retry matches,
+  `Failed to download Kani release bundle`, so whoever merges a bump of `.kani-version` checks that
+  the new kani-verifier still prints it.
 - The fork pull request approval policy is organization state, and nothing here can set or read
   it. The org Actions endpoints answer 403 to a non-admin token; the fork-policy path answers
   Not Found (measured 2026-10-16). Set it once in the org's Actions settings. A public
