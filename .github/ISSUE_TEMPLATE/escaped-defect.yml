@@ -65,7 +65,7 @@ body:
     id: priority
     attributes:
       label: Priority
-      description: "At least the Severity; leave blank to take it."
+      description: "At least the Severity; leave blank to take it. A high Severity gives Urgent."
       options:
         - high
         - medium

@@ -16,7 +16,8 @@
   per-pull-request semver rule in the labeler is the one that holds a merge.
 - `check / standalone` skips `docs/stranger-test-runs/` in its vocabulary and spelling checks only.
   A report there that holds the word `daemon`, a relative link that does not resolve, or a line
-  that opens with an SPDX license marker still fails the job.
+  that opens with an SPDX marker for a license the crate's `license` field does not name still fails
+  the job.
 - `weekly / settings-drift` reads the rulesets and environments APIs, which need repository
   Administration read-only. The GITHUB_TOKEN cannot carry that scope: GitHub's parser refuses
   `administration` in any `permissions` block, at the workflow level as well as the job level

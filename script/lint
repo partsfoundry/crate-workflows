@@ -514,7 +514,8 @@ echo "==> workflow shape and budgets"
 # A caller grants every permission its called workflow names. The release gate dispatches
 # mutation.yml and waits for it, so a release caller without actions: write fails at the first
 # release it cuts, in every caller at once; the check reads the workflow, so a new permission
-# there needs no second list.
+# there needs no second list. The issue jobs of weekly.yml and mutation.yml inherit the caller's
+# token, so what they need is stated in the helper.
 "$py" helpers/caller_permissions.py
 grep -qF 'helpers/stale_pull_requests.py stalled' .github/workflows/stale-pull-requests.yml ||
 	fail "stale-pull-requests.yml does not ask helpers/stale_pull_requests.py which pull requests gain or lose stalled"

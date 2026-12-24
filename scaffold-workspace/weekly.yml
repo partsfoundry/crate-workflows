@@ -7,12 +7,20 @@ permissions:
   contents: read
 jobs:
   weekly-first_crate:
+    # issues: write lets the weekly-issue and compared-crates jobs open, update and close this
+    # crate's issues; without it the run still runs and the filing ends in a warning.
+    permissions:
+      contents: read
+      issues: write
     uses: partsfoundry/crate-workflows/.github/workflows/weekly.yml@PINS@
     with:
       manifest-path: first_crate/Cargo.toml
     secrets:
       SETTINGS_TOKEN: ${{ secrets.SETTINGS_TOKEN }}
   weekly-second_crate:
+    permissions:
+      contents: read
+      issues: write
     uses: partsfoundry/crate-workflows/.github/workflows/weekly.yml@PINS@
     with:
       manifest-path: second_crate/Cargo.toml
