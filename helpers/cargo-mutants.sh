@@ -41,7 +41,9 @@ set -eu
 # A crate whose tests need more than the share fails its unmutated baseline, which cargo-mutants
 # runs under the same limit first, so a share too small turns the run red and never reads as a
 # catch. MUTANTS_TEST_MEMORY_BYTES replaces the share; 0 turns the limit off. A runner the caller
-# already set for the host target in the environment is kept, without a limit.
+# already set for the host target in the environment is kept, without a limit. When the unmutated
+# baseline fails and each test process was limited to the share the script set (`cargo mutants`
+# exits 4), the script prints that MUTANTS_TEST_MEMORY_BYTES raises the limit, and 0 turns it off.
 jobs=1
 previous=
 for argument in "$@"; do
@@ -61,17 +63,35 @@ if [ -z "$share" ] && [ -r /proc/meminfo ]; then
 fi
 host=$(rustc -vV | sed -n 's/^host: //p' | tr 'a-z-' 'A-Z_')
 runner_variable="CARGO_TARGET_${host}_RUNNER"
+limit_applied=no
 if [ -n "$share" ] && [ "$share" != 0 ] && command -v prlimit >/dev/null &&
 	[ -z "$(printenv "$runner_variable" || true)" ]; then
 	echo "==> each test process is limited to $((share / 1048576)) MiB of address space ($runner_variable)" >&2
 	export "$runner_variable=prlimit --as=$share --"
+	limit_applied=yes
 fi
 
-exec cargo mutants \
+# `timeout` in helpers/mutation-diff.sh waits for this script, so a signal is passed on and the
+# script still waits for cargo-mutants to end.
+child=
+# signal-trap-continues: the script ends when cargo-mutants does, with its status
+trap '[ -z "$child" ] || kill -TERM "$child" 2>/dev/null || :' HUP INT TERM
+cargo mutants \
 	--exclude-re 'verification::' \
 	--exclude-re 'proofs::' \
 	--exclude-re 'interleavings::' \
 	--exclude '**/src/**/proofs.rs' \
 	--exclude '**/src/**/verification.rs' \
 	--exclude '**/src/**/interleavings.rs' \
-	"$@"
+	"$@" &
+child=$!
+rc=0
+wait "$child" || rc=$?
+while kill -0 "$child" 2>/dev/null; do
+	rc=0
+	wait "$child" || rc=$?
+done
+if [ "$rc" -eq 4 ] && [ "$limit_applied" = yes ]; then
+	echo "cargo-mutants.sh: the unmutated baseline failed, and each test process was limited to $((share / 1048576)) MiB of address space; if a test ran out of memory or could not start a thread, raise the limit with MUTANTS_TEST_MEMORY_BYTES=<bytes>, or set it to 0 to turn the limit off" >&2
+fi
+exit "$rc"
