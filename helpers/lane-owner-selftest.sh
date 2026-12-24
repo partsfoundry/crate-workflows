@@ -51,7 +51,7 @@ git config user.name selftest
 git config user.email selftest@example.com
 git config commit.gpgsign false
 # Only the four hooks under test run: a commit-msg hook beside them would ask every scratch commit
-# for a trailer.
+# made from an agent's shell for a trailer.
 mkdir "$work/hooks"
 for name in lane-owner pre-commit pre-merge-commit pre-push; do cp -p "$hooks/$name" "$work/hooks/$name"; done
 git config core.hooksPath "$work/hooks"
