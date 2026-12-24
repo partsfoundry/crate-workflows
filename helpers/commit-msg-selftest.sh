@@ -65,6 +65,7 @@ expect refuse "empty trailer value" CLAUDECODE=1 "$plain
 
 Co-Authored-By:"
 expect pass "an empty message" CLAUDECODE=1 ""
+expect pass "an untouched editor template" CLAUDECODE=1 "# Please enter the commit message for your changes."
 
 merge_head="$(git rev-parse --git-dir)/MERGE_HEAD"
 : >"$merge_head"

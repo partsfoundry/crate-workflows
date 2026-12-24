@@ -6,7 +6,8 @@ shared workflows are the gate, and a red job names its own fix.
 
 ## Who contributes
 
-Outside contributions are welcome and are reviewed by what the diff does and what the proofs say.
+Outside contributions are welcome and are reviewed by what the diff does and what the
+tests, and any proofs the crate has, say.
 Contributors may use any tools they like. Whether to say which is up to the author; the project
 neither requires nor forbids it, and no gate reads a commit message for a `Co-Authored-By:` trailer.
 The maintainers' agents add a `Co-Authored-By:` trailer naming their model to every commit, and the
