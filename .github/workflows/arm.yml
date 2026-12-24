@@ -65,6 +65,7 @@ jobs:
       reason: ${{ steps.decide.outputs.reason }}
       findings: ${{ steps.classify.outputs.findings }}
     steps:
+      - run: exit 1
       - name: the pull request to judge
         id: target
         env:
