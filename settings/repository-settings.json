@@ -139,12 +139,12 @@
     },
     {
       "name": "held-by-lane",
-      "color": "d93f0b",
+      "color": "ffaa77",
       "description": "Ruled, and the lane still owes a change; holds even beside architect-ruled."
     },
     {
       "name": "dependency-review",
-      "color": "fbca04",
+      "color": "ff00ff",
       "description": "A bot's pull request the arm workflow did not arm; a dependency review reads it before it is armed."
     },
     {
@@ -154,7 +154,7 @@
     },
     {
       "name": "blocked",
-      "color": "bfd4f2",
+      "color": "554400",
       "description": "Assessed, and waiting on the event or issue a comment names; the owner clears it when that lands."
     }
   ],

@@ -38,7 +38,7 @@ import sys
 import mutation_issue as mi
 
 LABEL = 'weekly-failure'
-LABEL_COLOR = 'd93f0b'
+LABEL_COLOR = '0000ff'
 LABEL_DESCRIPTION = 'The weekly run is red: read the failing job, fix it, dispatch the weekly.'
 RED = ('failure', 'cancelled')
 # compared-crates reports in its summary and never decides the run; it is not a verdict job.
