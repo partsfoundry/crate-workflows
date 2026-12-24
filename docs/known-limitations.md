@@ -42,6 +42,9 @@
 - Publishing for real needs the trusted publisher configured on crates.io for the crate and
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.
+- A rehearsal of a crate with `publish = false` stands in for an unpublished dependency only when
+  its repository belongs to nifeos or partsfoundry (`helpers/unpublished_siblings.py`). A crate in a
+  third organization publishes such a dependency first.
 - The repository's Actions allowlist is `patterns_allowed` in the settings file, and each pattern
   needs the `@*` suffix: `taiki-e/install-action` alone matches no reference. Every caller
   workflow using a third-party action then ends in `startup_failure` with empty `referenced_workflows`
