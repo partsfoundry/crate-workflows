@@ -521,6 +521,23 @@ if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qxF 'apply-settings: (dry r
 	fail=1
 fi
 
+# A full apply-settings run executes the label step too: the same plan on the same fixture.
+rc=0
+out="$(STUB_DIR="$work" STUB_LABELS="$work/labels-dry.json" PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings full dry run: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+got="$(printf '%s\n' "$out" | grep -c '^apply-settings: (dry run) label ' || true)"
+if [ "$got" != 2 ]; then
+	echo "settings-main selftest: apply-settings full dry run: $got label lines, wanted 2:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
 # (e) a real labels-only run sends only label requests: the GET, a color-only PATCH for help wanted
 # and a POST for triaged.
 : >"$work/log"
