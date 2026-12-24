@@ -1,6 +1,11 @@
 # This repository's own gate: script/lint, then a live call of every reusable workflow against
 # sample/, a fixture crate. The selftest is the proof that a change here still runs; a change that
 # only edits YAML and never sees a green selftest is not done.
+#
+# Which jobs run (helpers/selftest_jobs.py):
+# - merge_group, schedule, workflow_dispatch: every job.
+# - pull_request: lint, release and what the diff touches; everything when a path cannot be placed.
+# - push to main: lint alone when a merge_group run passed at this commit, else everything.
 
 name: selftest
 
@@ -41,10 +46,15 @@ jobs:
     name: lint (this repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      jobs: ${{ steps.select.outputs.jobs }}
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The merge ref and both its parents, whose diff the selection reads.
+          fetch-depth: 2
       # script/lint's typos gate needs the tool; the same exact version check.yml installs.
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
@@ -64,6 +74,10 @@ jobs:
           helpers/install_shellcheck.sh "$RUNNER_TEMP/shellcheck-bin"
           echo "$RUNNER_TEMP/shellcheck-bin" >> "$GITHUB_PATH"
       - run: script/lint
+      - id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 helpers/selftest_jobs.py select
       - name: budget
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
@@ -74,6 +88,7 @@ jobs:
   census:
     name: selftest (census reads the crate, and a publish refuses an unratified name)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',census,')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -124,6 +139,7 @@ jobs:
   check:
     name: selftest (check)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',check,')
     permissions:
       contents: read
       security-events: write
@@ -132,11 +148,22 @@ jobs:
       manifest-path: sample/Cargo.toml
       allow-unpublished: true
 
+  # A twin stands in for a call that owns a required context and is not selected, so that the
+  # context still reports (selftest-not-selected.yml says why). With no selection at all neither
+  # runs, the context stays missing and nothing merges.
+  check-not-selected:
+    name: selftest (check)
+    needs: lint
+    permissions: {}
+    if: needs.lint.outputs.jobs != '' && !contains(needs.lint.outputs.jobs, ',check,')
+    uses: ./.github/workflows/selftest-not-selected.yml
+
   proofs:
     name: selftest (proofs)
     # `selftest (proofs) / kani` is the required check, and it reports only after the sharded call
     # passes, so a broken shard path cannot merge. The cost is one proofs run before this one starts.
     needs: [lint, proofs-shards]
+    if: contains(needs.lint.outputs.jobs, ',proofs,')
     permissions:
       contents: read
     uses: ./.github/workflows/proofs.yml
@@ -144,12 +171,20 @@ jobs:
       manifest-path: sample/Cargo.toml
       exact-falsification-patches: true
 
+  proofs-not-selected:
+    name: selftest (proofs)
+    needs: lint
+    permissions: {}
+    if: needs.lint.outputs.jobs != '' && !contains(needs.lint.outputs.jobs, ',proofs,')
+    uses: ./.github/workflows/selftest-not-selected.yml
+
   # The single-crate call, and the only weekly call on a repository of one crate: `semver` names a
   # plain `v<version>` baseline, `crates.io badges` passes over a crate that may not be published
   # (helpers/crate_info.py, PUBLISHED and RELEASE TARGET).
   weekly:
     name: selftest (weekly)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',weekly,')
     permissions:
       contents: read
     uses: ./.github/workflows/weekly.yml
@@ -160,6 +195,7 @@ jobs:
   mutation:
     name: selftest (mutation)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',mutation,')
     permissions:
       contents: read
     uses: ./.github/workflows/mutation.yml
@@ -175,6 +211,13 @@ jobs:
       skip-unchanged: false
       stagger: false
 
+  mutation-not-selected:
+    name: selftest (mutation)
+    needs: lint
+    permissions: {}
+    if: needs.lint.outputs.jobs != '' && !contains(needs.lint.outputs.jobs, ',mutation,')
+    uses: ./.github/workflows/selftest-not-selected.yml
+
   # A repository of several crates calls check, proofs and mutation once for each crate, and the
   # calls land in one run. sample-workspace/ is that repository: a virtual workspace over a crate
   # that may be published and one that may not, called the way scaffold-workspace/ shows. A call
@@ -183,6 +226,7 @@ jobs:
   check-contract:
     name: selftest (check, workspace, publishable crate)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',check-contract,')
     permissions:
       contents: read
       security-events: write
@@ -192,9 +236,17 @@ jobs:
       # mutation-diff installs nextest here; its run on fixed diffs is the mutation-diff job below.
       mutation-diff-test-tool: nextest
 
+  check-contract-not-selected:
+    name: selftest (check, workspace, publishable crate)
+    needs: lint
+    permissions: {}
+    if: needs.lint.outputs.jobs != '' && !contains(needs.lint.outputs.jobs, ',check-contract,')
+    uses: ./.github/workflows/selftest-not-selected.yml
+
   check-fixture:
     name: selftest (check, workspace, unpublished crate)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',check-fixture,')
     permissions:
       contents: read
       security-events: write
@@ -203,9 +255,17 @@ jobs:
       manifest-path: sample-workspace/workspace_sample_fixture/Cargo.toml
       allow-unpublished: true
 
+  check-fixture-not-selected:
+    name: selftest (check, workspace, unpublished crate)
+    needs: lint
+    permissions: {}
+    if: needs.lint.outputs.jobs != '' && !contains(needs.lint.outputs.jobs, ',check-fixture,')
+    uses: ./.github/workflows/selftest-not-selected.yml
+
   proofs-contract:
     name: selftest (proofs, workspace, publishable crate)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',proofs-contract,')
     permissions:
       contents: read
     uses: ./.github/workflows/proofs.yml
@@ -215,6 +275,7 @@ jobs:
   proofs-fixture:
     name: selftest (proofs, workspace, unpublished crate)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',proofs-fixture,')
     permissions:
       contents: read
     uses: ./.github/workflows/proofs.yml
@@ -229,6 +290,7 @@ jobs:
   weekly-contract:
     name: selftest (weekly, workspace, publishable crate)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',weekly-contract,')
     permissions:
       contents: read
     uses: ./.github/workflows/weekly.yml
@@ -241,6 +303,7 @@ jobs:
   mutation-contract:
     name: selftest (mutation, workspace, publishable crate)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',mutation-contract,')
     permissions:
       contents: read
     uses: ./.github/workflows/mutation.yml
@@ -250,9 +313,17 @@ jobs:
       skip-unchanged: false
       stagger: false
 
+  mutation-contract-not-selected:
+    name: selftest (mutation, workspace, publishable crate)
+    needs: lint
+    permissions: {}
+    if: needs.lint.outputs.jobs != '' && !contains(needs.lint.outputs.jobs, ',mutation-contract,')
+    uses: ./.github/workflows/selftest-not-selected.yml
+
   mutation-fixture:
     name: selftest (mutation, workspace, unpublished crate)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',mutation-fixture,')
     permissions:
       contents: read
     uses: ./.github/workflows/mutation.yml
@@ -265,6 +336,13 @@ jobs:
       skip-unchanged: false
       stagger: false
 
+  mutation-fixture-not-selected:
+    name: selftest (mutation, workspace, unpublished crate)
+    needs: lint
+    permissions: {}
+    if: needs.lint.outputs.jobs != '' && !contains(needs.lint.outputs.jobs, ',mutation-fixture,')
+    uses: ./.github/workflows/selftest-not-selected.yml
+
   # check.yml's mutation-diff job sees this repository's own pull request diffs, which rarely touch
   # the fixture's Rust. So its script runs here on fixed diffs (fixtures/mutation-diff/): an
   # exempted survivor passes, an untested function fails (under nextest too), a diff with no Rust
@@ -273,6 +351,7 @@ jobs:
   mutation-diff:
     name: selftest (mutation of changed lines)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',mutation-diff,')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -297,6 +376,7 @@ jobs:
   mutation-history:
     name: selftest (mutation plan reads earlier runs)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',mutation-history,')
     runs-on: ubuntu-latest
     # The read takes about five minutes and retries a 5xx, so the limit is the job's budget.
     timeout-minutes: 20
@@ -330,6 +410,7 @@ jobs:
   semver-rule:
     name: selftest (semver rule, and cargo-deny allows only organization git sources)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',semver-rule,')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -354,6 +435,7 @@ jobs:
   fuzz-clean:
     name: selftest (fuzz passes on a clean target)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',fuzz-clean,')
     permissions:
       contents: read
     uses: ./.github/workflows/fuzz.yml
@@ -367,6 +449,7 @@ jobs:
   fuzz-default:
     name: selftest (fuzz does nothing without the opt-in)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',fuzz-default,')
     permissions:
       contents: read
     uses: ./.github/workflows/fuzz.yml
@@ -379,6 +462,7 @@ jobs:
   fuzz-crash:
     name: selftest (fuzz fails on a seeded crash, and refuses a crate with unsafe code)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',fuzz-crash,')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -416,12 +500,20 @@ jobs:
   proofs-loom:
     name: selftest (proofs, a crate that uses loom)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',proofs-loom,')
     permissions:
       contents: read
     uses: ./.github/workflows/proofs.yml
     with:
       manifest-path: fixtures/loom-mailbox/Cargo.toml
       exact-falsification-patches: true
+
+  proofs-loom-not-selected:
+    name: selftest (proofs, a crate that uses loom)
+    needs: lint
+    permissions: {}
+    if: needs.lint.outputs.jobs != '' && !contains(needs.lint.outputs.jobs, ',proofs-loom,')
+    uses: ./.github/workflows/selftest-not-selected.yml
 
   # The Kani shards, live, on the same fixture: three harnesses in two shards, one of
   # them timed in the fixture, judged by `kani`.
@@ -431,6 +523,7 @@ jobs:
   proofs-shards:
     name: selftest (proofs, Kani and falsify in two shards)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',proofs-shards,')
     permissions:
       contents: read
     uses: ./.github/workflows/proofs.yml
@@ -447,6 +540,7 @@ jobs:
   falsify-targets:
     name: selftest (falsify replays each harness in its own target)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',falsify-targets,')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -483,6 +577,7 @@ jobs:
   loom-broken:
     name: selftest (loom fails on a broken ordering and on a model that checks nothing)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',loom-broken,')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -519,12 +614,17 @@ jobs:
           git checkout -- "$patch"
           echo "==> the loom replay refused a survivor"
 
+  # The verdict over the whole run. This context is required and needs every other job, so a red
+  # job that no context names still stops the merge. It runs in a cancelled merge group too, where
+  # a skipped job would count as passed.
   release:
     name: selftest (release gate refuses a red commit)
-    needs: [lint, arm-ours, arm-person, arm-dependabot, arm-fold, arm-fold-archive, stale-dry-run]
-    # A failed call must not skip this required job, which GitHub would count as passed. It leaves
-    # its output empty, and the step that reads the output fails.
-    if: ${{ !cancelled() }}
+    needs: [lint, census, check, proofs, weekly, mutation, check-contract, check-fixture,
+      proofs-contract, proofs-fixture, weekly-contract, mutation-contract, mutation-fixture,
+      mutation-diff, mutation-history, semver-rule, fuzz-clean, fuzz-default, fuzz-crash,
+      proofs-loom, proofs-shards, falsify-targets, loom-broken, arm-ours, arm-person,
+      arm-dependabot, arm-fold, arm-fold-archive, stale-dry-run, recut-plan]
+    if: ${{ (github.event_name == 'merge_group' || !cancelled()) && (github.event_name != 'push' || contains(needs.lint.outputs.jobs, ',release,')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -534,6 +634,9 @@ jobs:
       # commit whose checks have not run. The green half needs a published template release and a
       # real caller, which is the throwaway repository's job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 helpers/selftest_jobs.py verdict
       - run: |
           set -e
           # This selftest run itself is the only run on this SHA, and it is not a green ci.yml run,
@@ -583,7 +686,8 @@ jobs:
           echo "==> the mutation gate refused a commit with no green run"
       # What the arm dry runs decided. A step here and not a job: seconds of work need no runner of
       # their own.
-      - env:
+      - if: contains(needs.lint.outputs.jobs, ',arm-ours,')
+        env:
           OURS: ${{ needs.arm-ours.outputs.verdict }} ${{ needs.arm-ours.outputs.action }}
           PERSON: ${{ needs.arm-person.outputs.verdict }} ${{ needs.arm-person.outputs.action }}
           DEPENDABOT: ${{ needs.arm-dependabot.outputs.verdict }} ${{ needs.arm-dependabot.outputs.action }}
@@ -598,7 +702,8 @@ jobs:
           [ "$FOLD_ARCHIVE" = "arm arm" ] || { echo "our app's fold that archives should be armed: arm arm"; exit 1; }
           echo "==> the arm workflow judged and decided all five"
       # What the stale dry run listed.
-      - env:
+      - if: contains(needs.lint.outputs.jobs, ',stale-dry-run,')
+        env:
           LABELS: ${{ needs.stale-dry-run.outputs.exempt-labels }}
         run: |
           echo "exempt labels: $LABELS"
@@ -613,6 +718,7 @@ jobs:
   arm-ours:
     name: selftest (arm, our app's pull request)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',arm-ours,')
     permissions:
       contents: read
       pull-requests: read
@@ -624,6 +730,7 @@ jobs:
   arm-person:
     name: selftest (arm, a person's pull request)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',arm-person,')
     permissions:
       contents: read
       pull-requests: read
@@ -634,6 +741,7 @@ jobs:
   arm-dependabot:
     name: selftest (arm, a Dependabot pull request)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',arm-dependabot,')
     permissions:
       contents: read
       pull-requests: read
@@ -644,6 +752,7 @@ jobs:
   arm-fold:
     name: selftest (arm, our app's fold that deletes fragments)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',arm-fold,')
     permissions:
       contents: read
       pull-requests: read
@@ -659,6 +768,7 @@ jobs:
   arm-fold-archive:
     name: selftest (arm, our app's fold that archives)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',arm-fold-archive,')
     permissions:
       contents: read
       pull-requests: read
@@ -676,6 +786,7 @@ jobs:
   stale-dry-run:
     name: selftest (stale pull requests, dry run)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',stale-dry-run,')
     permissions:
       contents: read
       issues: write
@@ -693,6 +804,7 @@ jobs:
   recut-plan:
     name: selftest (recut plan, read-only)
     needs: lint
+    if: contains(needs.lint.outputs.jobs, ',recut-plan,')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

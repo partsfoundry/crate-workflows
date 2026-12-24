@@ -1,0 +1,92 @@
+# This repository's selftest only (name provisional). No crate repository calls it.
+#
+# A required context inside a called workflow, such as `selftest (check) / fmt`, never reports when
+# the calling job is skipped, and the pull request then waits for it forever. selftest.yml calls
+# this file under the same display name when it does not select the call, so each such context
+# reports `skipped` and takes no runner. An inner context added to the ruleset needs a job here.
+
+name: selftest-not-selected
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  fmt:
+    name: fmt
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  clippy:
+    name: clippy
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  tests:
+    name: tests
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  coverage:
+    name: coverage
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  standalone:
+    name: standalone
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  supply-chain:
+    name: supply-chain
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  mutation-diff:
+    name: mutation-diff
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  kani:
+    name: kani
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  falsify:
+    name: falsify
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  loom:
+    name: loom
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
+  mutation:
+    name: mutation
+    if: github.event_name == 'never'
+    runs-on: ubuntu-latest
+    timeout-minutes: 1
+    steps:
+      - run: exit 1
