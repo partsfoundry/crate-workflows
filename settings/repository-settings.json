@@ -178,7 +178,8 @@
     "repo-owners": "bb9977",
     "ruby": "aa7788",
     "held-for-red-trunk": "44aa66",
-    "repo-owners-lock": "88cc44"
+    "repo-owners-lock": "88cc44",
+    "main-red": "cc0000"
   },
 
   "labels": [
