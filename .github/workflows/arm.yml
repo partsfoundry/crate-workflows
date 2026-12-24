@@ -93,13 +93,17 @@ jobs:
           else
             echo "number=$EVENT_NUMBER" >>"$GITHUB_OUTPUT"
             echo "event_head=$EVENT_HEAD" >>"$GITHUB_OUTPUT"
-            # The sender is whoever pushed on synchronize. Our apps never reopen a pull request, so a
-            # reopen of theirs is a person's act, and may carry a push no synchronize reported.
-            if [ "$EVENT_ACTION" = "synchronize" ] || { [ "$EVENT_ACTION" = "reopened" ] && [ "$AUTHOR" != "dependabot[bot]" ]; }; then
-              echo "sender=$SENDER" >>"$GITHUB_OUTPUT"
-            else
-              echo "sender=" >>"$GITHUB_OUTPUT"
-            fi
+            # The sender is whoever pushed on synchronize. On any other event but opened, a pull
+            # request of our app is armed only when the app itself acted: a person's reopen, or mark
+            # as ready, may follow a push that another run declined or that no run judged. Dependabot's
+            # signed commits show who wrote them, so its pull request is judged again without a sender.
+            sender="$SENDER"
+            case "$EVENT_ACTION" in
+              opened) sender="" ;;
+              synchronize) ;;
+              *) if [ "$AUTHOR" = "dependabot[bot]" ]; then sender=""; fi ;;
+            esac
+            echo "sender=$sender" >>"$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
