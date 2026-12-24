@@ -43,6 +43,7 @@ done <<'EOF'
           EVENT_ACTION: ${{ github.event.action }}
           SENDER: ${{ github.event.sender.login }}
           SENDER: ${{ steps.target.outputs.sender }}
+          if [ -n "$SENDER" ]; then
             arguments+=(--sender "$SENDER")
 EOF
 
