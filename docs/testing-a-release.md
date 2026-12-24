@@ -10,10 +10,12 @@ against, so the drift check always reads a real one.
 Before the canary adopts anything, the tag itself: `release.yml`'s gate holds `ci.yml`, `proofs.yml`
 and `mutation.yml` at the tagged commit, and a merge commit carries no mutation run, because
 nothing a merge produces starts `mutation.yml`. When that commit has none, the gate dispatches
-`mutation.yml` there itself, polls it for up to 80 minutes, and judges the run it started exactly as
-it judges one that was already there. A run at another commit is never accepted, and a dispatched
-run that goes red fails the gate naming that run and its conclusion. Nothing is dispatched by hand
-before a release, and a release needs no second dispatch once the mutation run finishes.
+`mutation.yml` there itself, polls it for up to 80 minutes, and judges the run it started. That
+judgment is the one a run that was already there gets, except that the gate reads a green run it
+started up to ten times, 20 seconds apart, before it refuses it. A run at another commit is never
+accepted, and a dispatched run that goes red fails the gate naming that run and its conclusion.
+Nothing is dispatched by hand before a release, and a release needs no second dispatch once the
+mutation run finishes.
 
 `.github/workflows/canary-adopt.yml` opens that pull request when a release is published (or on a
 dispatch naming a tag). It copies the release's `scaffold/caller-workflows` into the canary with

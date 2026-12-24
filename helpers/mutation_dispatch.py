@@ -9,7 +9,7 @@ WHY. mutation.yml runs on a schedule and a dispatch, and no event a merge produc
 release cut from a fresh merge commit has no mutation run there. A person used to dispatch it by
 hand, wait for it, and dispatch the release again. The release does that now: when the commit has
 no run at all, the gate dispatches mutation.yml on the branch, waits a bounded time for the run,
-and judges it exactly as it judges a run that was already there.
+and judges it by the reading it uses on a run that was already there (THE JUDGMENT, below).
 
 WHAT COUNTS. Only a run at this commit. The listing names the commit and every run is filtered by
 its own head_sha before it is counted, so a run at another commit (a parent commit, an earlier
@@ -27,6 +27,11 @@ THE WAIT. Bounded by --wait-minutes (80). The release workflow's gate job pairs 
 seconds, and the run is judged after it completes, never before: a gate that waits on a run that
 may yet fail has decided nothing, which is why the refusal for a run the gate did not start stays a
 refusal.
+
+THE JUDGMENT. `mutation_plan.live_verdict` lists runs with `status=success`, and that filtered
+listing can lag the gate's own listing. A green dispatched run is therefore read again up to
+`JUDGE_TRIES` readings at `poll_seconds` apart before the gate refuses it, while a red run is judged
+once.
 """
 
 import argparse
@@ -39,6 +44,10 @@ import mutation_plan as plan
 RUNS = 'repos/%s/actions/workflows/%s/runs?head_sha=%s&per_page=100'
 BRANCH_TIP = 'repos/%s/git/ref/heads/%s'
 DISPATCH = 'repos/%s/actions/workflows/%s/dispatches'
+# Bounds how many readings of the judge's verdict the gate takes for a dispatched green run;
+# poll_seconds separates the readings: nine waits of 20 seconds, 180 seconds, about the longest
+# interval after which a refused run was seen to count (#484).
+JUDGE_TRIES = 10
 
 
 def runs_at(repository, sha, workflow, fetch=plan.gh_json):
@@ -173,11 +182,15 @@ def ensure(repository, sha, workflow='mutation.yml', manifest=plan.ROOT_MANIFEST
         return 1
 
     run = newest(completed)
-    ok, message = judge(repository, sha, workflow, manifest)
-    if ok:
-        say('the run this gate dispatched at this commit, %s, is green: %s'
-            % (describe(run), message))
-        return 0
+    for attempt in range(JUDGE_TRIES):
+        ok, message = judge(repository, sha, workflow, manifest)
+        if ok:
+            say('the run this gate dispatched at this commit, %s, is green: %s'
+                % (describe(run), message))
+            return 0
+        if run.get('conclusion') != 'success' or attempt == JUDGE_TRIES - 1:
+            break
+        sleep(poll_seconds)
     complain('%s at this commit, which this gate dispatched, did not count: %s'
              % (describe(run), message))
     if run.get('conclusion') == 'success':
@@ -226,12 +239,16 @@ def selftest():
             return subprocess.CompletedProcess([], self.dispatch_code, '', self.dispatch_error)
 
     def case(label, listings, verdicts, want_code, want_dispatched, want_text, tip=sha,
-             wait_minutes=1, dispatch_code=0, dispatch_error='', read_error=''):
+             wait_minutes=1, dispatch_code=0, dispatch_error='', read_error='',
+             want_judge_calls=None):
         api = Api(listings, tip, dispatch_code, dispatch_error, read_error)
         pending = list(verdicts)
         ticks = {'now': 0}
+        calls = {'judge': 0}
+        slept = []
 
         def judge(*_):
+            calls['judge'] += 1
             return pending.pop(0) if len(pending) > 1 else pending[0]
 
         def clock():
@@ -240,13 +257,16 @@ def selftest():
 
         out, err = io.StringIO(), io.StringIO()
         code = ensure('o/r', sha, 'mutation.yml', 'Cargo.toml', 'main', wait_minutes, 20,
-                      fetch=api.fetch, start=api.start, judge=judge, sleep=lambda _: None,
+                      fetch=api.fetch, start=api.start, judge=judge, sleep=slept.append,
                       clock=clock, out=out, err=err)
         text = out.getvalue() + err.getvalue()
         expect('%s: exit' % label, code, want_code)
         expect('%s: runs dispatched' % label, api.dispatched, want_dispatched)
         for phrase in want_text:
             expect('%s: says %r' % (label, phrase), phrase in text, True)
+        if want_judge_calls is not None:
+            expect('%s: judge readings' % label, calls['judge'], want_judge_calls)
+            expect('%s: waits between readings' % label, slept, [20] * (want_judge_calls - 2))
 
     green = (True, 'run 5 tested every mutant at this commit and was green')
     red = (False, 'no green full mutation run at this commit')
@@ -274,7 +294,12 @@ def selftest():
          dispatch_error='gh: Resource not accessible by integration (HTTP 403)')
     case('a dispatched run that goes red says the gate dispatched it',
          [[], [{'id': 11, 'status': 'completed', 'conclusion': 'failure', 'head_sha': sha}]],
-         [red, red], 1, 1, ['which this gate dispatched', 'concluded failure'])
+         [red, red], 1, 1, ['which this gate dispatched', 'concluded failure'],
+         want_judge_calls=2)
+    case('a judge counts a dispatched green run on a later reading',
+         [[], [{'id': 14, 'status': 'completed', 'conclusion': 'success', 'head_sha': sha}]],
+         [red, red, (True, 'run 14 tested every mutant at this commit and was green')], 0, 1,
+         ['run 14 (completed, success), is green'], want_judge_calls=3)
     case('a dispatched run still going when the wait ends',
          [[], [{'id': 12, 'status': 'in_progress', 'conclusion': None, 'head_sha': sha}]],
          [red], 1, 1, ['was still in_progress after the 1-minute wait'])
@@ -284,7 +309,9 @@ def selftest():
          read_error='gh: Not Found (HTTP 404)')
     case('a dispatched run that finished green but tested nothing',
          [[], [{'id': 13, 'status': 'completed', 'conclusion': 'success', 'head_sha': sha}]],
-         [red, red], 1, 1, ['tested nothing that counts'])
+         [red, red], 1, 1,
+         ['run 13 (completed, success) at this commit, which this gate dispatched, did not count',
+          'tested nothing that counts'], want_judge_calls=1 + JUDGE_TRIES)
 
     print('mutation_dispatch selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
