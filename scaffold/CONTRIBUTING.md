@@ -8,8 +8,26 @@ shared workflows are the gate, and a red job names its own fix.
 
 Outside contributions are welcome and are reviewed by what the diff does and what the proofs say.
 Contributors may use any tools they like. Whether to say which is up to the author; the project
-neither requires nor forbids it.
+neither requires nor forbids it, and no gate reads a commit message for a `Co-Authored-By:` trailer.
+The maintainers' agents add a `Co-Authored-By:` trailer naming their model to every commit, and the
+optional `commit-msg` hook asks for it on any commit made from an agent's shell (see Git hooks). An
+outside contributor who uses an agent and would rather not name it leaves the hooks off.
 
+## Git hooks
+
+The repository keeps optional hooks in `.githooks/`. Enable them in your checkout with:
+
+    git config core.hooksPath .githooks
+
+Turn them off again with `git config --unset core.hooksPath`.
+
+With them enabled, `commit-msg` requires a `Co-Authored-By:` trailer with a non-empty value on a
+commit made from a shell where `CLAUDECODE=1`, `OPENCODE=1` or `HERMES_SESSION_ID` is set, and
+leaves a commit with none of them set untouched; a merge commit is exempt. The `pre-commit`,
+`pre-merge-commit` and `pre-push` hooks refuse a commit, merge or push in a worktree whose open pull
+request names another lane owner than the worktree's `lane.owner`; they allow where `lane.owner` is
+unset, as in a contributor's checkout. The hooks run only in your local checkout, and no pull
+request check depends on them.
 
 ## What the gates will ask of a change
 
