@@ -16,8 +16,8 @@ finding, and so is one that names the permission nowhere.
 
 A job that takes the caller's token as granted names no permission, so the workflow cannot say what
 it needs: INHERITED does. A caller that grants less than that does not fail; the job's write is
-refused and ends in a warning nobody reads. The issue jobs of weekly.yml and mutation.yml are the
-cases.
+refused and ends in a warning nobody reads. The cases are the issue jobs of weekly.yml and
+mutation.yml, and the jobs of hold.yml and label.yml that rerun a hold check.
 
 The scaffold callers are the source a crate repository copies, so they are checked here by
 default. A crate repository can run the same command against its own `.github/workflows`.
@@ -31,11 +31,16 @@ LEVEL = {'none': 0, 'read': 1, 'write': 2}
 
 # The workflows a caller must grant enough for. A new permission a job in one of them names needs no
 # change here or anywhere else: the requirement is read from the workflow itself.
-CHECKED = ('release.yml', 'weekly.yml', 'mutation.yml')
+CHECKED = ('release.yml', 'weekly.yml', 'mutation.yml', 'hold.yml', 'label.yml')
 
 # {workflow: {permission: level}}: what the jobs that name no permission need from the caller's
 # grant (helpers/workflow_shape.py, INHERITS_CALLER, lists those jobs).
-INHERITED = {'mutation.yml': {'issues': 'write'}, 'weekly.yml': {'issues': 'write'}}
+INHERITED = {
+    'hold.yml': {'actions': 'write'},
+    'label.yml': {'actions': 'write'},
+    'mutation.yml': {'issues': 'write'},
+    'weekly.yml': {'issues': 'write'},
+}
 
 # The caller shapes the scaffold ships. Both are copied into a crate repository, one crate or
 # several, so both must grant what the called workflow asks.
