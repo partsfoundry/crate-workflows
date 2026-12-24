@@ -262,6 +262,11 @@ echo "==> a refold cuts our app's pull request of the newest release again, or o
 sh helpers/changelog-pull-request-selftest.sh
 echo "ok"
 
+echo "==> the arm workflow's events, and whose act counts on each"
+# Runs the first step of arm.yml's judge job on made-up events, then the decision: no network.
+sh helpers/arm-event-selftest.sh
+echo "ok"
+
 echo "==> mutation-diff exempts only the caller's own app on its own branch"
 sh helpers/mutation-diff-exempt-selftest.sh
 echo "ok"
