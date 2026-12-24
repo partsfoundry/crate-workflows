@@ -48,7 +48,7 @@ import sys
 from pathlib import Path
 
 LABEL = 'mutation-survivors'
-LABEL_COLOR = 'fbca04'
+LABEL_COLOR = 'aaee00'
 LABEL_DESCRIPTION = 'The full mutation run is red: tests to write or exemptions to give a reason.'
 BODY_LIMIT = 60_000  # characters; GitHub refuses an issue body over 65,536
 EXEMPTS = '.github/mutants-exempts'

@@ -186,7 +186,7 @@ AGENT = 'crate-demand-check'
 API = 'https://crates.io/api/v1/crates/'
 PAUSE_SECONDS = 1.0  # crates.io's crawler policy asks for at most one request a second
 LABEL = 'compared-crates'
-LABEL_COLOR = 'c5def5'
+LABEL_COLOR = '889955'
 LABEL_DESCRIPTION = 'A crate the README compares with has released past the version it was read at.'
 
 CRATE_NAME = re.compile(r'^[A-Za-z][A-Za-z0-9_-]{0,63}$')
