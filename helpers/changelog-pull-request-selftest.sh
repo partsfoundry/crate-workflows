@@ -117,14 +117,22 @@ check() {
 	fi
 }
 
-# refold <case> <want exit> <want output> <tag>
+# refold_run <case> <want exit> <want output> <tag> [<commit>]: runs refold-check, and leaves the
+# last run's standard error in `err` for a case that checks a message.
 refold_run() {
 	label="$1"
+	commit="${5:-}"
 	set +e
-	out="$(CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" GITHUB_REPOSITORY=o/r \
-		sh "$helper" refold-check "$4" 2>/dev/null)"
+	if [ -n "$commit" ]; then
+		out="$(CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" GITHUB_REPOSITORY=o/r \
+			sh "$helper" refold-check "$4" "$commit" 2>"$work/stderr")"
+	else
+		out="$(CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" GITHUB_REPOSITORY=o/r \
+			sh "$helper" refold-check "$4" 2>"$work/stderr")"
+	fi
 	rc=$?
 	set -e
+	err="$(cat "$work/stderr")"
 	check "$label" "$2" "$3"
 }
 
@@ -406,18 +414,26 @@ open_clone() {
 	printf '%s' "$dir"
 }
 
-# open_run <case> <want exit> [<clone>]: runs `open v24` in the clone (a fresh one when none is
-# given), leaving rc, out and the answers.
+# open_run <case> <want exit> [<clone>] [<commit>]: runs `open v24` (or `open v24 <commit>`) in the
+# clone (a fresh one when none is given), leaving rc, out and the answers.
 open_run() {
 	label="$1"
 	clone="${3:-}"
+	commit="${4:-}"
 	[ -n "$clone" ] || clone="$(open_clone)"
 	set +e
-	out="$(cd "$clone" && CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" \
-		GITHUB_REPOSITORY=o/r CHANGELOG_PULL_REQUEST_PUSH_URL="file://$open_origin" \
-		sh "$helper" open v24 2>/dev/null)"
+	if [ -n "$commit" ]; then
+		out="$(cd "$clone" && CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" \
+			GITHUB_REPOSITORY=o/r CHANGELOG_PULL_REQUEST_PUSH_URL="file://$open_origin" \
+			sh "$helper" open v24 "$commit" 2>"$work/stderr")"
+	else
+		out="$(cd "$clone" && CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" \
+			GITHUB_REPOSITORY=o/r CHANGELOG_PULL_REQUEST_PUSH_URL="file://$open_origin" \
+			sh "$helper" open v24 2>"$work/stderr")"
+	fi
 	rc=$?
 	set -e
+	err="$(cat "$work/stderr")"
 	if [ "${rc:-}" != "$2" ]; then
 		fails "$label"
 	fi
@@ -700,6 +716,181 @@ if [ "$(git -C "$fixture_origin" show changelog-v24:changelog.d/README.md)" != \
 	'# The directory manual.' ]; then
 	fails 'open: a tag whose changelog.d holds no fragment'
 fi
+
+# A refold dispatch may name a commit on main whose corrected fragments replace the tag's text. This
+# fixture's tag ships 271, a sentence over the prose cap, and 297; main corrects 271 and adds 299;
+# the corrected commit holds the corrected 271 and no 297, so its listing omits 297 and the fold
+# keeps the tag's text for that name.
+long_271='- The starved pool entry stays quiet for a while when every worker is busy and nobody waits for a permit in the pool queue at all, which the old text recorded with too many words to fit the changelog prose cap.'
+queue_297='- The queue entry.'
+corrected_271='- The starved pool entry.'
+fixture refold
+cat >"$fixture_seed/CHANGELOG.md" <<'EOF'
+# Changelog
+
+## Unreleased
+
+Nothing yet.
+
+## v23 (2026-12-07)
+
+- Old entry.
+EOF
+mkdir -p "$fixture_seed/changelog.d"
+printf '%s\n' "$long_271" >"$fixture_seed/changelog.d/271-starved-pool.md"
+printf '%s\n' "$queue_297" >"$fixture_seed/changelog.d/297-queue-armed.md"
+publish v24
+seed_changelog="$fixture_seed/CHANGELOG.md"
+open_origin="$fixture_origin"
+# The corrected commit: 271 short and 297 gone, so its listing names only 271.
+printf '%s\n' "$corrected_271" >"$fixture_seed/changelog.d/271-starved-pool.md"
+git -C "$fixture_seed" rm -q changelog.d/297-queue-armed.md
+git -C "$fixture_seed" add -A
+git -C "$fixture_seed" commit -q -m 'correct the starved pool fragment'
+corrected_commit="$(git -C "$fixture_seed" rev-parse HEAD)"
+git -C "$fixture_seed" push -q origin main
+# Main after the corrected commit: 297 back with the tag's text, and a later fragment 299.
+printf '%s\n' "$queue_297" >"$fixture_seed/changelog.d/297-queue-armed.md"
+printf '%s\n' '- A later entry.' >"$fixture_seed/changelog.d/299-later.md"
+git -C "$fixture_seed" add -A
+git -C "$fixture_seed" commit -q -m 'a later fragment'
+git -C "$fixture_seed" push -q origin main
+diverged_commit='dddddddddd''dddddddddd''dddddddddd''dddddddddd'
+
+# answer_tag_fragments: the fragments the tag ships, read through the API by `refold-check`.
+answer_tag_fragments() {
+	answer 'repos/o/r/contents/changelog.d?ref=v24' \
+		'[{"name":"271-starved-pool.md","type":"file"},{"name":"297-queue-armed.md","type":"file"}]'
+	answer 'repos/o/r/contents/changelog.d/271-starved-pool.md?ref=v24' "$long_271"
+	answer 'repos/o/r/contents/changelog.d/297-queue-armed.md?ref=v24' "$queue_297"
+}
+
+# answer_corrected: the compare proving the commit is on main, and its corrected listing and text.
+answer_corrected() {
+	answer "repos/o/r/compare/$corrected_commit...main" '{"status":"ahead"}'
+	answer "repos/o/r/contents/changelog.d?ref=$corrected_commit" \
+		'[{"name":"271-starved-pool.md","type":"file"}]'
+	answer "repos/o/r/contents/changelog.d/271-starved-pool.md?ref=$corrected_commit" "$corrected_271"
+}
+
+# The answers refold-check reads before it reaches the corrected commit.
+refold_check_answers() {
+	new_answers
+	answer repos/o/r/releases/latest "$latest_v24"
+	answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=main' "$seed_changelog"
+	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+	answer "$pulls_v24" '[]'
+	answer_tag_fragments
+}
+
+# The answers open reads; the tag's fragments come through git, so only the released changelog and
+# the marker are read through the API.
+refold_open_answers() {
+	new_answers
+	answer repos/o/r/releases/latest "$latest_v24"
+	answer repos/o/r/releases/tags/v24 '{"published_at":"2026-12-14T03:00:00Z"}'
+	answer_file 'repos/o/r/contents/CHANGELOG.md?ref=v24' "$seed_changelog"
+	answer "$pulls_v24" '[]'
+}
+
+refold_check_answers
+answer_corrected
+refold_run 'refold-check: a corrected commit on main answers open-fold' 0 'open-fold' v24 \
+	"$corrected_commit"
+
+refold_check_answers
+answer "repos/o/r/compare/$corrected_commit...main" '{"status":"diverged"}'
+refold_run 'refold-check: a commit main does not hold refuses' 1 '' v24 "$corrected_commit"
+case "$err" in
+*"changelog-pull-request: the commit $corrected_commit is not on main (diverged)"*) ;;
+*) fails 'refold-check: a commit main does not hold refuses' ;;
+esac
+
+refold_check_answers
+refold_run 'refold-check: an unreadable compare refuses' 1 '' v24 "$corrected_commit"
+case "$err" in
+*"changelog-pull-request: could not compare the commit $corrected_commit with main"*) ;;
+*) fails 'refold-check: an unreadable compare refuses' ;;
+esac
+
+refold_check_answers
+answer "repos/o/r/compare/$corrected_commit...main" '{"status":"ahead"}'
+refold_run 'refold-check: a listing at the commit that fails refuses' 1 '' v24 "$corrected_commit"
+case "$err" in
+*"changelog-pull-request: could not list changelog.d at $corrected_commit"*) ;;
+*) fails 'refold-check: a listing at the commit that fails refuses' ;;
+esac
+
+refold_check_answers
+answer "repos/o/r/compare/$corrected_commit...main" '{"status":"ahead"}'
+answer "repos/o/r/contents/changelog.d?ref=$corrected_commit" \
+	'[{"name":"271-starved-pool.md","type":"file"}]'
+refold_run 'refold-check: a listed fragment with no answer refuses' 1 '' v24 "$corrected_commit"
+case "$err" in
+*"changelog-pull-request: could not read changelog.d/271-starved-pool.md at $corrected_commit"*) ;;
+*) fails 'refold-check: a listed fragment with no answer refuses' ;;
+esac
+
+refold_open_answers
+answer_corrected
+open_run 'open: a corrected commit on main folds its text' 0 '' "$corrected_commit"
+want='# Changelog
+
+## Unreleased
+
+Changes for the next release are in changelog.d/.
+
+## v24 (2026-12-14)
+
+- The queue entry.
+
+- The starved pool entry.
+
+## v23 (2026-12-07)
+
+- Old entry.'
+if [ "$(git -C "$fixture_origin" show changelog-v24:CHANGELOG.md)" != "$want" ]; then
+	fails 'open: a corrected commit on main folds its text'
+fi
+if [ -n "$(git -C "$fixture_origin" ls-tree -r --name-only changelog-v24 -- \
+	changelog.d/271-starved-pool.md changelog.d/297-queue-armed.md)" ]; then
+	fails 'open: a corrected commit on main folds its text'
+fi
+if [ "$(git -C "$fixture_origin" show changelog-v24:changelog.d/299-later.md)" != \
+	'- A later entry.' ]; then
+	fails 'open: a corrected commit on main folds its text'
+fi
+
+before="$(git -C "$fixture_origin" rev-parse changelog-v24)"
+refold_open_answers
+open_run 'open: a fragment changed after the tag refuses without the commit' 1
+if [ "$(git -C "$fixture_origin" rev-parse changelog-v24)" != "$before" ]; then
+	fails 'open: a fragment changed after the tag refuses without the commit'
+fi
+case "$err" in
+*'the fragment changed after the tag'*) ;;
+*) fails 'open: a fragment changed after the tag refuses without the commit' ;;
+esac
+
+open_run 'open: a commit of the wrong shape is bad usage' 2 '' \
+	'0123456789ABCDEF0123456789abcdef01234567'
+
+refold_open_answers
+answer "repos/o/r/compare/$diverged_commit...main" '{"status":"diverged"}'
+open_run 'open: a commit main does not hold refuses' 1 '' "$diverged_commit"
+case "$err" in
+*"changelog-pull-request: the commit $diverged_commit is not on main (diverged)"*) ;;
+*) fails 'open: a commit main does not hold refuses' ;;
+esac
+
+refold_open_answers
+answer "repos/o/r/compare/$corrected_commit...main" '{"status":"ahead"}'
+open_run 'open: a listing at the commit that fails refuses' 1 '' "$corrected_commit"
+case "$err" in
+*"changelog-pull-request: could not list changelog.d at $corrected_commit"*) ;;
+*) fails 'open: a listing at the commit that fails refuses' ;;
+esac
 
 [ "$fail" = 0 ] && echo "changelog-pull-request selftest: ok"
 exit "$fail"

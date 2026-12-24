@@ -22,6 +22,12 @@ descending order, and a tie comes in ascending file name compared as bytes.
 it folds, trims, measures the file it is about to write, writes the changelog, and deletes the
 shipped fragments. `shipped_left` names a fragment still in the directory.
 
+A refold may take corrected fragment text from a commit on main. `with_corrected` replaces the
+tag's text for each shipped name the corrected set holds, ignores a corrected name the release did
+not ship, and keeps the tag's text for a shipped name the set lacks. `fold` and `apply` take those
+pairs as `corrected_fragments`, and `apply` refuses a shipped name on main whose bytes differ from
+the corrected text, because a dispatch must name the commit whose text matches main.
+
 The prose cap judges the file the fold writes, not the file as it stood before: the released
 sections that would take the file over the cap, or within 10 per cent of it, move, oldest first, to
 `CHANGELOG-archive.md`, a page the fold creates on the first crossing and appends to after that.
@@ -180,6 +186,16 @@ def text(dir):
     return '\n\n'.join(entry for _, entry in read(dir))
 
 
+def with_corrected(released_fragments, corrected_fragments):
+    """The released `(name, text)` pairs with the corrected text where it holds the name.
+
+    A corrected name the release did not ship is ignored, and a shipped name the corrected set
+    lacks keeps the tag's text, so the shipped names and their order stay the released ones.
+    """
+    corrected = {name: entry for name, entry in corrected_fragments}
+    return [(name, corrected.get(name, entry)) for name, entry in released_fragments]
+
+
 def shipped_left(dir, names):
     """The names in `names` still present in `dir`, in the order given."""
     directory = Path(dir)
@@ -281,18 +297,21 @@ def place_history(text, archive_text):
 
 
 def fold(changelog, released_changelog, released_fragments, current_fragments, tag, date,
-         trim_to=2):
+         trim_to=2, corrected_fragments=()):
     """(text, names): the changelog with the release's fragments and bullets under a new heading.
 
     `released_fragments` is the `(name, text)` pairs `read` returned at the tag, and every emitted
-    fragment entry is that text, never a reread of the working tree. The fragments come first, in
-    their order, then the bullets that were under the released `## Unreleased`, in file order: those
+    fragment entry is that name's text, never a reread of the working tree: `corrected_fragments`
+    holds a commit on main's pairs, and `with_corrected` replaces the tag's text for each shipped
+    name the set holds. `notes` still prints the tag's text. The fragments come first, in their
+    order, then the bullets that were under the released `## Unreleased`, in file order: those
     bullets are the pre-migration remainder, and keeping them below leaves the ordered run
     unbroken. `names` is the shipped names, the newest `trim_to` released sections stay, and a
     changelog with nothing to ship comes back unchanged, byte for byte.
     """
-    names = [name for name, _ in released_fragments]
-    shipped = [entry for _, entry in released_fragments]
+    released = with_corrected(released_fragments, corrected_fragments)
+    names = [name for name, _ in released]
+    shipped = [entry for _, entry in released]
     before, entries, after = split(changelog)
     migrated = split(released_changelog)[1]
     moved = [entry for entry in entries if entry in migrated]
@@ -345,15 +364,18 @@ def baseline_failures(path, key_path, found, rows):
 
 
 def apply(changelog_path, released_changelog_path, released_fragments, current_fragments, tag,
-          date, trim_to=2, archive_path=None):
+          date, trim_to=2, archive_path=None, corrected_fragments=()):
     """0 with the changelog written, or 1 with one line naming what refused.
 
     The steps run in this order, and the first three write nothing. A changelog that already
     carries `## <tag> ` runs `shipped_left` first, so a run reports finished only with no shipped
     name left; with none left it prints `done:` and returns 0. A released name absent from
     `current_fragments` returns 1 naming it, because a hand deletion or a conflict resolution has
-    removed a whole entry. A name in both whose bytes differ returns 1 naming it, because shipping
-    it would release new text under the old entry and deleting it would drop the change. `fold` and
+    removed a whole entry. A name in both whose bytes differ from the effective text returns 1
+    naming it, because shipping it would release new text under the old entry and deleting it would
+    drop the change; when `corrected_fragments` holds that name, the message names the corrected
+    text the commit holds and asks for a commit whose text matches main. A corrected fragment's
+    text replaces the tag's in the fold, and `notes` still prints the tag's text. `fold` and
     `keep` build the text, `place_history` moves the released sections the file cannot hold to
     `archive_path` (`CHANGELOG-archive.md` beside the changelog by default), the file the fold
     writes is judged by `prose_caps.check` and the page by its sentences alone with the repository's
@@ -380,13 +402,20 @@ def apply(changelog_path, released_changelog_path, released_fragments, current_f
             print(f'{name}: the released fragment is gone from {DIRECTORY}; restore it or take the '
                   f'release again', file=sys.stderr)
             return 1
-    for name, entry in released_fragments:
+    effective = with_corrected(released_fragments, corrected_fragments)
+    corrected_names = {name for name, _ in corrected_fragments}
+    for name, entry in effective:
         if name in current and current[name] != entry:
-            print(f'{name}: the fragment changed after the tag, and {tag} releases the text it held '
-                  f'then; take a new slug for the change', file=sys.stderr)
+            if name in corrected_names:
+                print(f'{name}: the fragment on main differs from the corrected text the named '
+                      f'commit holds; name a commit whose text matches main, or take a new slug '
+                      f'for the change', file=sys.stderr)
+            else:
+                print(f'{name}: the fragment changed after the tag, and {tag} releases the text it held '
+                      f'then; take a new slug for the change', file=sys.stderr)
             return 1
     new_text, names = fold(changelog, released, released_fragments, current_fragments, tag, date,
-                           trim_to)
+                           trim_to, corrected_fragments)
     new_text = keep(new_text, trim_to)
     page_path = Path(archive_path) if archive_path else current_path.parent / ARCHIVE
     page_before = page_path.read_text(encoding='utf-8') if page_path.exists() else None
@@ -942,6 +971,77 @@ def selftest():
         code, printed = fold_in_page_fixture(twenty_five_path, twenty_five_pairs)
         expect('25 a row that matches nothing fails', (code, 'drop the row' in printed),
                (1, True))
+
+        # 26. with_corrected: the corrected set's text replaces a shipped name's, a name it holds
+        # that the release did not ship is ignored, and a shipped name it lacks keeps the tag's.
+        released_pairs = [('272-alpha.md', '- tag two'), ('271-beta.md', '- tag one')]
+        corrected_pairs = [('272-alpha.md', '- corrected two'), ('299-later.md', '- later')]
+        expect('26 with_corrected replaces, ignores and keeps',
+               with_corrected(released_pairs, corrected_pairs),
+               [('272-alpha.md', '- corrected two'), ('271-beta.md', '- tag one')])
+
+        # 27. A fold with corrected pairs emits the corrected text and names the released names.
+        twenty_six_path, twenty_six_changelog, twenty_six_dir = tree(root, 'twenty-six')
+        for name, entry in (('272-alpha.md', '- tag two'), ('271-beta.md', '- tag one')):
+            write(twenty_six_dir, name, entry)
+        current_pairs = read(str(twenty_six_dir))
+        corrected = [('272-alpha.md', '- corrected two')]
+        folded, names = fold('# C\n\n## Unreleased\n\nNothing yet.\n\n## v25\n\n- old\n',
+                             '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25\n\n- old\n',
+                             current_pairs, current_pairs, 'v26', '2026-12-15',
+                             corrected_fragments=corrected)
+        expect('27 fold emits the corrected text',
+               '## v26 (2026-12-15)\n\n- corrected two\n\n- tag one\n\n## v25' in folded, True)
+        expect('27 fold names the released names', names, ['272-alpha.md', '271-beta.md'])
+
+        # 28. apply with corrected pairs: the tag's text differs from main, the corrected text is
+        # what ships, only the shipped names are deleted, and a later fragment stays.
+        twenty_eight_path, twenty_eight_changelog, twenty_eight_dir = tree(root, 'twenty-eight')
+        write(twenty_eight_dir, '272-alpha.md', '- corrected two')
+        write(twenty_eight_dir, '271-beta.md', '- tag one')
+        write(twenty_eight_dir, '299-later.md', '- later')
+        current_pairs = read(str(twenty_eight_dir))
+        released_only = [('272-alpha.md', '- tag two'), ('271-beta.md', '- tag one')]
+        corrected = [('272-alpha.md', '- corrected two')]
+        changelog(twenty_eight_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n')
+        code = apply(str(twenty_eight_changelog), str(twenty_eight_changelog), released_only,
+                     current_pairs, 'v26', '2026-12-15', corrected_fragments=corrected)
+        folded = twenty_eight_changelog.read_text(encoding='utf-8')
+        expect('28 apply writes', code, 0)
+        expect('28 the corrected text ships',
+               '## v26 (2026-12-15)\n\n- corrected two\n\n- tag one\n\n## v25' in folded, True)
+        expect('28 only the shipped names are deleted',
+               sorted(entry.name for entry in twenty_eight_dir.iterdir()), ['299-later.md'])
+        expect('28 Unreleased reads the pointer line',
+               '## Unreleased\n\nChanges for the next release are in changelog.d/.\n\n## v26'
+               in folded, True)
+
+        # 29. apply's mismatch messages: main differs from the corrected text, so the corrected run
+        # names the commit's text and writes nothing; with no corrected text, the same bytes take
+        # the changed-after-tag message and write nothing.
+        twenty_nine_path, twenty_nine_changelog, twenty_nine_dir = tree(root, 'twenty-nine')
+        write(twenty_nine_dir, '272-alpha.md', '- main text')
+        current_pairs = read(str(twenty_nine_dir))
+        released_only = [('272-alpha.md', '- tag text')]
+        corrected = [('272-alpha.md', '- corrected text')]
+        changelog(twenty_nine_changelog,
+                  '# C\n\n## Unreleased\n\nNothing yet.\n\n## v25 (2026-12-14)\n\n- old\n')
+        before = twenty_nine_changelog.read_text(encoding='utf-8')
+        code, printed = captured(apply, str(twenty_nine_changelog), str(twenty_nine_changelog),
+                                 released_only, current_pairs, 'v26', '2026-12-15', 2, None,
+                                 corrected)
+        expect('29 the corrected mismatch is named',
+               (code, 'differs from the corrected text the named commit holds' in printed),
+               (1, True))
+        expect('29 the corrected mismatch writes nothing',
+               twenty_nine_changelog.read_text(encoding='utf-8'), before)
+        code, printed = captured(apply, str(twenty_nine_changelog), str(twenty_nine_changelog),
+                                 released_only, current_pairs, 'v26', '2026-12-15')
+        expect('29 the changed-after-tag message without corrected text',
+               (code, 'the fragment changed after the tag' in printed), (1, True))
+        expect('29 the changed-after-tag refusal writes nothing',
+               twenty_nine_changelog.read_text(encoding='utf-8'), before)
 
     print('changelog_fragments selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1

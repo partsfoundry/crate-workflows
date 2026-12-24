@@ -8,7 +8,7 @@
 | `.github/workflows/mutation.yml` | a schedule and a dispatch, no pull request open | `lag`, `mutation-plan`, `mutation` (one per shard), `mutation-verdict` (named `mutation`), `mutation-record`, `mutation-issue` |
 | `.github/workflows/fuzz.yml` | a weekly schedule, no pull request open | `lag`, `fuzz` |
 | `.github/workflows/release.yml` | a dispatch naming a version | `gate`, `tag`, `publish` |
-| `.github/workflows/release-weekly.yml` | this repository only: a weekly schedule and a dispatch; a dispatch naming refold cuts that release's changelog pull request again from main, or opens it when the release has no fold; a release whose fold did not appear dispatches that refold itself once the marker catches up | `release`, `refold` |
+| `.github/workflows/release-weekly.yml` | this repository only: a weekly schedule and a dispatch; a dispatch naming refold cuts that release's changelog pull request again from main, or opens it when the release has no fold, and may name `fragments-commit` on main for corrected fragments; a release whose fold did not appear dispatches that refold itself once the marker catches up | `release`, `refold` |
 | `.github/workflows/recut.yml` (provisional name) | this repository only: a push to main and a dispatch; re-cuts an armed app pull request that fell behind its base | `recut` |
 | `.github/workflows/label.yml` | every pull request push; adds `needs-architect` when a rule fires and removes its own when none does | `label` |
 | `.github/workflows/hold.yml` | pull request, body and label events; every 15 minutes | `hold`, `rerun` |
