@@ -17,8 +17,12 @@ settings="$(dirname "$0")/../settings/repository-settings.json"
 
 labels="$(python3 - "$settings" <<'EOF'
 import json, sys
-for label in json.load(open(sys.argv[1]))['labels']:
-    print('|'.join(label[k] for k in ('name', 'color', 'description')))
+data = json.load(open(sys.argv[1]))
+palette = {name: color for name, color in data['label_palette'].items()
+           if not name.startswith('_')}
+for label in data['labels']:
+    name = label['name']
+    print('|'.join((name, palette[name], label['description'])))
 EOF
 )"
 

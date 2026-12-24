@@ -107,6 +107,10 @@ assert '--owner "${{ github.repository_owner }}"' in label, 'label.yml does not 
 PY
 echo "ok"
 
+echo "==> the label palette"
+"$py" helpers/settings_labels.py --check || fail "the label palette fails its rules"
+echo "ok"
+
 echo "==> python selftests"
 # A gate that cannot import a module it needs stops here, not in a section that reads as green.
 "$py" helpers/lint_python_deps.py --check
@@ -114,7 +118,7 @@ echo "==> python selftests"
 # gap in this list rather than an invisible gap in a grep.
 for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names british_spelling service_model contract_names question_shape ordinals organization standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
 	base_token_head_check clippy_record issue_forms memory_fence organization_rename workflow_checkout_retry workflow_parses observed_failing counted_claims stdlib_imports cache_save_scope \
-	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies existing_tag newest_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on; do
+	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies existing_tag newest_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage settings_labels scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on; do
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest

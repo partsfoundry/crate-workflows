@@ -15,21 +15,46 @@ fail=0
 repo=partsfoundry/rsext4
 
 # The stand-in answers `gh api` from the files in $work: live.json for the repository read, cargo.toml
-# for the raw Cargo.toml, an empty list for a list and an empty object for anything else.
+# for the raw Cargo.toml, STUB_LABELS for the labels read, an empty list for a list and an empty
+# object for anything else. STUB_LOG, when set, logs every invocation as method, path, arguments and
+# request body (the body is read from standard input only when --input is among the arguments).
 mkdir "$work/bin" "$work/py" "$work/crates"
 cat >"$work/bin/gh" <<'STUB'
 #!/bin/sh
-for last; do :; done
+args_line="$*"
+if [ "${1:-}" = api ]; then shift; fi
+method=GET
+path=
+has_input=0
+prev=
+for a in "$@"; do
+	if [ "$prev" = method ]; then method="$a"; prev=; continue; fi
+	if [ "$prev" = option ]; then prev=; continue; fi
+	case "$a" in
+	--method|-X) prev=method ;;
+	--input) has_input=1; prev=option ;;
+	-f|-F|--field|--raw-field|--header|-H|--jq|-q) prev=option ;;
+	-*) ;;
+	*) if [ -z "$path" ]; then path="$a"; fi ;;
+	esac
+done
+body=
+if [ "$has_input" = 1 ]; then
+	body="$(cat)"
+fi
+if [ -n "${STUB_LOG:-}" ]; then
+	printf '%s\t%s\t%s\t%s\n' "$method" "$path" "$args_line" "$body" >>"$STUB_LOG"
+fi
+base="${path%%\?*}"
 if [ -n "${STUB_WORKFLOWS_ERROR:-}" ]; then
-	case "${last%%\?*}" in
+	case "$base" in
 	repos/partsfoundry/rsext4/actions/workflows)
 		printf 'gh: Resource not accessible by integration (HTTP 403)\ngh: This API operation needs the "repo" scope.\n' >&2
 		exit 1 ;;
 	esac
 fi
 if [ -n "${STUB_RUNS:-}" ]; then
-	path="${last%%\?*}"
-	case "$path" in
+	case "$base" in
 	repos/partsfoundry/rsext4/actions/workflows) cat "$STUB_RUNS/workflows.json"; exit 0 ;;
 	repos/partsfoundry/rsext4/actions/workflows/1/runs) cat "$STUB_RUNS/check-runs.json"; exit 0 ;;
 	repos/partsfoundry/rsext4/actions/workflows/2/runs) cat "$STUB_RUNS/proofs-runs.json"; exit 0 ;;
@@ -39,9 +64,20 @@ if [ -n "${STUB_RUNS:-}" ]; then
 	repos/partsfoundry/rsext4/actions/runs/13/jobs) cat "$STUB_RUNS/hold-jobs.json"; exit 0 ;;
 	esac
 fi
-case "$last" in
+if [ -n "${STUB_LABELS_ERROR:-}" ]; then
+	case "$base" in
+	repos/partsfoundry/rsext4/labels)
+		printf 'gh: label read failed (HTTP 500)\n' >&2
+		exit 1 ;;
+	esac
+fi
+case "$base" in
 repos/partsfoundry/rsext4) cat "$STUB_DIR/live.json" ;;
 repos/partsfoundry/rsext4/contents/Cargo.toml) cat "$STUB_DIR/cargo.toml" ;;
+repos/partsfoundry/rsext4/labels)
+	if [ -n "${STUB_LABELS:-}" ]; then cat "$STUB_LABELS"; else echo '[]'; fi ;;
+repos/partsfoundry/rsext4/labels/*) echo '{}' ;;
+repos/partsfoundry/rsext4/rulesets) echo '[]' ;;
 */rulesets | *labels*) echo '[]' ;;
 *) echo '{}' ;;
 esac
@@ -299,6 +335,311 @@ if printf '%s\n' "$out" | grep -q '^second line'; then
 	printf '%s\n' "$out" >&2
 	fail=1
 fi
+
+# The label palette end to end. The stub serves STUB_LABELS for the label list, logs each request
+# when STUB_LOG is set, and fails the read when STUB_LABELS_ERROR is set.
+python3 - "settings/repository-settings.json" "$work" <<'PY'
+import json, os, sys
+
+settings = json.load(open(sys.argv[1]))
+work = sys.argv[2]
+palette = {k: v for k, v in settings['label_palette'].items() if not k.startswith('_')}
+required = settings['labels']
+
+
+def live(colors=None, descriptions=None, names=None, extra=()):
+    colors = colors or {}
+    descriptions = descriptions or {}
+    out = []
+    for entry in required:
+        name = entry['name']
+        if names is not None and name not in names:
+            continue
+        out.append({'name': name,
+                    'color': colors.get(name, palette[name]),
+                    'description': descriptions.get(name, entry['description'])})
+    for name, color, description in extra:
+        out.append({'name': name, 'color': color, 'description': description})
+    return out
+
+
+def dump(filename, labels):
+    with open(os.path.join(work, filename), 'w') as f:
+        json.dump(labels, f)
+
+
+dump('labels-bad.json', live(colors={'blocked': '000001'},
+                             extra=[('help wanted', '000002', 'help')]))
+dump('labels-unknown.json', live(extra=[('mystery', '123456', 'unknown')]))
+dump('labels-dry.json', live(colors={'blocked': '000001'},
+                             extra=[('help wanted', '000002', 'help')]))
+dump('labels-right.json', live(extra=[('help wanted', palette['help wanted'], 'help')]))
+dump('labels-desc.json', live(descriptions={'blocked': 'wrong description'},
+                              extra=[('help wanted', palette['help wanted'], 'help')]))
+dump('labels-apply.json',
+     live(names={e['name'] for e in required} - {'triaged'},
+          extra=[('help wanted', '000003', 'help')]))
+PY
+
+python3 - "settings/repository-settings.json" "$work/declined-settings.json" <<'PY'
+import json, sys
+
+settings = json.load(open(sys.argv[1]))
+settings['profiles']['published-crate']['declined'] = {
+    'labels': 'judged by the repository own record, not this template'
+}
+with open(sys.argv[2], 'w') as f:
+    json.dump(settings, f)
+PY
+
+printf '{"topics": [%s, "filesystem"], "description": "A stand-in description", "homepage": ""}\n' \
+	"$shared" >"$work/live.json"
+
+# (a) check-settings reports a wrong color of each kind and no missing second-kind label.
+rc=0
+out="$(STUB_DIR="$work" STUB_LABELS="$work/labels-bad.json" PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, label colors: exit $rc, wanted 0 or 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for line in "  - label blocked: color is 000001, file says 554400" \
+	"  - label help wanted: color is 000002, file says 008672"; do
+	if ! printf '%s\n' "$out" | grep -qxF "$line"; then
+		echo "settings-main selftest: check-settings, label colors: wanted '$line' in:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
+if printf '%s\n' "$out" | grep -qF 'label bug'; then
+	echo "settings-main selftest: check-settings, label colors: a missing second-kind label was reported:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# (b) check-settings reports an unknown live label.
+rc=0
+out="$(STUB_DIR="$work" STUB_LABELS="$work/labels-unknown.json" PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, unknown label: exit $rc, wanted 0 or 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if ! printf '%s\n' "$out" | grep -qxF "  - label mystery: not in the palette"; then
+	echo "settings-main selftest: check-settings, unknown label: wanted the unnamed live label finding:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# (c) check-settings with labels declined prints the declined line, reports no label finding and
+# makes no labels request.
+: >"$work/log"
+rc=0
+out="$(STUB_DIR="$work" STUB_LABELS="$work/labels-bad.json" STUB_LOG="$work/log" \
+	PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/check-settings "$repo" --settings "$work/declined-settings.json" 2>&1)" || rc=$?
+if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, declined labels: exit $rc, wanted 0 or 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if ! printf '%s\n' "$out" | grep -qF 'labels: declined; '; then
+	echo "settings-main selftest: check-settings, declined labels: no declined line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if printf '%s\n' "$out" | grep -qF '  - label '; then
+	echo "settings-main selftest: check-settings, declined labels: reported a label finding:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if grep -qF 'repos/partsfoundry/rsext4/labels' "$work/log"; then
+	echo "settings-main selftest: check-settings, declined labels: made a labels request:" >&2
+	cat "$work/log" >&2
+	fail=1
+fi
+
+# (d) apply-settings --labels-only --dry-run plans the two wrong colors, plans nothing when both are
+# right, and names a description-only repair.
+rc=0
+out="$(STUB_DIR="$work" STUB_LABELS="$work/labels-dry.json" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --labels-only --dry-run 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings dry run, label colors: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+got="$(printf '%s\n' "$out" | grep -c '^apply-settings: (dry run) label ' || true)"
+if [ "$got" != 2 ]; then
+	echo "settings-main selftest: apply-settings dry run, label colors: $got label lines, wanted 2:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for line in "apply-settings: (dry run) label blocked (PATCH color 554400): repos/partsfoundry/rsext4/labels/blocked" \
+	"apply-settings: (dry run) label help wanted (PATCH color 008672): repos/partsfoundry/rsext4/labels/help%20wanted"; do
+	if ! printf '%s\n' "$out" | grep -qxF "$line"; then
+		echo "settings-main selftest: apply-settings dry run, label colors: wanted '$line' in:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
+
+rc=0
+out="$(STUB_DIR="$work" STUB_LABELS="$work/labels-right.json" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --labels-only --dry-run 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings dry run, matching labels: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+got="$(printf '%s\n' "$out" | grep -c '^apply-settings: (dry run) label ' || true)"
+if [ "$got" != 0 ]; then
+	echo "settings-main selftest: apply-settings dry run, matching labels: $got label lines, wanted 0:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if ! printf '%s\n' "$out" | grep -qxF 'apply-settings: dry run complete'; then
+	echo "settings-main selftest: apply-settings dry run, matching labels: no dry run complete line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+rc=0
+out="$(STUB_DIR="$work" STUB_LABELS="$work/labels-desc.json" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --labels-only --dry-run 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings dry run, label description: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+got="$(printf '%s\n' "$out" | grep -c '^apply-settings: (dry run) label ' || true)"
+if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qxF 'apply-settings: (dry run) label blocked (PATCH description): repos/partsfoundry/rsext4/labels/blocked'; then
+	echo "settings-main selftest: apply-settings dry run, label description: wanted one blocked description line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# (e) a real labels-only run sends only label requests: the GET, a color-only PATCH for help wanted
+# and a POST for triaged.
+: >"$work/log"
+rc=0
+out="$(STUB_DIR="$work" STUB_LABELS="$work/labels-apply.json" STUB_LOG="$work/log" \
+	PATH="$work/bin:$PATH" python3 script/apply-settings "$repo" --labels-only 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings labels-only: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if ! printf '%s\n' "$out" | grep -qxF 'apply-settings: labels applied'; then
+	echo "settings-main selftest: apply-settings labels-only: no labels applied line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if ! python3 - "$work/log" <<'PY'
+import json, sys
+
+rows = []
+with open(sys.argv[1]) as f:
+    for line in f:
+        line = line.rstrip('\n')
+        parts = line.split('\t')
+        if len(parts) < 4:
+            sys.exit(f'bad log line: {line!r}')
+        rows.append((parts[0], parts[1], parts[2], '\t'.join(parts[3:])))
+if len(rows) != 3:
+    sys.exit(f'wanted 3 requests, got {rows}')
+if any(not row[1].startswith('repos/partsfoundry/rsext4/labels') for row in rows):
+    sys.exit(f'non-label request: {rows}')
+gets = [r for r in rows if r[0] == 'GET' and
+        r[1] == 'repos/partsfoundry/rsext4/labels?per_page=100']
+if len(gets) != 1:
+    sys.exit(f'wanted one label list GET, got {gets}')
+patches = [r for r in rows if r[0] == 'PATCH']
+if len(patches) != 1 or not patches[0][1].endswith('/labels/help%20wanted'):
+    sys.exit(f'wanted one help wanted PATCH, got {patches}')
+if json.loads(patches[0][3]) != {'color': '008672'}:
+    sys.exit(f'the PATCH carries more than color: {patches[0]}')
+posts = [r for r in rows if r[0] == 'POST']
+if len(posts) != 1 or posts[0][1] != 'repos/partsfoundry/rsext4/labels':
+    sys.exit(f'wanted one triaged POST, got {posts}')
+body = json.loads(posts[0][3])
+if body.get('name') != 'triaged' or body.get('color') != 'fbca04' or 'description' not in body:
+    sys.exit(f'the POST does not name triaged with color and description: {body}')
+PY
+then
+	echo "settings-main selftest: apply-settings labels-only: the request log does not match:" >&2
+	cat "$work/log" >&2
+	fail=1
+fi
+
+# (f) apply-settings --labels-only on the declined-labels settings makes no request.
+: >"$work/log"
+rc=0
+out="$(STUB_DIR="$work" STUB_LOG="$work/log" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --settings "$work/declined-settings.json" \
+	--labels-only 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings labels-only, declined labels: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if ! printf '%s\n' "$out" | grep -qxF 'apply-settings: nothing to apply; profile published-crate declines labels'; then
+	echo "settings-main selftest: apply-settings labels-only, declined labels: no declined message:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if [ -s "$work/log" ]; then
+	echo "settings-main selftest: apply-settings labels-only, declined labels: made a request:" >&2
+	cat "$work/log" >&2
+	fail=1
+fi
+
+# (h) a failed labels read refuses in both a real and a dry labels-only run, with no other request.
+for dry in "" "--dry-run"; do
+	: >"$work/log"
+	rc=0
+	# shellcheck disable=SC2086 # dry is one optional word
+	out="$(STUB_DIR="$work" STUB_LABELS_ERROR=1 STUB_LOG="$work/log" PATH="$work/bin:$PATH" \
+		python3 script/apply-settings "$repo" --labels-only $dry 2>&1)" || rc=$?
+	if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+		echo "settings-main selftest: apply-settings labels-only, failed read '$dry': exit $rc, wanted 1 and no crash:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+	if ! printf '%s\n' "$out" | grep -qF 'REFUSED at read existing labels'; then
+		echo "settings-main selftest: apply-settings labels-only, failed read '$dry': no refusal line:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+	if [ "$(wc -l <"$work/log")" -ne 1 ] ||
+		! grep -qF 'repos/partsfoundry/rsext4/labels?per_page=100' "$work/log"; then
+		echo "settings-main selftest: apply-settings labels-only, failed read '$dry': wanted the GET alone:" >&2
+		cat "$work/log" >&2
+		fail=1
+	fi
+done
+
+# (i) script/sync-labels sends each required label with its palette color.
+: >"$work/log"
+rc=0
+out="$(PATH="$work/bin:$PATH" STUB_LOG="$work/log" sh script/sync-labels "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: sync-labels: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for pair in needs-architect:b60205 architect-ruled:0e8a16 held-by-lane:ffaa77 \
+	dependency-review:ff00ff triaged:fbca04 blocked:554400; do
+	name="${pair%%:*}"
+	color="${pair##*:}"
+	if ! grep -F "new_name=$name" "$work/log" | grep -qF "color=$color"; then
+		echo "settings-main selftest: sync-labels: no request names $name with color=$color:" >&2
+		cat "$work/log" >&2
+		fail=1
+	fi
+done
 
 [ "$fail" = 0 ] || exit 1
 echo "settings-main selftest: ok"
