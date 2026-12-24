@@ -277,8 +277,9 @@ def main(argv):
 
 
 # Stands in for cargo in the selftest: `list` writes list.json's text to the path in `list-path`, or
-# to kani-list.json without that file, and prints the path unless `list-unprinted` exists; a run
-# writes its arguments to ran.txt and closes with the harness count plus the number in `drift`.
+# to kani-list.json without that file, prints the path unless `list-unprinted` exists, and exits with
+# the number in `list-exit`, or 0 without that file; a run writes its arguments to ran.txt and closes
+# with the harness count plus the number in `drift`.
 FAKE_CARGO = '''#!/usr/bin/env python3
 import os, sys
 if sys.argv[2] == 'list':
@@ -290,7 +291,7 @@ if sys.argv[2] == 'list':
     open(path, 'w').write(open('list.json').read())
     if not os.path.exists('list-unprinted'):
         print(f'Wrote list results to {os.path.abspath(path)}')
-    sys.exit(0)
+    sys.exit(int(open('list-exit').read()) if os.path.exists('list-exit') else 0)
 open('ran.txt', 'a').write(' '.join(sys.argv[1:]) + '\\n')
 n = sys.argv.count('--harness') + int(open('drift').read())
 print(f'Complete - {n} successfully verified harnesses, 0 failures, {n} total.')
@@ -395,6 +396,9 @@ def selftest():
         manifest.unlink()
         expect('run: one fewer verified is red', go(1, drift=-1), 1)
         expect('run: a failing Kani is red', go(1, code=1), 1)
+        (root / 'list-exit').write_text('1')
+        expect('run: a failing list is red', go(1), 1)
+        (root / 'list-exit').unlink()
         expect('run: a refused argument is red', go(1, args='--tests'), 1)
         (root / '.github').mkdir()
         (root / SECONDS_FILE).write_text('gone 5\n')

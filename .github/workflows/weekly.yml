@@ -39,8 +39,8 @@ on:
           secret named SETTINGS_TOKEN covers every crate repository at once.
         required: false
 
-# No top-level permissions: every job below names its own, contents: read, except compared-crates,
-# which takes what the caller grants (see that job). A top-level block would bind compared-crates
+# No top-level permissions: every job below names its own, contents: read, except compared-crates and
+# weekly-issue, which take what the caller grants (see those jobs). A top-level block would bind them
 # too, and a job here that asked for issues: write by name would fail the caller's whole run at
 # startup whenever the caller had not granted it (helpers/workflow_shape.py, INHERITS_CALLER).
 

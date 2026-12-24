@@ -1,8 +1,9 @@
 # The packages of the organizations' own crates: every library crate repository of partsfoundry,
-# plus moho_abi. helpers/architect-label-rules.py does not hold a plain crates.io requirement for
-# one of these as a dependency new to a crate's graph, because the release workflow of our own
-# repositories is the only thing that publishes them. One package name per line; `#` begins a
-# comment. A package joins this list when its repository joins partsfoundry or publishes.
+# plus file_system_fixture, moho_abi and subtree_scope, whose repositories are in nifeos.
+# helpers/architect-label-rules.py does not hold a plain crates.io requirement for one of these as a
+# dependency new to a crate's graph, because the release workflow of our own repositories is the only
+# thing that publishes them. One package name per line; `#` begins a comment. A package joins this
+# list when its repository joins partsfoundry or publishes.
 byte_glob
 capability_table
 designware_ethernet_quality_of_service

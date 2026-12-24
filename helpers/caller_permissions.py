@@ -14,6 +14,11 @@ top-level block from the reusable workflow, then requires the calling job to gra
 level. A caller that grants `contents: read` where the workflow asks `contents: write` is a
 finding, and so is one that names the permission nowhere.
 
+A job that takes the caller's token as granted names no permission, so the workflow cannot say what
+it needs: INHERITED does. A caller that grants less than that does not fail; the job's write is
+refused and ends in a warning nobody reads. The cases are the issue jobs of weekly.yml and
+mutation.yml, and the jobs of hold.yml and label.yml that rerun a hold check.
+
 The scaffold callers are the source a crate repository copies, so they are checked here by
 default. A crate repository can run the same command against its own `.github/workflows`.
 """
@@ -24,9 +29,18 @@ from pathlib import Path
 
 LEVEL = {'none': 0, 'read': 1, 'write': 2}
 
-# The workflows a caller must grant enough for. A new permission in release.yml needs no change
-# here or anywhere else: the requirement is read from the workflow itself.
-CHECKED = ('release.yml',)
+# The workflows a caller must grant enough for. A new permission a job in one of them names needs no
+# change here or anywhere else: the requirement is read from the workflow itself.
+CHECKED = ('release.yml', 'weekly.yml', 'mutation.yml', 'hold.yml', 'label.yml')
+
+# {workflow: {permission: level}}: what the jobs that name no permission need from the caller's
+# grant (helpers/workflow_shape.py, INHERITS_CALLER, lists those jobs).
+INHERITED = {
+    'hold.yml': {'actions': 'write'},
+    'label.yml': {'actions': 'write'},
+    'mutation.yml': {'issues': 'write'},
+    'weekly.yml': {'issues': 'write'},
+}
 
 # The caller shapes the scaffold ships. Both are copied into a crate repository, one crate or
 # several, so both must grant what the called workflow asks.
@@ -155,7 +169,7 @@ def check(callers, workflows_dir, checked=CHECKED):
         if not path.is_file():
             needs[name] = None
             continue
-        needs[name] = required(path.read_text())
+        needs[name] = {**required(path.read_text()), **INHERITED.get(name, {})}
 
     findings = []
     for directory in callers:
@@ -244,6 +258,18 @@ def selftest():
         write(wf, 'release.yml', workflow.replace('      actions: write\n', ''))
         expect('the requirement comes from the workflow',
                [f for f in check((str(callers),), wf) if 'bad.yml' in f], [])
+
+        # A job that inherits the caller's token names no permission; INHERITED states its need.
+        weekly = good.replace('release.yml@', 'weekly.yml@').replace(
+            '      actions: write\n      id-token: write\n', '      issues: write\n')
+        write(wf, 'weekly.yml', 'on:\n  workflow_call:\njobs:\n  lag:\n    permissions:\n'
+              '      contents: read\n  weekly-issue:\n    runs-on: x\n')
+        write(callers, 'weekly.yml', weekly + weekly.split('jobs:\n')[1].replace(
+            '  release:\n', '  second:\n').replace('      issues: write\n', ''))
+        got = [f for f in check((str(callers),), wf) if '/weekly.yml' in f]
+        expect('one of two weekly callers grants no issues: write', len(got), 1)
+        expect('the finding names the job and the permission',
+               bool(got) and "'second'" in got[0] and 'issues: nothing' in got[0], True)
 
     print('caller_permissions selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
