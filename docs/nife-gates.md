@@ -43,7 +43,7 @@
 | tracked-but-ignored files | same check | `check / standalone` |
 | job budgets | a budgets file and a warn-at-85%, fail-over check on the heavy jobs | `helpers/job_budget.py` and its `BUDGET_DEFAULTS` table, the home of the defaults; the caller's `.github/ci-job-budgets` holds only a measured exception |
 | CodeQL | same job, advanced setup, `build-mode: none` | `check / supply-chain` |
-| `Co-Authored-By` commit hook | documented in the scaffold's `.githooks`; a crate repository copies nife's hook file | scaffold |
+| `Co-Authored-By` commit hook | `scaffold/.githooks/commit-msg` asks it of a commit made from an agent's shell; a crate repository copies that file | scaffold |
 | lane owner hooks | the same files as nife's `.githooks`, refusing a commit or push under another lane owner (nifeos/agent_workflow#22) | scaffold |
 | empty diff | a merge that changes no file is refused | `check / supply-chain` |
 | a draft says what it is blocked on | a draft's body carries a `Blocked on:` line naming what has not happened ([draft-pull-requests.md](draft-pull-requests.md)) | `check / supply-chain` |
