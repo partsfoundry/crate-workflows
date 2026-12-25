@@ -146,7 +146,7 @@ jobs:
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      # Full history and no blobs: the dependency rule reads base manifests out of git.
+      # Full history and no blobs: the semver rule reads the merge base and the release tags.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
@@ -165,7 +165,8 @@ jobs:
           base=$(.crate-workflows/helpers/scope-merge-base.sh \
               "${{ github.event.pull_request.base.ref }}" \
               "${{ github.event.pull_request.base.sha }}")
-          if ! grep -qE '(\.rs|(^|/)Cargo\.toml)$' <<< "$(git diff --name-only "$base" HEAD)"; then
+          git diff -z --name-only "$base" HEAD > "$RUNNER_TEMP/names"
+          if ! grep -zqE '(\.rs|(^|/)Cargo\.toml)$' "$RUNNER_TEMP/names"; then
             echo "no Rust source or manifest change; the semver rule does not run"
             echo "verdict=none" >> "$GITHUB_OUTPUT"
             exit 0

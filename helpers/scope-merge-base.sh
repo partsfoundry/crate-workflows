@@ -4,9 +4,9 @@
 # group's) OWN changes against, printing the merge-base sha on stdout.
 #
 #     helpers/scope-merge-base.sh [<base-ref>] [<fallback-base-sha>]
-#         prints the merge-base sha (HEAD vs "origin/<base-ref>") on stdout, exit 0.
-#         if <base-ref> is empty, or "origin/<base-ref>" does not exist locally, falls back to
-#         <fallback-base-sha>.
+#         prints the merge-base sha (HEAD vs "refs/remotes/origin/<base-ref>") on stdout, exit 0.
+#         if <base-ref> is empty, or "refs/remotes/origin/<base-ref>" does not exist locally,
+#         falls back to <fallback-base-sha>.
 #         prints nothing and exits 1 if neither resolves to a commit (the caller decides its own
 #         further fallback, same as before this script existed: a plain `push` event has no
 #         base-ref and no fallback sha either, and every caller already falls back further, to
@@ -60,7 +60,7 @@ fallback="${2:-}"
 
 candidate=""
 if [ -n "$base_ref" ]; then
-	candidate="origin/$base_ref"
+	candidate="refs/remotes/origin/$base_ref"
 	if ! git rev-parse --verify --quiet "$candidate" >/dev/null 2>&1; then
 		candidate=""
 	fi

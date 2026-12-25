@@ -79,7 +79,7 @@ echo "ok"
 echo "==> the semver rule's trigger filter"
 # label.yml repeats helpers/semver-rule.sh's filter to skip the install; the selftest proves the
 # helper's copy, so the two must stay the same text.
-filter="grep -qE '(\\.rs|(^|/)Cargo\\.toml)\$'"
+filter="grep -zqE '(\\.rs|(^|/)Cargo\\.toml)\$'"
 for f in .github/workflows/label.yml helpers/semver-rule.sh; do
 	grep -qF "$filter" "$f" || fail "$f does not carry the semver trigger filter $filter"
 done

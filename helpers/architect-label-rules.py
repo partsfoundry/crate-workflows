@@ -269,6 +269,8 @@ def run(base_rev, diff_text, judging, template):
         mode, _, path = entry.partition('\t')
         if mode.startswith('120000 ') and os.path.basename(path) == 'Cargo.toml':
             raise ValueError(f'a manifest that is a link: {path!r}')
+        if path.split('/')[0] == '.crate-workflows':
+            raise ValueError(f'a path the checkout of the helpers replaces: {path!r}')
     changed = changed_tomls(diff_text)
     if not changed:
         return []
@@ -624,6 +626,25 @@ trybuild = "1"
         git('commit', '-qm', 'link')
         r = cli(base_manifest)
         expect('a manifest that is a link exits 3', (r.returncode, r.stdout), (3, ''))
+        git('rm', '-q', 'sub/Cargo.toml')
+        git('commit', '-qm', 'no link')
+
+        # The labeler checks its helpers out over `.crate-workflows`, so nothing there is judged.
+        os.mkdir(os.path.join(d, '.crate-workflows'))
+        with open(os.path.join(d, '.crate-workflows', 'Cargo.toml'), 'w') as f:
+            f.write(base_manifest)
+        git('add', '.crate-workflows/Cargo.toml')
+        git('commit', '-qm', 'a manifest under the helpers path')
+        r = cli(base_manifest)
+        expect('a manifest under .crate-workflows exits 3', (r.returncode, r.stdout), (3, ''))
+        git('rm', '-qr', '.crate-workflows')
+        git('commit', '-qm', 'no manifest under the helpers path')
+        os.symlink('.', os.path.join(d, '.crate-workflows'))
+        git('add', '.crate-workflows')
+        git('commit', '-qm', 'the helpers path is a link')
+        r = cli(base_manifest)
+        expect('.crate-workflows as a link to a directory exits 3', (r.returncode, r.stdout),
+               (3, ''))
     print('architect-label-rules selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
