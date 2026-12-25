@@ -1,31 +1,35 @@
 # The packages of the organizations' own crates: every library crate repository of partsfoundry,
 # plus file_system_fixture, moho_abi and subtree_scope, whose repositories are in nifeos.
-# helpers/architect-label-rules.py does not hold a plain crates.io requirement for one of these as a
-# dependency new to a crate's graph, because the release workflow of our own repositories is the only
-# thing that publishes them. One package name per line; `#` begins a comment. A package joins this
-# list when its repository joins partsfoundry or publishes.
+# helpers/architect-label-rules.py approves a git dependency with a `version` on one of these
+# packages, from our own repository. It approves a plain crates.io requirement only on a package
+# marked `published`: the release workflow of the crate's own repository has published it. One
+# package per line; `#` begins a comment. A package joins this list when its repository joins
+# partsfoundry. The pull request that moves the crate's row to `published-crate`, right after its
+# first release, adds the mark, once crates.io names the owners in helpers/crates-io-owners.txt for
+# the package (docs/adopting-this-template.md).
+# rsext4 is not here: on crates.io that name is Starry-OS's crate, and ours is not published.
 byte_glob
-capability_table
+capability_table published
 designware_ethernet_quality_of_service
 designware_mobile_storage
-device_tree_blob
+device_tree_blob published
 domain_name_stub_resolver
 e1000e_ethernet
 ethernet_link_state
 ethernet_physical_layer_device
 extensible_host_controller_interface
-file_allocation_table
+file_allocation_table published
 file_system_fixture
-generational_table
+generational_table published
 globally_unique_id_partition_table
 glyph_atlas
 intrusive_queue
 jh7110_audio_output
-jh7110_clock_and_reset
+jh7110_clock_and_reset published
 jh7110_clock_and_reset_devices
 jh7110_entropy
-jh7110_pci_express
-jh7110_watchdog
+jh7110_pci_express published
+jh7110_watchdog published
 line_editor
 master_boot_record
 memory_address_kinds
@@ -35,10 +39,9 @@ non_volatile_memory_express
 page_frames
 page_tables
 pci_bus_resource_allocator
-pci_configuration_space
-rsext4
+pci_configuration_space published
 sha256_digest
-static_elf
+static_elf published
 subtree_scope
 test_and_set_lock
-universal_serial_bus_host
+universal_serial_bus_host published

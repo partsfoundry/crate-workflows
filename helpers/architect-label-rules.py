@@ -50,15 +50,16 @@ judging organization's own repositories, `template.repository`, and the exact
 `repositories_elsewhere` names in `settings/repository-settings.json` (read by
 helpers/organization.py), whatever `rev`, `branch` or `tag` it names; or when it is a plain
 crates.io requirement (only `version`, `features`, `default-features` and `optional` keys) whose
-package is named in `helpers/own-crates.txt`, the one list of our crates' names, kept beside this
-file. Any other key naming where cargo fetches code (`registry`, `path`, a foreign `git`) takes a
-dependency out of the approval. The list is read from the template checkout the caller pinned, never
-from the pull request. A third-party crate fires, and so does one whose name only resembles ours:
-`partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. A package that the base takes only
-from our own tree or repositories, with no `version`, is new when it moves to another source. The
-judging owner is `--owner`, else the owner in `GITHUB_REPOSITORY`, else `template.organization` with
-a notice. A judging owner that differs from `template.organization` prints one notice and is still
-judged as itself.
+package `helpers/own-crates.txt` marks `published`. That file is the one list of our crates' names,
+kept beside this file. A git dependency that also has a `version` is approved only when the list
+names its package. Any other key naming where cargo fetches code (`registry`, `path`, a foreign
+`git`) takes a dependency out of the approval. The list is read from the template checkout the
+caller pinned, never from the pull request. A third-party crate fires, and so does one whose name
+only resembles ours: `partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. A package that
+the base takes only from our own tree or repositories, with no `version`, is new when it moves to
+another source. The judging owner is `--owner`, else the owner in `GITHUB_REPOSITORY`, else
+`template.organization` with a notice. A judging owner that differs from `template.organization`
+prints one notice and is still judged as itself.
 
 The second rule (a semver break new against the last release) is not here:
 it needs `cargo-semver-checks` run against the crate twice, which helpers/semver-rule.sh does as
@@ -123,20 +124,25 @@ PLAIN_REQUIREMENT_KEYS = frozenset({'version', 'features', 'default-features', '
 
 
 def own_crate_names(path=OWN_CRATES_FILE):
-    """The package names in the own-crates list; empty when the file cannot be read."""
+    """{package name: True when the list marks it `published`}; empty when the file cannot be read."""
     try:
         with open(path) as f:
             lines = f.read().splitlines()
     except OSError:
-        return frozenset()
-    return frozenset(n for n in (line.split('#')[0].strip() for line in lines) if n)
+        return {}
+    out = {}
+    for name, *mark in filter(None, (line.split('#')[0].split() for line in lines)):
+        if mark not in ([], ['published']):
+            raise ValueError(f'{path}: {name} is marked {mark}, not published')
+        out[name] = bool(mark)
+    return out
 
 
 def own_dependency(spec, package, own, judging, template):
     """True when this dependency is one of our own crates: from one of our git repositories, or a
-    plain crates.io requirement for a package in `own`."""
+    plain crates.io requirement for a package that `own` says is published."""
     if isinstance(spec, str):
-        return package in own
+        return own.get(package, False)
     if not isinstance(spec, dict) or 'path' in spec:
         return False
     git_url = spec.get('git')
@@ -147,7 +153,7 @@ def own_dependency(spec, package, own, judging, template):
         return (match is not None and not {'registry', 'registry-index'} & set(spec)
                 and organization.owns(match.group(1), match.group(2), judging, template)
                 and ('version' not in spec or package in own))
-    return package in own and set(spec) - {'package'} <= PLAIN_REQUIREMENT_KEYS
+    return own.get(package, False) and set(spec) - {'package'} <= PLAIN_REQUIREMENT_KEYS
 
 
 LIBFUZZER_REQUIREMENT = re.compile(r'[\^~=]?0\.4(\.\d+)?')
@@ -259,9 +265,9 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
 
     A path dependency that resolves to a directory in `member_dirs` is left out, and so is one a
     standing approval covers in an unpublished fuzz crate, whose crate under test is `crate_name`.
-    With `own` a set of package names, a dependency on one of our own crates is left out too: a git
+    With `own` from `own_crate_names`, a dependency on one of our own crates is left out too: a git
     dependency on one of our repositories for `judging` and `template`, or a plain crates.io
-    requirement for a package in `own`. With `own` None nothing is approved, which is how the base
+    requirement for one that is published. With `own` None nothing is approved, which is how the base
     graph is read: a package present in the base counts as present however it was fetched. With
     `only_read`, an entry or a table that `SHAPES` does not list is left out, so nothing at the base
     rests on one."""
@@ -288,7 +294,7 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
             if isinstance(spec, str):
                 req = spec
             else:
-                req = spec.get('version', '*') if isinstance(spec, dict) else '*'
+                req = str(spec.get('version', '*')) if isinstance(spec, dict) else '*'
             if own is not None and own_dependency(spec, package, own, judging, template):
                 continue
             # With no version, or in an unpublished fuzz crate, only our own tree or repositories
@@ -620,7 +626,7 @@ trybuild = "1"
         'fuzz/Cargo.toml', crate_name='c'), {('libfuzzer-sys', '0.4')})
 
     # The organizations' own crates (partsfoundry/subtree_scope#12 was held for moho_abi).
-    own = frozenset({'moho_abi', 'byte_glob'})
+    own = {'moho_abi': True, 'byte_glob': True}
     git_own = 'https://github.com/partsfoundry/byte_glob'
     for label, text in (
             ('a git dependency on a partsfoundry repository', f'byte_glob = {{ git = "{git_own}", rev = "a" }}'),
@@ -673,25 +679,31 @@ trybuild = "1"
         '[dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml'), {('moho_abi', '0.1')})
     shipped = own_crate_names()
     expect('the shipped list names moho_abi and generational_table',
-           {'moho_abi', 'generational_table'} <= shipped, True)
-    expect('the shipped list names no look-alike', {'moho_abi2', 'moho-abi', 'log'} & shipped, set())
+           (shipped.get('moho_abi'), shipped.get('generational_table')), (False, True))
+    expect('the shipped list names no look-alike', {'moho_abi2', 'moho-abi', 'log', 'rsext4'} & set(shipped), set())
     # Every partsfoundry crate row of `kinds` is a library crate whose package name is its
-    # repository name with '-' written '_', except crate-workflows-test, the throwaway canary.
+    # repository name with '-' written '_', except crate-workflows-test, the throwaway canary, and
+    # rsext4, whose name on crates.io is another owner's crate.
     partsfoundry_crates = {
         repo.split('/', 1)[1].replace('-', '_')
         for repo, kind in settings['kinds'].items()
         if repo.startswith('partsfoundry/')
         and kind in ('published-crate', 'unpublished-crate')
-        and repo != 'partsfoundry/crate-workflows-test'}
+        and repo not in ('partsfoundry/crate-workflows-test', 'partsfoundry/rsext4')}
     expect('the shipped list names every partsfoundry library crate',
-           sorted(partsfoundry_crates - shipped), [])
+           sorted(partsfoundry_crates - set(shipped)), [])
+    published = {repo.split('/', 1)[1].replace('-', '_') for repo, kind in settings['kinds'].items()
+                 if kind == 'published-crate' and repo != 'partsfoundry/rsext4'}
+    expect('the shipped list marks every published crate', sorted(n for n in published if not shipped.get(n)), [])
     for name in sorted(partsfoundry_crates):
-        expect(f'a plain crates.io requirement on {name} passes', manifest_deps(
-            f'[dependencies]\n{name} = "0.1"\n', 'Cargo.toml', own=shipped, judging=owner,
-            template=template), set())
+        plain = set() if shipped.get(name) else {(name, '0.1')}
+        for spec, want in (('"0.1"', plain), ('{ version = "0.1" }', plain),
+                           (f'{{ git = "https://github.com/partsfoundry/{name}", rev = "a", version = "0.1" }}', set())):
+            expect(f'{name} = {spec}', manifest_deps(f'[dependencies]\n{name} = {spec}\n', 'Cargo.toml', own=shipped,
+                                                     judging=owner, template=template), want)
     # A repository in another organization judges its own git dependencies as ours, and the
     # template organization's as third-party, without changing a helper.
-    adopter = frozenset({'byte_glob'})
+    adopter = {'byte_glob': False}
     expect('the adopter approves its own organization repository',
            manifest_deps('[dependencies]\nbyte_glob = { git = "https://github.com/example/byte_glob", '
                          'version = "0.1" }\n', 'Cargo.toml', own=adopter, judging='example',
@@ -843,6 +855,11 @@ trybuild = "1"
             r = judge(before)
             expect(f'after {unread!r}, m from crates.io', (r.returncode, r.stdout),
                    (0, 'dependency: Cargo.toml: m 0.4\n'))
+        # A version of the wrong type is named, beside an entry of the same key too.
+        for wrong in ('1', '{}', '["0.4"]'):
+            r = cli(f'{base_manifest}m = {{ version = {wrong} }}\n[dev-dependencies]\nm = "0.4"\n')
+            expect(f'a version {wrong}', (r.returncode, r.stdout.splitlines()[:1]), (
+                0, ['shape: Cargo.toml: [dependencies], entry "m": the wrong type is given for ["version"]']))
         # A key the rule does not read does not stop the rest of the manifest from being judged.
         r = cli(base_manifest + 'cfg-if = "1"\n[patch.crates-io]\nlog = { path = "m" }\n')
         expect('a patch and a new dependency', (r.returncode, r.stdout), (
