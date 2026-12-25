@@ -592,7 +592,7 @@ assert len(writers) == 1, writers
 [writer] = writers
 [release] = [i for i, step in enumerate(steps) if step.get("id") == "release"]
 assert release < writer, (release, writer)
-assert "^v[0-9]+$" in steps[release]["run"] and "...main" in steps[release]["run"], steps[release]
+assert "=~ ^v[0-9]+$" in steps[release]["run"] and "...main" in steps[release]["run"], steps[release]
 for i, step in enumerate(steps):
     if "template/helpers/" in step.get("run", ""):
         assert i < writer, step.get("name")
