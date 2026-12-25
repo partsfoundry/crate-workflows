@@ -7,6 +7,7 @@
 | rustdoc broken links | `-D rustdoc::broken_intra_doc_links -D rustdoc::invalid_html_tags` | `check / standalone` |
 | cargo-machete | `cargo machete` on the manifest | `check / supply-chain` |
 | host tests | `cargo test` | `check / tests` |
+| none; the template's own | `cargo test` on `i686-unknown-linux-musl` (`helpers/tests-32-bit.sh`), unless the caller sets `test-32-bit: false` | `check / tests (32-bit)` |
 | coverage, 85% per file | cargo-llvm-cov, per-file floor; the caller's `.github/coverage-exemptions` names a file from the repository root with its figure and reason after a `#`, and an entry for a file at the floor or not in the report fails | `check / coverage` |
 | fuzz (cargo-fuzz) | nightly, weekly, a bounded time per target, only when the caller opts in; see below | `fuzz / fuzz` |
 | Miri build, every pull request | `cargo +nightly miri test -- --list`: compiles every test binary for Miri and runs no test; doc tests are covered only by the weekly run; a nightly that cannot be installed with the miri component is a notice and the job passes | `check / miri build` |

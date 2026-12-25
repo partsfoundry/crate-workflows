@@ -2,7 +2,7 @@
 
 | workflow | called on | jobs |
 |---|---|---|
-| `.github/workflows/check.yml` | every pull request | `lag`, `fmt`, `clippy`, `tests`, `miri build`, `coverage`, `standalone`, `supply-chain`, `mutation-diff` |
+| `.github/workflows/check.yml` | every pull request | `lag`, `fmt`, `clippy`, `tests`, `tests (32-bit)`, `miri build`, `coverage`, `standalone`, `supply-chain`, `mutation-diff` |
 | `.github/workflows/proofs.yml` | every pull request | `lag`, `kani-plan`, `kani` (one per shard), `kani-verdict` (named `kani`), `falsify-plan`, `falsify` (one per shard), `falsify-verdict` (named `falsify`), `loom-plan` (named `loom plan`), `loom` |
 | `.github/workflows/weekly.yml` | a weekly schedule, no pull request open | `lag`, `drift`, `msrv`, `semver`, `miri`, `settings-drift`, `crates-io-badges`, `stranger`, `compared-crates`, `weekly-issue` |
 | `.github/workflows/mutation.yml` | a schedule and a dispatch, no pull request open | `lag`, `mutation-plan`, `mutation` (one per shard), `mutation-verdict` (named `mutation`), `mutation-record`, `mutation-issue` |
@@ -20,7 +20,7 @@
 
 Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
 `targets` (space-separated bare-metal targets, default none), `toolchain`
-(`stable`), `coverage-floor` (85). `check.yml` takes `exclude-features` (all-features clippy skips them; default none), `mutation-diff-test-tool` (`cargo`), `mutation-diff-mutants-per-shard` (32), `mutation-diff-most-shards` (8) and `allow-unpublished` for
+(`stable`), `coverage-floor` (85). `check.yml` takes `exclude-features` (all-features clippy skips them; default none), `mutation-diff-test-tool` (`cargo`), `mutation-diff-mutants-per-shard` (32), `mutation-diff-most-shards` (8), `test-32-bit` (true; see [the 32-bit tests](#the-32-bit-tests)) and `allow-unpublished` for
 fixture crates with `publish = false`. `proofs.yml` takes `kani-args`, `kani-shards` (1),
 `loom-max-preemptions`, `harnesses-per-shard` (3) and `exact-falsification-patches` (true). With
 `true`, a patch with no `Region:` line that applies at an offset or with fuzz fails. A crate whose
@@ -30,6 +30,28 @@ records are not yet regenerated sets `exact-falsification-patches: false` in its
 `weekly.yml` takes `caller-checks` (settings drift, stranger, the compared-crates issue; off in the selftest). `mutation.yml` takes `mutants-per-shard` (200), `max-parallel` (2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (default false), `seconds-per-target` (default 300) and `total-seconds` (default
 1,200). `release.yml` takes `version` (required, e.g. `0.1.0`) and `dry-run`
 (default true).
+
+### The 32-bit tests
+
+`tests (32-bit)` runs the crate's tests, doc tests included, on `i686-unknown-linux-musl`. It finds a
+size or an index that wraps only where `usize` holds 32 bits. The input `test-32-bit` (provisional
+name) is `true` by default. A crate that supports only 64-bit targets turns the job off in its own
+`ci.yml` and says why:
+
+```yaml
+    with:
+      # Page addresses need 64 bits, and the crate refuses to build with fewer.
+      test-32-bit: false
+```
+
+Set the input in the change that moves the pin to a release that has it, or in a later one. An
+earlier release does not declare it, and GitHub refuses a call that passes an undeclared input.
+
+A test that states a size in bytes can fail there too, because a pointer and a `u64` are laid out
+differently. Put `#[cfg(target_pointer_width = "64")]` on that test, or state both sizes.
+
+The job is not one of the required checks, so a red one does not stop a merge. It does stop a
+release, because the release gate accepts only a check run in which no job failed.
 
 ### The full mutation run
 

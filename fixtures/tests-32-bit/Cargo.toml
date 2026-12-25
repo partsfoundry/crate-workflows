@@ -1,0 +1,8 @@
+[package]
+name = "tests-32-bit"
+version = "0.1.0"
+edition = "2024"
+publish = false            # a fixture for the 32-bit test selftest, never released
+
+[lints.rust]
+missing_docs = "deny"

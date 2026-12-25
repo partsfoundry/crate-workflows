@@ -70,6 +70,12 @@ on:
           fits. Each shard pays the build and the unmutated baseline again, so the default stays small.
         type: number
         default: 8
+      test-32-bit:
+        description: >-
+          Run the crate's tests on a 32-bit target too. A crate that supports only 64-bit targets
+          sets false, with the reason in a comment beside it.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -220,6 +226,33 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal
       - run: cargo +"$TOOLCHAIN" test --manifest-path "$MANIFEST"
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
+  # The same tests where `usize` holds 32 bits, so a size or an index that wraps only there fails on
+  # the pull request (helpers/tests-32-bit.sh). A caller whose crate supports only 64-bit targets
+  # sets `test-32-bit: false`, and the job is skipped. The job is apart from `tests`, a required
+  # check, so a crate that is not ready for it can still merge the pin bump that brings it.
+  tests-32-bit:
+    name: tests (32-bit)
+    if: inputs.test-32-bit
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      - run: rustup toolchain install "$TOOLCHAIN" --profile minimal
+      - run: .crate-workflows/helpers/tests-32-bit.sh "$MANIFEST" "$TOOLCHAIN"
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
