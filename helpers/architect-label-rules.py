@@ -18,8 +18,9 @@ manifest and is skipped.
 
 Every dependency table counts: `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`
 (with the underscore spellings cargo reads before edition 2024), the same three under each
-`[target.'cfg(...)']` or `[target.<triple>]`, and `[workspace.dependencies]`. `[patch]` and
-`[replace]` change where a package comes from, not which packages the graph has, and are not read.
+`[target.'cfg(...)']` or `[target.<triple>]`, and `[workspace.dependencies]`. An entry with
+`workspace = true` is judged where the workspace names it. `[patch]` and `[replace]` change where a
+package comes from, not which packages the graph has, and are not read.
 
 A dependency is new when its package is absent from the base's graph. The package is the name cargo
 resolves: the `package =` of a renamed dependency, else its key. A change of version requirement,
@@ -208,6 +209,8 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
     out = set()
     for table, node in dependency_tables(data):
         for name, spec in node.items():
+            if isinstance(spec, dict) and spec.get('workspace') is True:
+                continue  # [workspace.dependencies] says what it is, and is read as its own table
             package = spec.get('package') if isinstance(spec, dict) else None
             package = package if isinstance(package, str) else name
             if (isinstance(spec, dict) and isinstance(spec.get('path'), str) and 'git' not in spec
@@ -701,6 +704,24 @@ trybuild = "1"
                 r = judge(before, '--owner', 'partsfoundry')
                 expect(f'm by {near}, then {later}', (r.returncode, r.stdout),
                        (0, 'dependency: Cargo.toml: m 0.4\n'))
+        # A dependency that takes its source from the workspace is judged where the workspace names it.
+        def inherited(source, more=''):
+            return (f'{base_manifest}m = {{ workspace = true }}\n{more}\n[workspace]\nmembers = ["m"]\n'
+                    f'[workspace.dependencies]\nm = {source}\n')
+        fires = (0, 'dependency: Cargo.toml: m 0.4\n')
+        for near in ('path = "m"', ours):
+            r = cli(inherited(f'{{ {near} }}'), '--owner', 'partsfoundry')
+            expect(f'm from the workspace by {near}', (r.returncode, r.stdout), (1, ''))
+            before = head()
+            for later in ('"0.4"', f'{{ {near}, version = "0.4" }}'):
+                cli(inherited(later), '--owner', 'partsfoundry')
+                r = judge(before, '--owner', 'partsfoundry')
+                expect(f'm from the workspace by {near}, then {later}', (r.returncode, r.stdout), fires)
+        cli(inherited('{ package = "log", version = "0.4" }'))
+        before = head()
+        cli(inherited('{ package = "log", version = "0.4" }', '[build-dependencies]\nm = "0.4"\n'))
+        r = judge(before)
+        expect('a key the workspace renames is not a package', (r.returncode, r.stdout), fires)
         os.mkdir(os.path.join(d, 'm', 'fuzz'))
         with open(os.path.join(d, 'm', 'fuzz', 'Cargo.toml'), 'w') as f:
             f.write(fuzz_head + '[dependencies]\nm = { path = "..", version = "0.4" }\n')
