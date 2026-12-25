@@ -23,6 +23,13 @@ stale-pull-requests.yml that labels and comments.
 
 The scaffold callers are the source a crate repository copies, so they are checked here by
 default. A crate repository can run the same command against its own `.github/workflows`.
+
+`check / supply-chain` in `.github/workflows/check.yml` runs this helper for `release.yml` against
+the caller's `.github/workflows`, with the called workflow at the caller's pinned commit in
+`.crate-workflows/.github/workflows`, and a missing permission fails the caller's pull request,
+naming the caller file, job and permission. This caller step judges `release.yml` only, and the
+permissions a job inherits stay out of it. `script/lint` runs the helper over the template's
+`scaffold/` callers.
 """
 
 import re
@@ -200,6 +207,8 @@ def check(callers, workflows_dir, checked=CHECKED):
 
 
 def selftest():
+    import contextlib
+    import io
     import tempfile
 
     ok = True
@@ -311,6 +320,39 @@ def selftest():
         expect('a stale caller that omits issues: write fails', len(got), 1)
         expect('the stale finding names the job and the permission',
                bool(got) and "the 'stale' job grants issues: nothing" in got[0], True)
+
+        # The real template files: the template's release caller passes, and a copy without
+        # actions: write fails naming the permission, the caller file and the release job.
+        template = Path(__file__).resolve().parent.parent
+        good_callers = template / 'scaffold' / 'caller-workflows'
+        template_workflows = template / '.github' / 'workflows'
+        expect('the template release caller passes',
+               check((str(good_callers),), template_workflows, ('release.yml',)), [])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['caller_permissions.py', '--workflow', 'release.yml',
+                         '--workflows-dir', str(template_workflows),
+                         '--callers', str(good_callers)])
+        expect('the template release caller passes on the command line', code, 0)
+        expect('the template release caller prints nothing on standard output', out.getvalue(), '')
+        expect('the template release caller prints nothing on standard error', err.getvalue(), '')
+
+        good_text = (good_callers / 'release.yml').read_text()
+        bad_text = good_text.replace('      actions: write\n', '')
+        expect('the template release caller names actions: write', bad_text != good_text, True)
+        bad_callers = root / 'bad-release-callers'
+        bad_callers.mkdir()
+        write(bad_callers, 'release.yml', bad_text)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['caller_permissions.py', '--workflow', 'release.yml',
+                         '--workflows-dir', str(template_workflows),
+                         '--callers', str(bad_callers)])
+        expect('a release caller without actions: write fails', code, 1)
+        expect('the refusal names actions: write', 'actions: write' in err.getvalue(), True)
+        expect('the refusal names the caller file',
+               str(bad_callers / 'release.yml') in err.getvalue(), True)
+        expect('the refusal names the release job', "'release'" in err.getvalue(), True)
 
     print('caller_permissions selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
