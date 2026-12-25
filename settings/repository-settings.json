@@ -181,7 +181,8 @@
     "repo-owners-lock": "88cc44",
     "main-red": "cc0000",
     "site-stale": "e99695",
-    "stuck": "6699cc"
+    "stuck": "6699cc",
+    "reproduce": "cc66ff"
   },
 
   "labels": [
