@@ -153,6 +153,19 @@ for target in re.findall(r'>+\s*(?!&)"?([^\s"\'|;&)<>]*)', rule['run']):
     assert re.match(r'\$RUNNER_TEMP/|\$GITHUB_OUTPUT$', target), f'rule 1 writes {target}, outside $RUNNER_TEMP'
 releases = [s for s in label['steps'] if 'label-release.sh' in s.get('run', '')]
 assert len(releases) == 1, f'{len(releases)} steps of label run label-release.sh'
+for name, job in jobs.items():
+    for step in job['steps']:
+        assert not re.search(r'github\.(event|base_ref|head_ref)', step.get('run', '')), f'a run of {name} expands the event into its script'
+for name in ('dependency', 'semver'):
+    [step] = [s for s in jobs[name]['steps'] if s.get('id') == 'rule']
+    run = step['run']
+    assert '"$(git rev-parse HEAD^2)" != "$HEAD_SHA"' in run, f'the rule of {name} does not check the head of the merge commit'
+    assert '--detach "refs/remotes/origin/$BASE_REF"' in run and 'merge --quiet --no-ff --no-edit "$HEAD_SHA"' in run, f'the rule of {name} does not merge the head into a changed base'
+    assert 0 <= run.find('git ls-tree "$side" -- .crate-workflows') < run.find('git checkout'), f'the rule of {name} does not keep the merge away from the helpers'
+    assert '! git merge-base --is-ancestor HEAD^1 "refs/remotes/origin/$BASE_REF"' in run, f'the rule of {name} does not check the base of the merge commit'
+caller = yaml.safe_load(open('scaffold/caller-workflows/label.yml').read().replace('@PINS@', '@main'))
+assert 'edited' in caller[True]['pull_request']['types'], 'the caller of label.yml does not run when the base branch changes'
+assert caller['jobs']['label'].get('if') == "github.event.action != 'edited' || github.event.changes.base", 'the if of the caller of label.yml is wrong'
 assert releases[0].get('if') == release, 'the if of the release step is wrong'
 assert any(s.get('if') == unjudged and s.get('run', '').rstrip().endswith('exit 1')
            for s in label['steps'][adds[0] + 1:]), 'no step after the hold fails when a rule was not judged'
@@ -231,8 +244,8 @@ echo "ok"
 
 echo "==> shell selftests"
 # The shell engines carry a selftest each: a stand-in apt-get, a scratch git repository, a stub
-# sudo, a stub cargo and a stub rustup, so none of them needs the network, root or a toolchain.
-for f in apt-install apt-packages cargo-mutants commit-msg fmt kani-setup-retry live-process open-kvm patch-section-check replay-line-check rustup-retry; do
+# sudo, a stub cargo, a stub rustup and a stub gh, so none of them needs the network, root or a toolchain.
+for f in apt-install apt-packages cargo-mutants commit-msg fmt kani-setup-retry label-release live-process open-kvm patch-section-check replay-line-check rustup-retry; do
 	sh "helpers/$f-selftest.sh" >/dev/null
 done
 echo "ok"
