@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply settings/repository-settings.json to a crate repository, with gh api.
 
-    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--defer RULE]... [--dry-run]
+    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--defer RULE]... [--dry-run] [--labels-only]
 
 `--crate` names the package whose crates.io entry decides the homepage (default: the repository
 name); `--topic` appends one more topic. The homepage follows the rule in
@@ -35,6 +35,11 @@ the entry waits out `check_response_timeout_minutes` and drops. The deferral is 
 command line, printed, and left visible by check-settings, which keeps reporting the missing rule
 until a later apply without the flag writes it. `--defer` takes only a name in `DEFERRABLE`, so a
 typo fails instead of quietly deferring nothing.
+
+`--labels-only` (provisional until calef's naming pass) sends only label requests: it reads the live
+labels, creates the missing required labels from `labels`, and recolors the required labels and
+any palette label the repository already has. It changes no other setting and skips every other
+read and write. `--dry-run` previews the same plan without writing.
 """
 
 import argparse
@@ -54,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
 import settings_members  # noqa: E402
 import settings_description  # noqa: E402
 import settings_homepage  # noqa: E402
+import settings_labels  # noqa: E402
 import settings_owner  # noqa: E402
 import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
@@ -337,6 +343,8 @@ def main(argv):
                     help='leave a rule out of the ruleset payload, when what it needs is a code '
                          'change in the repository rather than a setting')
     ap.add_argument('--settings', default=str(SETTINGS))
+    ap.add_argument('--labels-only', action='store_true',
+                    help='provisional: apply or recolor labels only, sending only label requests')
     args = ap.parse_args(argv[1:])
     raw = json.loads(open(args.settings).read())
     try:
@@ -344,6 +352,71 @@ def main(argv):
     except settings_profile.Unclassified as e:
         print(f'apply-settings: {e}', file=sys.stderr)
         return 1
+    print(f'profile: {profile}')
+    for section, sentence in declined.items():
+        print(f'{section}: not applied; {sentence}')
+    s = settings_members.expand(
+        settings_owner.for_owner(by_profile, args.repo.split('/')[0]), args.member)
+    refusals = []
+
+    def step(label, *api, **kw):
+        if args.dry_run:
+            print(f'apply-settings: (dry run) {label}: {" ".join(str(a) for a in api)}')
+            return '{}'
+        out = call(label, *api, **kw)
+        if out is None:
+            refusals.append(label)
+            return '{}'
+        return out or '{}'
+
+    repo = args.repo
+
+    def apply_labels():
+        pal = settings_labels.palette(s)
+        if args.dry_run:
+            rc, out, err = gh('--method', 'GET', f'repos/{repo}/labels?per_page=100')
+            if rc != 0:
+                last = err.strip().splitlines()[-1] if err.strip() else f'exit {rc}'
+                print(f'apply-settings: REFUSED at read existing labels: {last}', file=sys.stderr)
+                refusals.append('read existing labels')
+                return
+            labels = json.loads(out) if out and out.strip() else []
+        else:
+            out = call('read existing labels', f'repos/{repo}/labels?per_page=100', method='GET')
+            if out is None:
+                refusals.append('read existing labels')
+                return
+            labels = json.loads(out) if out and out.strip() else []
+        live_by_name = {item['name']: item for item in labels}
+        for method, name, body in settings_labels.apply_plan(s, labels):
+            if method == 'PATCH' and 'description' in body:
+                live_color = str(live_by_name.get(name, {}).get('color') or '').lower()
+                if live_color == str(pal[name]).lower():
+                    label = f'label {name} (PATCH description)'
+                else:
+                    label = f'label {name} (PATCH color {pal[name]})'
+            else:
+                label = f'label {name} ({method} color {pal[name]})'
+            if method == 'POST':
+                path = f'repos/{repo}/labels'
+            else:
+                path = settings_labels.label_path(repo, name)
+            step(label, path, method=method, json_body=body)
+
+    if args.labels_only:
+        if not settings_profile.judged(declined, 'labels'):
+            print(f'apply-settings: nothing to apply; profile {profile} declines labels')
+            return 0
+        apply_labels()
+        if refusals:
+            print(f'\napply-settings: {len(refusals)} setting(s) refused; a person owes these:')
+            for r in refusals:
+                print(f'  - {r}')
+            return 1
+        print('apply-settings: dry run complete' if args.dry_run
+              else 'apply-settings: labels applied')
+        return 0
+
     # A Cargo workspace needs every member passed with --member: without them the required checks
     # name jobs no caller has. Read the root manifest once here, and keep its text for the
     # description step below. A read that fails is left to that step, which reports it as before.
@@ -360,30 +433,12 @@ def main(argv):
             if refusal:
                 print(refusal, file=sys.stderr)
                 return 1
-    print(f'profile: {profile}')
-    for section, sentence in declined.items():
-        print(f'{section}: not applied; {sentence}')
     if not settings_profile.judges_anything(declined):
         print(f'apply-settings: nothing to apply; profile {profile} leaves every setting to the '
               f'repository')
         return 0
     standalone = profile in ('published-crate', 'unpublished-crate')
-    s = settings_members.expand(
-        settings_owner.for_owner(by_profile, args.repo.split('/')[0]), args.member)
-    refusals = []
     deferred_any = set()
-
-    def step(label, *api, **kw):
-        if args.dry_run:
-            print(f'apply-settings: (dry run) {label}: {" ".join(str(a) for a in api)}')
-            return '{}'
-        out = call(label, *api, **kw)
-        if out is None:
-            refusals.append(label)
-            return '{}'
-        return out or '{}'
-
-    repo = args.repo
     crate = args.crate or repo.split('/')[-1]
 
     def cargo_toml_text():
@@ -479,18 +534,8 @@ def main(argv):
              f'repository token)', f'repos/{repo}/installation', method='PUT',
              json_body={'permission': app['permission']})
 
-    existing = set()
     if settings_profile.judged(declined, 'labels'):
-        if not args.dry_run:
-            out = call('read existing labels', f'repos/{repo}/labels?per_page=100', method='GET')
-            if out:
-                existing = {l['name'] for l in json.loads(out)}
-        for label in s['labels']:
-            if label['name'] in existing:
-                step(f'label {label["name"]}', f'repos/{repo}/labels/{label["name"]}',
-                     method='PATCH', json_body=label)
-            else:
-                step(f'label {label["name"]}', f'repos/{repo}/labels', method='POST', json_body=label)
+        apply_labels()
 
     for rs in (s['rulesets'] if settings_profile.judged(declined, 'rulesets') else []):
         payload, deferred = ruleset_payload(rs, args.defer)

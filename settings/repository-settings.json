@@ -126,35 +126,85 @@
     }
   },
 
+  "label_palette": {
+    "_readme": "The one palette for every label: label_palette decides every label's color. The helpers and stale-pull-requests.yml repeat the color of each label they create, and script/lint refuses a copy that differs. A name listed in `labels` is the first kind, which script/apply-settings creates when missing and recolors when wrong; every other name here is the second kind, which apply-settings recolors only where the repository already has it and never creates, and script/check-settings neither reports missing nor creates. A live label whose name is not here is never renamed or deleted: check-settings reports it as not in the palette and apply-settings leaves it alone. Colors compare case-insensitively. The key name is provisional until calef's naming pass.",
+    "bug": "d73a4a",
+    "documentation": "0075ca",
+    "duplicate": "cfd3d7",
+    "enhancement": "a2eeef",
+    "good first issue": "7057ff",
+    "help wanted": "008672",
+    "invalid": "e4e669",
+    "question": "d876e3",
+    "wontfix": "ffffff",
+    "needs-architect": "b60205",
+    "architect-ruled": "0e8a16",
+    "accessibility": "f143ab",
+    "escaped-defect": "00ff00",
+    "blocked": "554400",
+    "triaged": "fbca04",
+    "repo-ledger": "663355",
+    "dependency-review": "ff00ff",
+    "held-by-lane": "ffaa77",
+    "dependencies": "00eeaa",
+    "github_actions": "000000",
+    "weekly-failure": "0000ff",
+    "request": "ff99bb",
+    "stalled": "ff8800",
+    "mutation-survivors": "aaee00",
+    "starved-pool": "553399",
+    "needs-bench": "667788",
+    "compared-crates": "889955",
+    "priority-first": "ccbbff",
+    "debt-paydown": "00dd55",
+    "needs-maintainer": "aa7700",
+    "security": "00bbee",
+    "rust": "995544",
+    "bump-blocked": "225511",
+    "ci-failing": "aa11bb",
+    "demand": "990055",
+    "external-links": "aaee99",
+    "full-ci": "0077ff",
+    "fuzz-findings-parked": "889900",
+    "fuzz-loop-broken": "ff0000",
+    "fuzz-red": "9900ee",
+    "javascript": "8866aa",
+    "near-budget": "ddddaa",
+    "outbound-pending": "ff1177",
+    "outbound-sent": "444433",
+    "package-request": "00eedd",
+    "parked": "994400",
+    "pin-drift": "224477",
+    "repo-owners": "bb9977",
+    "ruby": "aa7788",
+    "held-for-red-trunk": "44aa66",
+    "repo-owners-lock": "88cc44",
+    "main-red": "cc0000"
+  },
+
   "labels": [
     {
       "name": "needs-architect",
-      "color": "b60205",
       "description": "An open question for the architect; the hold check keeps this red until a ruling lands."
     },
     {
       "name": "architect-ruled",
-      "color": "0e8a16",
       "description": "The architect ruled; the hold check releases and the labeler stands down."
     },
     {
       "name": "held-by-lane",
-      "color": "ffaa77",
       "description": "Ruled, and the lane still owes a change; holds even beside architect-ruled."
     },
     {
       "name": "dependency-review",
-      "color": "ff00ff",
       "description": "A bot's pull request the arm workflow did not arm; a dependency review reads it before it is armed."
     },
     {
       "name": "triaged",
-      "color": "fbca04",
       "description": "Assessed, ordered and claimable unless a hold label says otherwise."
     },
     {
       "name": "blocked",
-      "color": "554400",
       "description": "Assessed, and waiting on the event or issue a comment names; the owner clears it when that lands."
     }
   ],

@@ -32,7 +32,9 @@ skips that comparison for that workflow's required checks.
 What this reads: features, merging, the description and the homepage, the topics, security toggles,
 the Actions permission set (including sha_pinning_required and the fork pull request approval
 policy) and allowlist (patterns compared exactly), the `crates-io` environment's reviewers, both rulesets (target, conditions, bypass actors, and every
-rule with its parameters), and the label set. The homepage follows the rule in
+rule with its parameters), and the label set. The label comparison checks the colors of both kinds
+of palette label and reports a live label the palette does not name; a second-kind label the
+repository lacks is not reported. The homepage follows the rule in
 helpers/settings_homepage.py: an own-site entry is used as it stands, a package on crates.io whose
 `repository` field names this repository takes `https://docs.rs/<package>`, and every other
 repository has the empty homepage. `--crate` names the package looked up, defaulting to the
@@ -60,6 +62,7 @@ import settings_members  # noqa: E402
 import settings_description  # noqa: E402
 import settings_owner  # noqa: E402
 import settings_homepage  # noqa: E402
+import settings_labels  # noqa: E402
 import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
 
@@ -847,10 +850,7 @@ def main(argv):
         if labels is None:
             diffs.append(f'labels unreadable: {err}')
         else:
-            have = {l['name'] for l in labels}
-            for label in s['labels']:
-                if label['name'] not in have:
-                    diffs.append(f'label {label["name"]}: missing')
+            diffs.extend(settings_labels.differences(s, labels))
 
     if diffs:
         print(f'check-settings: {len(diffs)} difference(s) between the template and {repo}:')
