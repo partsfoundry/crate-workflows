@@ -271,6 +271,8 @@ def run(base_rev, diff_text, judging, template):
             raise ValueError(f'a manifest that is a link: {path!r}')
         if path.split('/')[0] == '.crate-workflows':
             raise ValueError(f'a path the checkout of the helpers replaces: {path!r}')
+        if os.path.basename(path) == 'Cargo.toml' and open(path).read() != git('show', f'HEAD:{path}'):
+            raise ValueError(f'a manifest whose working copy is not the committed text: {path!r}')
     changed = changed_tomls(diff_text)
     if not changed:
         return []
@@ -577,15 +579,26 @@ trybuild = "1"
         git('commit', '-qm', 'base')
         script = os.path.abspath(__file__)
 
+        def head():
+            return subprocess.run(['git', '-C', d, 'rev-parse', 'HEAD'],
+                                  check=True, capture_output=True, text=True).stdout.strip()
+
+        base = head()
+
         def cli(head_manifest, *args, env_extra=None):
             with open(os.path.join(d, 'Cargo.toml'), 'w') as f:
                 f.write(head_manifest)
+            git('add', 'Cargo.toml')
+            git('commit', '-q', '--allow-empty', '-m', 'head')
+            return judge(base, *args, env_extra=env_extra)
+
+        def judge(base_rev, *args, env_extra=None):
             diff = subprocess.run(
-                ['git', '-C', d, 'diff', '--unified=1000000', 'HEAD'],
+                ['git', '-C', d, 'diff', '--unified=1000000', base_rev, 'HEAD'],
                 check=True, capture_output=True, text=True).stdout
             env = {k: v for k, v in os.environ.items() if k != 'GITHUB_REPOSITORY'}
             env.update(env_extra or {})
-            return subprocess.run([sys.executable, script, '--base-rev', 'HEAD', *args], cwd=d,
+            return subprocess.run([sys.executable, script, '--base-rev', base_rev, *args], cwd=d,
                                   input=diff, capture_output=True, text=True, env=env)
 
         notice = ('this repository is owned by example, and template.organization names '
@@ -628,6 +641,27 @@ trybuild = "1"
         expect('a manifest that is a link exits 3', (r.returncode, r.stdout), (3, ''))
         git('rm', '-q', 'sub/Cargo.toml')
         git('commit', '-qm', 'no link')
+
+        # A manifest that a checkout would change is not judged.
+        def restore():
+            os.remove(os.path.join(d, 'Cargo.toml'))
+            git('checkout', '--', 'Cargo.toml')
+
+        for attribute, line in (('ident', '# $Id$'), ('working-tree-encoding=SJIS', '# 5 \u00a5')):
+            r = cli(base_manifest + line + '\n')
+            expect(f'a comment line for {attribute} passes', (r.returncode, r.stdout), (1, ''))
+            before = head()
+            with open(os.path.join(d, '.gitattributes'), 'w') as f:
+                f.write(f'Cargo.toml {attribute}\n')
+            git('add', '.gitattributes')
+            git('commit', '-qm', 'attributes')
+            restore()
+            r = judge(before)
+            expect(f'a working copy changed by {attribute} exits 3', (r.returncode, r.stdout),
+                   (3, ''))
+            git('rm', '-q', '.gitattributes')
+            git('commit', '-qm', 'no attributes')
+            restore()
 
         # The labeler checks its helpers out over `.crate-workflows`, so nothing there is judged.
         os.mkdir(os.path.join(d, '.crate-workflows'))
