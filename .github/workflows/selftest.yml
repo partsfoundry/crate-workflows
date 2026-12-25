@@ -568,7 +568,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           cargo install --locked kani-verifier --version "$(cat "$GITHUB_WORKSPACE/.kani-version")"
-          cargo kani setup
+          "$GITHUB_WORKSPACE/helpers/kani-setup-retry.sh"
       - name: form check
         run: python3 helpers/falsify.py --manifest-path fixtures/falsify-targets/Cargo.toml --check
       - name: replay

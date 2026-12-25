@@ -2,9 +2,9 @@
 #
 # Selftest for helpers/kani-setup-retry.sh, run by script/lint. A stub `cargo` on PATH plays a script
 # of outcomes, so this needs no network and no Kani. It then runs each `Install Kani` step of
-# proofs.yml, as the workflow writes it, through three HTTP 502s on the helper's defaults. No green CI
-# run exercises the retry, so a step that lost it would look exactly like a healthy download until the
-# next outage.
+# proofs.yml and selftest.yml, as the workflow writes it, through three HTTP 502s on the helper's
+# defaults. No green CI run exercises the retry, so a step that lost it would look exactly like a
+# healthy download until the next outage.
 #
 # Name: provisional.
 
@@ -109,37 +109,44 @@ for bad in 1.5 08 -1; do
 done
 unset backoff
 
-# Each `Install Kani` step of proofs.yml, run as the runner runs it (bash -eo pipefail), from a
-# workspace whose .crate-workflows is this tree.
-workflow="$root/.github/workflows/proofs.yml"
-mkdir "$work/workspace" "$work/temp"
-ln -s "$root" "$work/workspace/.crate-workflows"
-awk -v out="$work/step" '
-    /^      - / { step = ($0 == "      - name: Install Kani"); body = 0; if (step) count++ }
-    step && body && (/^          / || /^$/) { print substr($0, 11) > (out count ".sh"); next }
-    step { body = ($0 == "        run: |") }
-' "$workflow"
-# An empty setting takes the default, which is what a runner uses: three failures must still pass.
+# Each `Install Kani` step of a workflow, run as the runner runs it (bash -eo pipefail). An empty
+# setting takes the default, which is what a runner uses: three failures must still pass.
 attempts=
 backoff=
-steps=0
-for script in "$work"/step*.sh; do
-    [ -s "$script" ] || fail "found no Install Kani step in proofs.yml"
-    steps=$((steps + 1))
-    printf '%s\n' "$bad_gateway" "$bad_gateway" "$bad_gateway" ok > "$work/plan"
-    play env GITHUB_WORKSPACE="$work/workspace" RUNNER_TEMP="$work/temp" \
-        bash --noprofile --norc -eo pipefail "$script"
-    expect "proofs.yml Install Kani step $steps, three HTTP 502s" 0 4
-    waits=$(tr '\n' ' ' < "$work/plan.waits")
-    [ "$waits" = "5 15 45 " ] || fail "proofs.yml Install Kani step $steps waited '$waits', wanted '5 15 45 '"
-    grep -q "^install --locked kani-verifier --version $(cat "$root/.kani-version")\$" "$work/plan.calls" ||
-        fail "proofs.yml Install Kani step $steps does not install the pinned version"
-    printf '%s\n' "9 bundle: curl: (22) The requested URL returned error: 404" ok > "$work/plan"
-    play env GITHUB_WORKSPACE="$work/workspace" RUNNER_TEMP="$work/temp" \
-        bash --noprofile --norc -eo pipefail "$script"
-    expect "proofs.yml Install Kani step $steps, HTTP 404" 9 1
-done
-named=$(grep -c 'cargo install --locked kani-verifier' "$workflow")
-[ "$steps" -eq "$named" ] || fail "ran $steps Install Kani steps, but proofs.yml installs Kani $named times"
+mkdir "$work/temp"
+# play_install_steps WORKFLOW WORKSPACE: play every Install Kani step of WORKFLOW from WORKSPACE.
+play_install_steps() {
+    workflow="$root/.github/workflows/$1"
+    mkdir "$work/$1"
+    awk -v out="$work/$1/step" '
+        /^      - / { step = ($0 == "      - name: Install Kani"); body = 0; if (step) count++ }
+        step && body && (/^          / || /^$/) { print substr($0, 11) > (out count ".sh"); next }
+        step { body = ($0 == "        run: |") }
+    ' "$workflow"
+    steps=0
+    for script in "$work/$1"/step*.sh; do
+        [ -s "$script" ] || fail "found no Install Kani step in $1"
+        steps=$((steps + 1))
+        printf '%s\n' "$bad_gateway" "$bad_gateway" "$bad_gateway" ok > "$work/plan"
+        play env GITHUB_WORKSPACE="$2" RUNNER_TEMP="$work/temp" \
+            bash --noprofile --norc -eo pipefail "$script"
+        expect "$1 Install Kani step $steps, three HTTP 502s" 0 4
+        waits=$(tr '\n' ' ' < "$work/plan.waits")
+        [ "$waits" = "5 15 45 " ] || fail "$1 Install Kani step $steps waited '$waits', wanted '5 15 45 '"
+        grep -q "^install --locked kani-verifier --version $(cat "$root/.kani-version")\$" "$work/plan.calls" ||
+            fail "$1 Install Kani step $steps does not install the pinned version"
+        printf '%s\n' "9 bundle: curl: (22) The requested URL returned error: 404" ok > "$work/plan"
+        play env GITHUB_WORKSPACE="$2" RUNNER_TEMP="$work/temp" \
+            bash --noprofile --norc -eo pipefail "$script"
+        expect "$1 Install Kani step $steps, HTTP 404" 9 1
+    done
+    named=$(grep -c 'cargo install --locked kani-verifier' "$workflow")
+    [ "$steps" -eq "$named" ] || fail "ran $steps Install Kani steps, but $1 installs Kani $named times"
+}
+# A caller's job has this tree at .crate-workflows; selftest.yml's own job has it as the workspace.
+mkdir "$work/workspace"
+ln -s "$root" "$work/workspace/.crate-workflows"
+play_install_steps proofs.yml "$work/workspace"
+play_install_steps selftest.yml "$root"
 
 echo "kani-setup-retry-selftest: ok"
