@@ -16,10 +16,15 @@
 # keeps the pull request red until then.
 #
 # A label removed with this job's token starts no workflow, so ruled.yml never sees the removal;
-# the job reruns the failed hold runs itself (helpers/hold-rerun.sh), which needs `actions: write`.
-# The job takes the caller's grant as is (helpers/workflow_shape.py, INHERITS_CALLER): a caller
-# that grants no `actions: write` gets the label removed and a logged warning, and its hold turns
-# green on the next push.
+# the job `label` reruns the failed hold runs itself (helpers/hold-rerun.sh), which needs
+# `actions: write`. The job `label` takes the caller's grant as is (helpers/workflow_shape.py,
+# INHERITS_CALLER): a caller that grants no `actions: write` gets the label removed and a logged
+# warning, and its hold turns green on the next push.
+# Each rule has a job of its own that holds read permissions only, and no job that judges
+# dependencies builds the pull request. The job that holds the caller's write grant checks out
+# nothing but this repository's helpers, at the commit of the workflow itself, and treats what it
+# gets from the other jobs as text. A rule that was not judged holds the pull request, and the next
+# run that judges both rules and finds nothing takes the label off.
 
 # Each rule step re-resolves the merge base itself, because steps do not share shell state. The
 # base is the base branch's real current tip through origin, never the payload's cached sha
@@ -35,7 +40,8 @@ on:
         type: string
         default: Cargo.toml
 
-# No top-level block: `label` takes the caller's grant (see above).
+# No top-level block: `dependency` and `semver` name their own read grant and `label` takes the
+# caller's (see above).
 
 concurrency:
   group: architect-label-${{ github.event.pull_request.number }}
@@ -50,10 +56,93 @@ env:
   PR: ${{ github.event.pull_request.number }}
 
 jobs:
-  label:
-    name: label
+  dependency:
+    name: dependency
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      skip: ${{ steps.stand-down.outputs.skip }}
+      verdict: ${{ steps.rule.outputs.verdict }}
+      findings: ${{ steps.rule.outputs.findings }}
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - name: skip while a ruling stands
+        id: stand-down
+        run: |
+          set -e
+          labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR" --jq '.labels[].name')"
+          if grep -qx architect-ruled <<< "$labels" || grep -qx held-by-lane <<< "$labels"; then
+            echo "A ruling label is on; the labeler stands down."
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+      # Full history and no blobs: the dependency rule reads base manifests out of git.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      - name: rule 1, a dependency new to the graph
+        id: rule
+        if: steps.stand-down.outputs.skip != '1'
+        env:
+          RUSTUP_TOOLCHAIN: stable
+        run: |
+          set -e
+          base=$(.crate-workflows/helpers/scope-merge-base.sh \
+              "${{ github.event.pull_request.base.ref }}" \
+              "${{ github.event.pull_request.base.sha }}") || {
+            echo "could not resolve a merge base; routing to a person"; exit 1
+          }
+          git diff --text --no-renames --unified=1000000 "$base" HEAD -- '*.toml' > "$RUNNER_TEMP/rule.diff"
+          # What the engine prints comes from the pull request, so it is text to the runner too.
+          pause="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          echo "::stop-commands::$pause"
+          rc=0
+          python3 .crate-workflows/helpers/architect-label-rules.py --base-rev "$base" \
+            --owner "${{ github.repository_owner }}" \
+            < "$RUNNER_TEMP/rule.diff" > "$RUNNER_TEMP/findings.txt" || rc=$?
+          cat "$RUNNER_TEMP/findings.txt"
+          echo "::$pause::"
+          case "$rc" in
+            0) verdict=fired ;;
+            1) verdict=none; : > "$RUNNER_TEMP/findings.txt" ;;
+            *) echo "architect-label-rules.py exited $rc; routing to a person"; exit 1 ;;
+          esac
+          echo "dependency rule: $verdict"
+          delimiter="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "findings<<$delimiter"
+            head -c 20100 "$RUNNER_TEMP/findings.txt"
+            echo
+            echo "$delimiter"
+            echo "verdict=$verdict"
+          } >> "$GITHUB_OUTPUT"
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+  semver:
+    name: semver
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      verdict: ${{ steps.rule.outputs.verdict }}
+      findings: ${{ steps.rule.outputs.findings }}
+    needs: dependency
+    if: ${{ !cancelled() && needs.dependency.outputs.skip != '1' }}
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -68,45 +157,17 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
-      - name: skip while a ruling stands
-        run: |
-          set -e
-          labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR" --jq '.labels[].name')"
-          if grep -qx architect-ruled <<< "$labels" || grep -qx held-by-lane <<< "$labels"; then
-            echo "A ruling label is on; the labeler stands down."
-            echo "SKIP=1" >> "$GITHUB_ENV"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
-      - name: rule 1, a dependency new to the graph
-        if: env.SKIP != '1'
-        run: |
-          set -e
-          base=$(.crate-workflows/helpers/scope-merge-base.sh \
-              "${{ github.event.pull_request.base.ref }}" \
-              "${{ github.event.pull_request.base.sha }}") || {
-            echo "could not resolve a merge base; routing to a person"; exit 1
-          }
-          set +e
-          git diff --unified=1000000 "$base" HEAD |
-            python3 .crate-workflows/helpers/architect-label-rules.py --base-rev "$base" \
-              --owner "${{ github.repository_owner }}" > findings.txt
-          rc=$?
-          set -e
-          case "$rc" in
-            0) echo "the dependency rule fired" ;;
-            1) : > findings.txt; echo "no new dependency" ;;
-            *) echo "architect-label-rules.py exited $rc; routing to a person"; exit 1 ;;
-          esac
       - name: rule 2, a semver break new in this pull request
-        if: env.SKIP != '1'
+        id: rule
         run: |
           set -e
+          : > "$RUNNER_TEMP/findings.txt"
           base=$(.crate-workflows/helpers/scope-merge-base.sh \
               "${{ github.event.pull_request.base.ref }}" \
               "${{ github.event.pull_request.base.sha }}")
           if ! grep -qE '(\.rs|(^|/)Cargo\.toml)$' <<< "$(git diff --name-only "$base" HEAD)"; then
             echo "no Rust source or manifest change; the semver rule does not run"
+            echo "verdict=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           rustup toolchain install stable --profile minimal
@@ -125,7 +186,7 @@ jobs:
           for target in $targets; do
             echo "==> semver rule: $target"
             set +e
-            RUSTUP_TOOLCHAIN=stable .crate-workflows/helpers/semver-rule.sh "$target" "$base" semver-found.txt
+            RUSTUP_TOOLCHAIN=stable .crate-workflows/helpers/semver-rule.sh "$target" "$base" "$RUNNER_TEMP/semver-found.txt"
             rc=$?
             set -e
             if [ "$rc" -ne 0 ]; then
@@ -133,28 +194,86 @@ jobs:
               echo "semver-rule.sh exited $rc on $target; routing to a person"
               exit 1
             fi
-            if [ -s semver-found.txt ]; then
+            if [ -s "$RUNNER_TEMP/semver-found.txt" ]; then
               if [ "$(printf '%s\n' "$targets" | wc -l)" -gt 1 ]; then
-                echo "semver, $target:" >> findings.txt
+                echo "semver, $target:" >> "$RUNNER_TEMP/findings.txt"
               fi
-              cat semver-found.txt >> findings.txt
+              cat "$RUNNER_TEMP/semver-found.txt" >> "$RUNNER_TEMP/findings.txt"
               echo "the semver rule fired on $target"
             fi
           done
-      - name: hold the pull request when a rule fired
-        if: env.SKIP != '1'
+          if [ -s "$RUNNER_TEMP/findings.txt" ]; then
+            verdict=fired
+          else
+            verdict=none
+          fi
+          pause="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          echo "::stop-commands::$pause"
+          cat "$RUNNER_TEMP/findings.txt"
+          echo "::$pause::"
+          delimiter="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "findings<<$delimiter"
+            head -c 20100 "$RUNNER_TEMP/findings.txt"
+            echo
+            echo "$delimiter"
+            echo "verdict=$verdict"
+          } >> "$GITHUB_OUTPUT"
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+  label:
+    name: label
+    needs: [dependency, semver]
+    if: ${{ !cancelled() && needs.dependency.outputs.skip != '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      - name: hold the pull request unless both rules found nothing
+        if: needs.dependency.result != 'success' || needs.semver.result != 'success' || needs.dependency.outputs.verdict != 'none' || needs.semver.outputs.verdict != 'none'
         run: |
           set -e
-          if [ -s findings.txt ]; then
-            cat findings.txt
-            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=needs-architect' >/dev/null
-            .crate-workflows/helpers/label-comment.sh "$PR" "$GITHUB_REPOSITORY" "$(cat findings.txt)"
+          labels="$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR" --jq '.labels[].name')"
+          if grep -qx architect-ruled <<< "$labels" || grep -qx held-by-lane <<< "$labels"; then
+            echo "A ruling label is on; the labeler adds nothing."
           else
-            echo "no rule fired"
-            .crate-workflows/helpers/label-release.sh "$PR" "$GITHUB_REPOSITORY" "${{ github.event.pull_request.head.sha }}"
+            gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" -f 'labels[]=needs-architect' >/dev/null
           fi
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: say which rule fired
+        if: needs.dependency.outputs.verdict == 'fired' || needs.semver.outputs.verdict == 'fired'
+        run: |
+          set -e
+          report="$(printf '%s\n%s\n' "$DEPENDENCY" "$SEMVER" | sed '/^$/d')"
+          [ -n "$report" ] || report="The report could not be handed on; the logs of the jobs dependency and semver hold it."
+          .crate-workflows/helpers/label-comment.sh "$PR" "$GITHUB_REPOSITORY" "$report"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEPENDENCY: ${{ needs.dependency.outputs.findings }}
+          SEMVER: ${{ needs.semver.outputs.findings }}
+      - name: release a hold no rule supports
+        if: needs.dependency.result == 'success' && needs.semver.result == 'success' && needs.dependency.outputs.verdict == 'none' && needs.semver.outputs.verdict == 'none'
+        run: |
+          set -e
+          echo "no rule fired"
+          .crate-workflows/helpers/label-release.sh "$PR" "$GITHUB_REPOSITORY" "$HEAD_SHA"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+      - name: fail when a rule was not judged
+        if: needs.dependency.result != 'success' || needs.semver.result != 'success'
+        run: |
+          echo "::error::a rule was not judged, so needs-architect is on until a run judges both; read the logs of the jobs dependency and semver, then rerun them"
+          exit 1
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

@@ -11,7 +11,7 @@
 | `.github/workflows/release-weekly.yml` | this repository only: a weekly schedule and a dispatch; a dispatch naming refold cuts that release's changelog pull request again from main, or opens it when the release has no fold, and may name `fragments-commit` on main for corrected fragments; a release whose fold did not appear dispatches that refold itself once the marker catches up | `release`, `refold` |
 | `.github/workflows/recut.yml` (provisional name) | this repository only: a push to main and a dispatch; re-cuts an armed app pull request that fell behind its base | `recut` |
 | `.github/workflows/selftest-not-selected.yml` (provisional name) | this repository only: the selftest, in place of a call that owns a required context and is not selected | `fmt`, `clippy`, `tests`, `coverage`, `standalone`, `supply-chain`, `mutation-diff`, `kani`, `falsify`, `loom`, `mutation` |
-| `.github/workflows/label.yml` | every pull request push; adds `needs-architect` when a rule fires and removes its own when none does | `label` |
+| `.github/workflows/label.yml` | every pull request push; adds `needs-architect` when a rule fires and removes its own when none does | `dependency`, `semver`, `label` |
 | `.github/workflows/hold.yml` | pull request, body and label events; every 15 minutes | `hold`, `rerun` |
 | `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
 | `.github/workflows/arm.yml` (provisional name) | every pull request event, through `pull_request_target` | `judge`, `act`, `disarm-after-failure` |

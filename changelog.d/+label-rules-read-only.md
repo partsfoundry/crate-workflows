@@ -1,0 +1,1 @@
+- `label.yml` judges a pull request in two jobs, `dependency` and `semver`, that hold read permissions only, and holds it when a rule was not judged; the job `label`, which writes the label, checks out no pull request code. A caller changes nothing: its grant and the check `label / label` stay.

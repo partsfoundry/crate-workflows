@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The architect rules a crate repository keeps: a dependency new to the crate's graph.
 
-    git diff --unified=1000000 <base> HEAD | python3 architect-label-rules.py --base-rev <base> [--owner OWNER] [--settings PATH]
+    git diff --text --no-renames --unified=1000000 <base> HEAD -- '*.toml' | python3 architect-label-rules.py --base-rev <base> [--owner OWNER] [--settings PATH]
 
 Exit 0 means a rule fired and the caller adds `needs-architect`; 1 means nothing fired; 2 usage;
 3 crash. The caller routes 2 and 3 to a person. `--ask` reads findings back and prints the
@@ -240,7 +240,9 @@ def changed_tomls(diff_text):
     """The b/ paths of *.toml files in a full-content diff, excluding Cargo.lock."""
     out = []
     for line in diff_text.splitlines():
-        m = re.match(r'^\+\+\+ b/(\S+)$', line)
+        if re.match(r'^\+\+\+ "b/.*\.toml"\t?$', line):
+            raise ValueError(f'a manifest path git quotes, which this cannot read: {line!r}')
+        m = re.match(r'^\+\+\+ b/(.+?)\t?$', line)
         if m and m.group(1).endswith('.toml') and not m.group(1).endswith('Cargo.lock'):
             out.append(m.group(1))
     return sorted(set(out))
@@ -263,6 +265,10 @@ def run(base_rev, diff_text, judging, template):
     notice = organization.mismatch_notice('architect-label-rules', judging, template)
     if notice:
         print(notice, file=sys.stderr)
+    for entry in git('ls-tree', '-r', '-z', 'HEAD').split('\0'):
+        mode, _, path = entry.partition('\t')
+        if mode.startswith('120000 ') and os.path.basename(path) == 'Cargo.toml':
+            raise ValueError(f'a manifest that is a link: {path!r}')
     changed = changed_tomls(diff_text)
     if not changed:
         return []
@@ -276,6 +282,8 @@ def run(base_rev, diff_text, judging, template):
             head = open(path).read()
         except FileNotFoundError:
             continue  # deleted in this diff; a deletion adds nothing to the graph
+        if os.path.basename(path) == 'Cargo.toml':
+            tomllib.loads(head)  # a manifest this cannot read was not judged: main exits 3
         crate_name = package_name(os.path.join(os.path.dirname(os.path.dirname(path)), 'Cargo.toml'))
         head_deps = manifest_deps(head, path, workspace_member_dirs(path), crate_name, own,
                                   judging, template)
@@ -314,6 +322,16 @@ def selftest():
 
     diff = '+++ b/Cargo.toml\n(some whole file)\n+++ b/Cargo.lock\n'
     expect('changed tomls', changed_tomls(diff), ['Cargo.toml'])
+    expect('a path with a space is found', changed_tomls('+++ b/a dir/Cargo.toml\t\n'),
+           ['a dir/Cargo.toml'])
+    for label, header in (('a quoted path raises', '+++ "b/d\\303\\251/Cargo.toml"\n'),
+                          ('a quoted path with a space raises',
+                           '+++ "b/a d\\303\\251/Cargo.toml"\t\n')):
+        try:
+            got = changed_tomls(header)
+        except ValueError:
+            got = 'raised'
+        expect(label, got, 'raised')
     deps = manifest_deps("""
 [dependencies]
 log = "0.4"
@@ -594,6 +612,18 @@ trybuild = "1"
         expect('GITHUB_REPOSITORY partsfoundry fires on an example repository',
                (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
         expect('a matching owner prints no mismatch notice', r.stderr, '')
+
+        # A manifest the engine cannot read was not judged: exit 3, and no finding.
+        r = cli(base_manifest + 'byte_glob = {\n  version = "0.1"\n}\n')
+        expect('an inline table over several lines exits 3', (r.returncode, r.stdout), (3, ''))
+        r = cli('\ufeff' + base_manifest + 'byte_glob = "0.1"\n')
+        expect('a manifest with a byte order mark exits 3', (r.returncode, r.stdout), (3, ''))
+        os.mkdir(os.path.join(d, 'sub'))
+        os.symlink('../Cargo.toml', os.path.join(d, 'sub', 'Cargo.toml'))
+        git('add', 'sub/Cargo.toml')
+        git('commit', '-qm', 'link')
+        r = cli(base_manifest)
+        expect('a manifest that is a link exits 3', (r.returncode, r.stdout), (3, ''))
     print('architect-label-rules selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 

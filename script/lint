@@ -107,6 +107,100 @@ assert '--owner "${{ github.repository_owner }}"' in label, 'label.yml does not 
 PY
 echo "ok"
 
+echo "==> the labeler's write grant and the pull request's code are in separate jobs"
+"$py" - <<'PY' || fail "label.yml or label-comment.sh: the labeler's write grant is not kept apart from the pull request"
+import os
+import re
+import subprocess
+import tempfile
+import yaml
+
+jobs = yaml.safe_load(open('.github/workflows/label.yml'))['jobs']
+dependency, semver, label = jobs['dependency'], jobs['semver'], jobs['label']
+skip = "${{ !cancelled() && needs.dependency.outputs.skip != '1' }}"
+unjudged = "needs.dependency.result != 'success' || needs.semver.result != 'success'"
+hold = unjudged + " || needs.dependency.outputs.verdict != 'none' || needs.semver.outputs.verdict != 'none'"
+release = ("needs.dependency.result == 'success' && needs.semver.result == 'success' && "
+           "needs.dependency.outputs.verdict == 'none' && needs.semver.outputs.verdict == 'none'")
+
+def needs(job):
+    given = job.get('needs', [])
+    return [given] if isinstance(given, str) else given
+
+read = {'contents': 'read', 'pull-requests': 'read'}
+assert dependency.get('permissions') == read, f"dependency holds more or less than read: {dependency.get('permissions')}"
+assert semver.get('permissions') == read, f"semver holds more or less than read: {semver.get('permissions')}"
+for step in dependency['steps']:
+    for word in ('cargo', 'rustup', 'semver'):
+        assert word not in step.get('run', ''), f'a step of dependency runs {word}'
+assert 'permissions' not in label, 'label names permissions, and must take the caller grant'
+assert needs(label) == ['dependency', 'semver'], f'label needs {needs(label)}'
+checkouts = [s.get('with', {}) for s in label['steps'] if s.get('uses', '').startswith('actions/checkout@')]
+assert len(checkouts) == 1, f'label has {len(checkouts)} checkout steps, and must have one'
+assert checkouts[0].get('repository') == '${{ job.workflow_repository }}', 'the checkout of label is not of the workflow repository'
+assert checkouts[0].get('ref') == '${{ job.workflow_sha }}', 'the checkout of label is not at the workflow commit'
+for step in label['steps']:
+    assert '${{ needs.' not in step.get('run', ''), 'a run of label expands an output of another job into its script'
+assert label.get('if') == skip, f"the if of label is {label.get('if')}"
+assert 'dependency' in needs(semver), 'semver does not need dependency'
+assert semver.get('if') == skip, f"the if of semver is {semver.get('if')}"
+adds = [i for i, s in enumerate(label['steps']) if 'labels[]=needs-architect' in s.get('run', '')]
+assert len(adds) == 1, f'{len(adds)} steps of label add the label'
+assert label['steps'][adds[0]].get('if') == hold, 'the if of the step that adds the label is wrong'
+[rule] = [s for s in dependency['steps'] if s.get('id') == 'rule']
+assert rule.get('env', {}).get('RUSTUP_TOOLCHAIN') == 'stable', 'rule 1 does not set RUSTUP_TOOLCHAIN to stable'
+for target in re.findall(r'>+\s*(?!&)"?([^\s"\'|;&)<>]*)', rule['run']):
+    assert re.match(r'\$RUNNER_TEMP/|\$GITHUB_OUTPUT$', target), f'rule 1 writes {target}, outside $RUNNER_TEMP'
+releases = [s for s in label['steps'] if 'label-release.sh' in s.get('run', '')]
+assert len(releases) == 1, f'{len(releases)} steps of label run label-release.sh'
+assert releases[0].get('if') == release, 'the if of the release step is wrong'
+assert any(s.get('if') == unjudged and s.get('run', '').rstrip().endswith('exit 1')
+           for s in label['steps'][adds[0] + 1:]), 'no step after the hold fails when a rule was not judged'
+bare = [name for name, job in jobs.items() if 'permissions' not in job]
+assert bare == ['label'], f'the jobs with no permissions are {bare}'
+
+# The comment quotes a report that comes from the pull request.
+with tempfile.TemporaryDirectory() as scratch:
+    posted = os.path.join(scratch, 'body')
+    stub = os.path.join(scratch, 'gh')
+    with open(stub, 'w') as f:
+        f.write('#!/bin/sh\n'
+                'case "$1 $2" in\n'
+                "'pr view') echo '{\"comments\":[]}' ;;\n"
+                "'pr comment')\n"
+                '\twhile [ "$#" -gt 1 ]; do\n'
+                '\t\tif [ "$1" = --body-file ]; then cp "$2" "$GH_BODY"; fi\n'
+                '\t\tshift\n'
+                '\tdone\n'
+                '\t;;\n'
+                'esac\n')
+    os.chmod(stub, 0o755)
+    env = dict(os.environ, PATH=scratch + os.pathsep + os.environ['PATH'], GH_BODY=posted)
+
+    def body(report):
+        subprocess.run(['helpers/label-comment.sh', '1', 'owner/repository', report],
+                       check=True, capture_output=True, env=env)
+        with open(posted, 'rb') as f:
+            data = f.read()
+        os.remove(posted)
+        return data
+
+    long = '\n'.join(['# a heading', '```', 'before\rafter'] + ['dependency: Cargo.toml: log 0.4'] * 1000)
+    data = body(long)
+    assert b'\r' not in data, 'the comment has a carriage return'
+    assert len(data) < 30000, f'the comment has {len(data)} bytes'
+    lines = data.decode().split('\n')
+    cut = [i for i, line in enumerate(lines) if line.startswith('The report was cut at 20,000 bytes;')]
+    assert len(cut) == 1, 'the comment does not say that the report was cut'
+    for line in lines[1:cut[0]]:
+        assert not line or line.startswith('    '), f'a report line is not quoted as code: {line!r}'
+    assert 'The two rules' in lines[cut[0]], 'the line that says the cut does not go on with the two rules'
+    lines = body('dependency: Cargo.toml: log 0.4').decode().split('\n')
+    after = [line for line in lines[1:] if line and not line.startswith('    ')]
+    assert after and after[0].startswith('The two rules'), 'the paragraph after a short report is wrong'
+PY
+echo "ok"
+
 echo "==> the label palette"
 "$py" helpers/settings_labels.py --check || fail "the label palette fails its rules"
 echo "ok"
