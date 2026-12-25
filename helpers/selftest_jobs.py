@@ -354,6 +354,7 @@ def selection_problems(tree):
     includes = (
         ('sample/src/lib.rs', {'check', 'proofs', 'proofs-shards', 'weekly', 'mutation'}),
         ('fixtures/loom-mailbox/x', {'proofs-loom', 'loom-broken'}),
+        ('helpers/tests-32-bit.sh', {'tests-32-bit-broken'}),
         ('helpers/mutation-diff.sh', {'mutation-diff'}),
         ('helpers/unsafe_scan.py', {'fuzz-crash'}),
         ('scaffold/deny.toml', {'semver-rule'}),

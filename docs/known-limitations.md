@@ -5,6 +5,9 @@
 - The required-check names above describe what GitHub shows for cross-repository reusable workflow
   calls. The canary repository's runs are the evidence; if GitHub names the checks
   differently, this section and the ruleset in the settings file are both wrong until they match.
+- `check / tests (32-bit)` tests one 32-bit target, `i686-unknown-linux-musl`. It is little-endian
+  and aligns `u64` to 4 bytes, so a defect that needs another byte order or alignment is not found.
+  A crate whose tests compile C code needs a 32-bit C compiler, which the job does not install.
 - The coverage floor here is 85, matching nife's current floor.
 - The semver baseline is the newest `v<x>.<y>.<z>` tag before the commit, pre-release tags
   included (`helpers/semver_baseline.py`), so a crate not yet on crates.io has one; a package

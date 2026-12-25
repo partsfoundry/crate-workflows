@@ -628,6 +628,40 @@ jobs:
           git checkout -- "$patch"
           echo "==> the loom replay refused a survivor"
 
+  # A reusable workflow's failure cannot be inverted by its caller, so this runs the script that
+  # check.yml's 32-bit job runs, on a crate whose one test passes on the host and wraps on 32 bits.
+  # The green half is the `tests (32-bit)` job of each check call above.
+  tests-32-bit-broken:
+    name: selftest (the 32-bit tests fail on a size that wraps)
+    needs: lint
+    if: contains(needs.lint.outputs.jobs, ',tests-32-bit-broken,')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal
+      - run: |
+          manifest=fixtures/tests-32-bit/Cargo.toml
+          cargo +stable test --manifest-path "$manifest"
+          if helpers/tests-32-bit.sh "$manifest" stable >out 2>&1; then
+            cat out
+            echo "the 32-bit tests passed on a size that wraps; the gate is broken"
+            exit 1
+          fi
+          cat out
+          grep -q 'attempt to multiply with overflow' out ||
+            { echo "red, but not for the reason under test"; exit 1; }
+          echo "==> the 32-bit tests were red on the size that wraps"
+      - name: budget
+        if: always()
+        run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
   # The verdict over the whole run. This context is required and needs every other job, so a red
   # job that no context names still stops the merge. It runs in a cancelled merge group too, where
   # a skipped job would count as passed.
@@ -636,8 +670,8 @@ jobs:
     needs: [lint, census, check, proofs, weekly, mutation, check-contract, check-fixture,
       proofs-contract, proofs-fixture, weekly-contract, mutation-contract, mutation-fixture,
       mutation-diff, mutation-history, semver-rule, fuzz-clean, fuzz-default, fuzz-crash,
-      proofs-loom, proofs-shards, falsify-targets, loom-broken, arm-ours, arm-person,
-      arm-dependabot, arm-fold, arm-fold-archive, stale-dry-run, recut-plan]
+      proofs-loom, proofs-shards, falsify-targets, loom-broken, tests-32-bit-broken,
+      arm-ours, arm-person, arm-dependabot, arm-fold, arm-fold-archive, stale-dry-run, recut-plan]
     if: ${{ (github.event_name == 'merge_group' || !cancelled()) && (github.event_name != 'push' || contains(needs.lint.outputs.jobs, ',release,')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

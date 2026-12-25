@@ -103,6 +103,11 @@ named callers. `--check` names one refusing naming check:
 `contract_names`, `question_shape` or `register_names`. A refusing check outside these nine joins
 `CHECKS` in the same pull request that adds it. Until it does, the release cannot claim a census.
 
+`check / tests (32-bit)` is the exception, because the helper runs no crate's code. Its census is
+`helpers/tests-32-bit.sh` run by hand over each caller's default branch, for each manifest the
+caller's workflow names. A person files one issue for each repository with a red manifest, and the
+`changelog.d/` fragment links every one.
+
 Without `--file-issue` the run reports and exits 1 when any caller is refused. With it, the run
 opens or updates one `triaged` issue per refused caller, marked `<!-- check-census: <check> -->`.
 The issue lists every refused name with its file and line. A rerun rewrites that list only when
