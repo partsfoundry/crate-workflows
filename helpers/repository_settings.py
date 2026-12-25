@@ -121,7 +121,8 @@ def parse(text):
 def resolve(settings, repo, data):
     """(profile, merged settings, declined sections) for one parsed repository settings file."""
     try:
-        profile, merged, declined = settings_profile.merge_profile(settings, data['profile'])
+        profile, merged, declined = settings_profile.merge_profile(
+            settings, data['profile'], where='the file')
     except ValueError as e:
         raise Invalid(str(e)) from e
     for key in OWN_TABLES:
@@ -377,6 +378,7 @@ def selftest():
         'unexpected = "z"\n', 'unexpected')
     bad('a missing profile', 'description = "A crate"\n', 'profile')
     bad('an unknown profile', 'profile = "mystery"\n', 'mystery')
+    bad('an unknown profile names the file as the source', 'profile = "mystery"\n', 'the file names profile')
     bad('a _readme profile', 'profile = "_readme"\n', '_readme')
     bad('a bad topic', 'profile = "published-crate"\ntopics = ["Bad Topic"]\n', 'Bad Topic')
     bad('a repeated shared topic', 'profile = "published-crate"\ntopics = ["rust"]\n', 'rust')
@@ -533,6 +535,28 @@ def selftest():
                 f'{SETTINGS_PATH} (local {bad_path}): '):
             ok = False
             print(f'FAIL local Invalid does not start with the label and a colon: {e}')
+
+    _, bare, _ = from_text(good_table, 'o/crate', 'profile = "published-crate"\ntopics = []\n')
+    for key in OWN_TABLES:
+        expect(f'a file that omits {key} takes none from the table', key in bare, False)
+    bad('a description of no characters', 'profile = "published-crate"\ndescription = ""\n',
+        'description')
+    bad('an unpublished crate description naming nife',
+        'profile = "unpublished-crate"\ndescription = "A nife crate"\n', 'nife')
+    bad('a non-string profile', 'profile = 3\n', 'profile must be a string')
+    bad('a non-string site', 'profile = "published-crate"\nsite = 3\n', 'site must be a string')
+    bad('an actions_allowed entry that is no table',
+        'profile = "published-crate"\nactions_allowed = ["x"]\n', 'must be a table')
+    bad('a site that ends in a newline',
+        'profile = "published-crate"\nsite = "https://crate.example\\n"\n', 'site')
+    entry = '[[actions_allowed]]\npattern = "shared/.github/workflows/*@*"\nreason = "r"\n'
+    _, repeated, _ = from_text(fixture(), 'o/crate', 'profile = "published-crate"\n' + entry)
+    expect('a repeated pattern collapses', repeated['actions']['patterns_allowed'],
+           fixture()['actions']['patterns_allowed'])
+    expect('fetch asks for the raw file', 'Accept: application/vnd.github.raw' in seen[0][0], True)
+    resolution = load(fixture(), 'o/new', fetch_fn=lambda repo: good_text)
+    expect('a file needs no table row', (resolution.source, resolution.profile),
+           ('file', 'published-crate'))
 
     print('repository_settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
