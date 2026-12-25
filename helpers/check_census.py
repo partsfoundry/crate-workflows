@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Census a refusing naming check over every caller's main, and file one rename issue per refusal.
+"""Census a refusing check over every caller's main, and file one issue per refusal.
 
     python3 helpers/check_census.py census --check CHECK [--workflow check.yml]
         [--repo OWNER/NAME ...] [--version V] [--work DIR] [--file-issue]
@@ -24,15 +24,20 @@ template in a comment or a string is not a call. The manifest for each call is t
 
 **Checks.** `--check` names one of the ten naming checks `check / standalone` runs: spelled_out,
 unit_symbols, access_widths, british_spelling, service_model, contract_names, question_shape,
-ordinals, register_names or error_names. For each manifest a caller's workflows name, the census
+ordinals, register_names or error_names, or `caller_permissions`. For a naming check, for each
+manifest a caller's workflows name, the census
 clones the caller's default branch, takes the tracked files under the manifest's directory after
 `helpers/naming_exempt_paths.py`, runs the check over the `.rs` files, and for `service_model` also
 runs its `--prose` pass over every non-exempt tracked file, which skips a stranger run report
 (helpers/stranger_reports.py). A check that refuses a name records the file, line, kind, name and
-message; findings from every manifest of a caller are one list.
+message; findings from every manifest of a caller are one list. `caller_permissions` runs
+`helpers/caller_permissions.py` once per caller repository for `release.yml`, with `--workflows-dir`
+naming this checkout's `.github/workflows` and `--callers` naming the clone's `.github/workflows`;
+each standard-error line is one finding.
 
 **Issues.** With `--file-issue`, a refused caller gets one open `triaged` issue marked
-`<!-- check-census: <check> -->` on its body's first line, which lists every refused name. A rerun
+`<!-- check-census: <check> -->` on its body's first line, which lists every refused name, or for
+`caller_permissions` asks for the missing permission in the named file and job. A rerun
 whose list of names differs rewrites the issue and adds a comment; a rerun whose list is unchanged
 but whose title or other body text differs (a moved commit or a new `--version`) refreshes the
 title and body without a comment; and a rerun whose body and title are unchanged leaves the issue
@@ -81,7 +86,8 @@ sys.path.insert(0, HELPERS)
 import organization  # noqa: E402
 
 CHECKS = ('spelled_out', 'unit_symbols', 'access_widths', 'british_spelling', 'service_model',
-          'contract_names', 'question_shape', 'ordinals', 'register_names', 'error_names')
+          'contract_names', 'question_shape', 'ordinals', 'register_names', 'error_names',
+          'caller_permissions')
 AGENT = ('partsfoundry-crate-workflows check-census '
          '(https://github.com/partsfoundry/crate-workflows)')
 LABEL = 'triaged'
@@ -330,6 +336,17 @@ def parse_prose(text):
     return findings
 
 
+def parse_caller_permissions(text):
+    """One finding per non-blank line of caller_permissions' standard error."""
+    findings = []
+    prefix = 'caller_permissions: '
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        findings.append({'message': line[len(prefix):] if line.startswith(prefix) else line})
+    return findings
+
+
 def judge_manifest(repo, dest, manifest, check):
     """The findings of one check over one manifest's crate, run in `dest`."""
     crate_dir = os.path.dirname(manifest) or '.'
@@ -375,6 +392,23 @@ def judge_manifest(repo, dest, manifest, check):
     return findings
 
 
+def judge_caller_permissions(repo, dest):
+    """The findings of caller_permissions over one caller repository's release workflow."""
+    workflows = os.path.normpath(os.path.join(HELPERS, '..', '.github', 'workflows'))
+    done = run_helper([os.path.join(HELPERS, 'caller_permissions.py'), '--workflow', 'release.yml',
+                       '--workflows-dir', workflows, '--callers', '.github/workflows'], dest)
+    if done.returncode == 0:
+        return []
+    if done.returncode == 1:
+        found = parse_caller_permissions(done.stderr)
+        if not found:
+            raise CensusError(f'{repo}: caller_permissions.py exited 1 with no finding in its '
+                              f'standard error')
+        return found
+    raise CensusError(f'{repo}: caller_permissions.py exited {done.returncode}: '
+                      f'{last_line(done.stderr) or last_line(done.stdout)}')
+
+
 def marker(check):
     return MARKER.format(check=check)
 
@@ -417,14 +451,19 @@ def open_issue(api, repo, check):
 def issue_title(check, count, version):
     """The issue title the spec gives: ordinal names for ordinals, the check's name for the rest."""
     named = f' {version}' if version else ''
+    if check == 'caller_permissions':
+        noun = 'finding' if count == 1 else 'findings'
+        return f'Fix the {count} caller permission {noun} refused by crate-workflows{named}'
     noun = 'name' if count == 1 else 'names'
     if check == 'ordinals':
         return f'Rename the {count} ordinal {noun} refused by crate-workflows{named}'
     return f'Rename the {count} {noun} refused by the {check} check in crate-workflows{named}'
 
 
-def findings_bullets(findings):
+def findings_bullets(findings, check=None):
     """One bullet per finding, exactly as the issue body lists them."""
+    if check == 'caller_permissions':
+        return [f'- {found["message"]}' for found in findings]
     return [f'- `{found["file"]}:{found["line"]}`: {found["kind"]} `{found["name"]}`: '
             f'{found["why"]}' for found in findings]
 
@@ -444,6 +483,30 @@ def scope_bullets(body):
 
 def issue_body(check, template_repository, count, sha, findings, manifests):
     """The issue body, with no trailing newline, exactly as the specification gives it."""
+    if check == 'caller_permissions':
+        noun = 'finding' if count == 1 else 'findings'
+        worked = 'it is' if count == 1 else 'they are'
+        bullets = '\n'.join(findings_bullets(findings, check))
+        return (
+            f'{marker(check)}\n\n'
+            f'**Customer:** The repository whose release workflow grants less than the pinned '
+            f'release workflow asks, and the owners of the permissions it refuses.\n\n'
+            f'**Driver:** `check / supply-chain` runs `helpers/caller_permissions.py` for '
+            f'`release.yml`. At the caller\'s default branch (`{sha}`) it refuses {count} caller '
+            f'permission {noun}. A release dispatch ends in `startup_failure` until {worked} fixed, '
+            f'and a pin bump to a release with this check cannot be green.\n\n'
+            f'**Scope:** Grant each missing permission in the named file and job, so the job grants '
+            f'at least what the pinned `release.yml` asks for. Change no other workflow.\n\n'
+            f'{bullets}\n\n'
+            f'**Acceptance:** `check / supply-chain`\'s caller permission step passes on the '
+            f'repository\'s main: `helpers/caller_permissions.py --workflow release.yml '
+            f'--workflows-dir .crate-workflows/.github/workflows --callers .github/workflows` '
+            f'reports 0 findings, and the repository\'s own checks pass.\n\n'
+            f'**Dependencies:** none.\n\n'
+            f'**Priority:** medium\n\n'
+            f'Filed by the caller census (`helpers/check_census.py`); a later census rewrites this '
+            f'list, or closes this issue when it refuses no finding.'
+        )
     noun = 'name' if count == 1 else 'names'
     worked = 'it is' if count == 1 else 'they are'
     commands = ', '.join(f'`helpers/{check}.py --manifest {manifest}`'
@@ -458,7 +521,7 @@ def issue_body(check, template_repository, count, sha, findings, manifests):
         scope = ('Rename each name the check refuses, by the standing naming rule: the '
                  'replacement names the role, or uses `_0` and `_1` where no role exists. No '
                  'exemption is added, and no other name changes.')
-    bullets = '\n'.join(findings_bullets(findings))
+    bullets = '\n'.join(findings_bullets(findings, check))
     return (
         f'{marker(check)}\n\n'
         f'**Customer:** The repository whose workflows call `{template_repository}`, and the '
@@ -496,7 +559,7 @@ def file_issue(api, caller, findings, check, version, template, sha, out=None, e
         return number
     number = existing['number']
     old_bullets = scope_bullets(existing.get('body'))
-    if old_bullets == findings_bullets(findings):
+    if old_bullets == findings_bullets(findings, check):
         if (existing.get('body') or '') == body and existing.get('title') == title:
             print(f'check-census: {repo}: issue #{number} already lists these names; left as it is',
                   file=out)
@@ -519,8 +582,9 @@ def close_issue(api, repo, check, out=None):
         print(f'check-census: {repo}: no issue is open', file=out)
         return None
     number = existing['number']
-    api('POST', f'repos/{repo}/issues/{number}/comments',
-        {'body': 'This census refuses no name; closing.'})
+    text = ('This census refuses no finding; closing.' if check == 'caller_permissions'
+            else 'This census refuses no name; closing.')
+    api('POST', f'repos/{repo}/issues/{number}/comments', {'body': text})
     api('PATCH', f'repos/{repo}/issues/{number}',
         {'state': 'closed', 'state_reason': 'completed'})
     print(f'check-census: {repo}: closed issue #{number}', file=out)
@@ -540,8 +604,9 @@ def write_notes(path, check, count, refused, today, out=None):
     if refused:
         names = ', '.join(note_entry(repo, number) for repo, number, file_issue, failed in refused)
         refuse = 'caller' if len(refused) == 1 else 'callers'
+        kind = 'permission issue' if check == 'caller_permissions' else 'rename issue'
         if all(number is not None for repo, number, file_issue, failed in refused):
-            sentence = f'It refuses {len(refused)} {refuse}, each with a rename issue: {names}.'
+            sentence = f'It refuses {len(refused)} {refuse}, each with a {kind}: {names}.'
         else:
             sentence = f'It refuses {len(refused)} {refuse}: {names}.'
         text = (f'- The `{check}` caller census covered {count} caller repositories on their main '
@@ -592,9 +657,12 @@ def census(args, api, fetch, today, out=None, err=None):
             dest = os.path.join(workspace, caller['repo'].replace('/', '-'))
             try:
                 sha = fetch(caller['repo'], caller['branch'], dest)
-                findings = []
-                for manifest in caller['manifests']:
-                    findings += judge_manifest(caller['repo'], dest, manifest, args.check)
+                if args.check == 'caller_permissions':
+                    findings = judge_caller_permissions(caller['repo'], dest)
+                else:
+                    findings = []
+                    for manifest in caller['manifests']:
+                        findings += judge_manifest(caller['repo'], dest, manifest, args.check)
             except CensusError as e:
                 errors.append(str(e))
                 continue
@@ -603,7 +671,11 @@ def census(args, api, fetch, today, out=None, err=None):
         cleanup()
     for result in results:
         repo, sha, findings = result['caller']['repo'], result['sha'], result['findings']
-        if findings:
+        if findings and args.check == 'caller_permissions':
+            print(f'check-census: {repo} ({sha}): refused {len(findings)} finding(s)', file=out)
+            for found in findings:
+                print(f'  - {found["message"]}', file=out)
+        elif findings:
             print(f'check-census: {repo} ({sha}): refused {len(findings)} name(s)', file=out)
             for found in findings:
                 print(f'  - {found["file"]}:{found["line"]} {found["kind"]} {found["name"]}',
@@ -651,7 +723,7 @@ def main(argv, api=gh_api, fetch=None, today=None):
     parser = argparse.ArgumentParser(prog='check_census.py')
     sub = parser.add_subparsers(dest='command', required=True)
     census_parser = sub.add_parser('census', help='census one check over every caller')
-    census_parser.add_argument('--check', required=True, help='the naming check to census')
+    census_parser.add_argument('--check', required=True, help='the check to census')
     census_parser.add_argument('--workflow', default='check.yml',
                                help='the template workflow that runs the check')
     census_parser.add_argument('--repo', action='append', default=[],
@@ -896,6 +968,22 @@ def selftest():
                                  'src/lib.rs': 'pub fn start() {}\n'},
             {'check.yml': fake_workflow()})
         add('nifeos/plain', {'README.md': 'no call\n'}, {})
+        permission_caller = (
+            'name: release\non:\n  workflow_dispatch:\npermissions:\n  contents: read\njobs:\n'
+            '  release:\n    permissions:\n      contents: read\n      id-token: write\n'
+            '    uses: partsfoundry/template/.github/workflows/release.yml@0123456789abcdef # v1\n')
+        permission_clean_caller = permission_caller.replace(
+            '      id-token: write\n', '      actions: write\n      id-token: write\n')
+        add('partsfoundry/permission_refused',
+            {'Cargo.toml': CLEAN, 'src/lib.rs': 'pub fn start() {}\n',
+             '.github/workflows/check.yml': fake_workflow(),
+             '.github/workflows/release.yml': permission_caller},
+            {'check.yml': fake_workflow(), 'release.yml': permission_caller})
+        add('partsfoundry/permission_clean',
+            {'Cargo.toml': CLEAN, 'src/lib.rs': 'pub fn start() {}\n',
+             '.github/workflows/check.yml': fake_workflow(),
+             '.github/workflows/release.yml': permission_clean_caller},
+            {'check.yml': fake_workflow(), 'release.yml': permission_clean_caller})
 
         def fetch(repo, branch, dest):
             source = repos.get(repo)
@@ -1174,7 +1262,61 @@ def selftest():
              and 'nifeos/elsewhere' not in shown,
              f'--repo must census only its repository: {shown}')
 
-        # 8. The error_names issue body offers a rename or one per-name exemption line.
+        # 8. caller_permissions: a direct judge, the report, an issue and its rerun.
+        refused_dest = os.path.join(root, 'permission-refused-dest')
+        fetch('partsfoundry/permission_refused', 'main', refused_dest)
+        got = judge_caller_permissions('partsfoundry/permission_refused', refused_dest)
+        want(len(got) == 1 and '.github/workflows/release.yml' in got[0]['message']
+             and "'release'" in got[0]['message'] and 'actions: write' in got[0]['message'],
+             f'a refused permission caller must yield one finding naming the file, job and '
+             f'permission, got {got}')
+        clean_dest = os.path.join(root, 'permission-clean-dest')
+        fetch('partsfoundry/permission_clean', 'main', clean_dest)
+        want(judge_caller_permissions('partsfoundry/permission_clean', clean_dest) == [],
+             'a clean permission caller must yield no finding')
+        code, shown, errored = run(['census', '--check', 'caller_permissions', '--repo',
+                                    'partsfoundry/permission_refused', '--repo',
+                                    'partsfoundry/permission_clean'], api, fetch, root)
+        want(code == 1, f'a permission census with a refusal must exit 1, got {code}: {errored}')
+        lines = shown.splitlines()
+        want(any(line.startswith('check-census: partsfoundry/permission_refused (')
+                 and 'refused 1 finding(s)' in line for line in lines),
+             f'the refused permission caller must print refused 1 finding(s): {shown}')
+        want(any(line.startswith('check-census: partsfoundry/permission_clean (')
+                 and line.endswith(': passes') for line in lines),
+             f'the clean permission caller must print passes: {shown}')
+        code, shown, errored = run(['census', '--check', 'caller_permissions', '--version', 'v37',
+                                    '--file-issue', '--repo', 'partsfoundry/permission_refused'],
+                                   api, fetch, root)
+        want(code == 0, f'a permission --file-issue must exit 0, got {code}: {errored}')
+        opened = [item for item in api.issues.get('partsfoundry/permission_refused', [])
+                  if item['state'] == 'open']
+        want(len(opened) == 1, f'one permission issue must be open, got {opened}')
+        if opened:
+            issue = opened[0]
+            want(issue['body'].splitlines()[0] == '<!-- check-census: caller_permissions -->',
+                 'the permission body must open with the marker')
+            want(issue['title'] ==
+                 'Fix the 1 caller permission finding refused by crate-workflows v37',
+                 f'the permission title must name the finding and release, got {issue["title"]}')
+            for piece in ('actions: write', '.github/workflows/release.yml', "'release'",
+                          '**Scope:**', '**Acceptance:**'):
+                want(piece in issue['body'],
+                     f'the permission body must contain {piece!r}: {issue["body"]}')
+            want('Rename' not in issue['body'],
+                 f'the permission body must not ask for a rename: {issue["body"]}')
+        api.calls.clear()
+        code, shown, errored = run(['census', '--check', 'caller_permissions', '--version', 'v37',
+                                    '--file-issue', '--repo', 'partsfoundry/permission_refused'],
+                                   api, fetch, root)
+        want(code == 0, f'a permission rerun must exit 0, got {code}: {errored}')
+        want(len(api.issues.get('partsfoundry/permission_refused', [])) == 1
+             and not api.comments.get('partsfoundry/permission_refused'),
+             'the permission rerun must open no issue and post no comment')
+        want('already lists these names; left as it is' in shown,
+             f'the permission rerun must say the list is unchanged: {shown}')
+
+        # 9. The error_names issue body offers a rename or one per-name exemption line.
         body = issue_body('error_names', 'partsfoundry/template', 1, 'abc123',
                           [{'file': 'src/lib.rs', 'line': 1, 'kind': 'type',
                             'name': 'UnsupportedLink', 'why': 'an error type name'}],
