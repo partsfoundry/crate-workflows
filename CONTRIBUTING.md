@@ -6,6 +6,12 @@ pull request, and the selftest (`.github/workflows/selftest.yml`) has to run eve
 workflow against `sample/` and come back green. A change that only edits YAML and never sees a
 green selftest is not done.
 
+A pull request runs the selftest jobs that its diff touches, and the merge queue runs all of them.
+
+A job can fail for a reason outside this repository, such as an outage. On a pull request, the way
+out is to re-run the failed jobs. In the merge queue, the failure removes the pull request, so the
+way out is to add it to the queue again.
+
 ## What the workflows may never grow
 
 - nife's vocabulary. The crate repositories this serves are standalone; the template's own

@@ -5,7 +5,8 @@
 #
 # It tags nothing when main has no commit since the newest tag, or when no commit since the newest
 # tag has a green selftest run on main. A green commit is one whose `selftest` push run on main
-# concluded success; that run calls every reusable workflow, so it covers the required checks.
+# concluded success; a green push run means that the merge queue's full run passed at this commit,
+# or that the full run on main did.
 # A newer commit that is red or still running is passed over, never tagged.
 #
 # The tags ruleset lets only the release app create a v* tag, and a release made with github.token
