@@ -32,6 +32,6 @@ What differs from a repository of one crate:
   publishable crate keeps its own `stranger-cadence`.
 - **Converting a repository of one crate.** Its tag prefix changes from `v` to `<crate>-v`, so the
   old `v*` tags are no longer semver baselines (the first release after the change has none), and
-  the tags ruleset needs `apply-settings --member` run again. A workspace whose root is itself a
+  the required checks need `apply-settings --member` run again. A workspace whose root is itself a
   crate (a `[package]` and a `[workspace]` in one `Cargo.toml`) is not supported: the root of a
   repository of several crates is virtual.

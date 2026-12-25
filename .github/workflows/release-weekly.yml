@@ -9,7 +9,7 @@
 # or that the full run on main did.
 # A newer commit that is red or still running is passed over, never tagged.
 #
-# The tags ruleset lets only the release app create a v* tag, and a release made with github.token
+# The tags ruleset lets only the release app create a tag, and a release made with github.token
 # triggers no workflows, so canary-adopt would never run. Both use the app's installation token,
 # as release.yml does, and a missing secret is a red job that names what to create.
 #
