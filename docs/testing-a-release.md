@@ -21,7 +21,9 @@ mutation run finishes.
 dispatch naming a tag). It copies the release's `scaffold/caller-workflows` into the canary with
 the pin filled in, on the branch `adopt-<tag>`, and a re-run updates the same pull request. A
 scheduled run every 30 minutes re-cuts a pull request that has fallen behind the canary's main, so a
-re-cut arrives within the cron interval rather than immediately. It
+re-cut arrives within the cron interval rather than immediately. It runs only from `main` or a
+`v<N>` release, and adopts only a `v<N>` release whose commit is on `main`; it refuses any other
+tag, and a dispatch from another branch. It
 authenticates as nife-smelter (`SMELTER_APP_ID`, `SMELTER_PRIVATE_KEY`), which needs
 contents, pull requests and workflows write on the canary, and fails naming a missing secret. It
 never merges: a person reads the checks, and a release that renames a required check also needs
