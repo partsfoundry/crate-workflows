@@ -22,10 +22,10 @@ serves. `--repo OWNER/NAME` censuses named repositories only. A workflow file th
 template in a comment or a string is not a call. The manifest for each call is the first
 `manifest-path:` in the block the call opens, and `Cargo.toml` when there is none.
 
-**Checks.** `--check` names one of the nine naming checks `check / standalone` runs: spelled_out,
+**Checks.** `--check` names one of the ten naming checks `check / standalone` runs: spelled_out,
 unit_symbols, access_widths, british_spelling, service_model, contract_names, question_shape,
-ordinals or register_names. For each manifest a caller's workflows name, the census clones the
-caller's default branch, takes the tracked files under the manifest's directory after
+ordinals, register_names or error_names. For each manifest a caller's workflows name, the census
+clones the caller's default branch, takes the tracked files under the manifest's directory after
 `helpers/naming_exempt_paths.py`, runs the check over the `.rs` files, and for `service_model` also
 runs its `--prose` pass over every non-exempt tracked file, which skips a stranger run report
 (helpers/stranger_reports.py). A check that refuses a name records the file, line, kind, name and
@@ -81,7 +81,7 @@ sys.path.insert(0, HELPERS)
 import organization  # noqa: E402
 
 CHECKS = ('spelled_out', 'unit_symbols', 'access_widths', 'british_spelling', 'service_model',
-          'contract_names', 'question_shape', 'ordinals', 'register_names')
+          'contract_names', 'question_shape', 'ordinals', 'register_names', 'error_names')
 AGENT = ('partsfoundry-crate-workflows check-census '
          '(https://github.com/partsfoundry/crate-workflows)')
 LABEL = 'triaged'
@@ -450,6 +450,14 @@ def issue_body(check, template_repository, count, sha, findings, manifests):
                          for manifest in manifests or ['Cargo.toml'])
     prose = (', and `helpers/service_model.py --prose` over its non-exempt tracked files reports 0 '
              'refused lines') if check == 'service_model' else ''
+    if check == 'error_names':
+        scope = ('Rename each type to end in `Error` and each variant to open with `Duplicate`, or '
+                 'keep a name with one `<path> <name> <reason>` line in '
+                 '`.github/error-name-exemptions`; no other name changes.')
+    else:
+        scope = ('Rename each name the check refuses, by the standing naming rule: the '
+                 'replacement names the role, or uses `_0` and `_1` where no role exists. No '
+                 'exemption is added, and no other name changes.')
     bullets = '\n'.join(findings_bullets(findings))
     return (
         f'{marker(check)}\n\n'
@@ -458,9 +466,7 @@ def issue_body(check, template_repository, count, sha, findings, manifests):
         f'**Driver:** `check / standalone` runs the `{check}` check (`helpers/{check}.py`, ceiling '
         f'0, no baseline). At `origin/main` (`{sha}`) it refuses {count} {noun}. A pin bump cannot '
         f'be green until {worked} renamed.\n\n'
-        f'**Scope:** Rename each name the check refuses, by the standing naming rule: the '
-        f'replacement names the role, or uses `_0` and `_1` where no role exists. No exemption is '
-        f'added, and no other name changes.\n\n'
+        f'**Scope:** {scope}\n\n'
         f'{bullets}\n\n'
         f'**Acceptance:** `check / standalone`\'s naming step passes on the crate\'s main: '
         f'{commands} over the crate\'s non-exempt `.rs` files reports 0 refused names for each '
@@ -1167,6 +1173,18 @@ def selftest():
         want('partsfoundry/clean' in shown and 'partsfoundry/caller' not in shown
              and 'nifeos/elsewhere' not in shown,
              f'--repo must census only its repository: {shown}')
+
+        # 8. The error_names issue body offers a rename or one per-name exemption line.
+        body = issue_body('error_names', 'partsfoundry/template', 1, 'abc123',
+                          [{'file': 'src/lib.rs', 'line': 1, 'kind': 'type',
+                            'name': 'UnsupportedLink', 'why': 'an error type name'}],
+                          ['Cargo.toml'])
+        want('**Scope:** Rename each type to end in `Error` and each variant to open with '
+             '`Duplicate`, or keep a name with one `<path> <name> <reason>` line in '
+             '`.github/error-name-exemptions`; no other name changes.' in body,
+             f'the error_names body must offer a rename or one exemption line: {body}')
+        want('No exemption is added' not in body and 'standing naming rule' not in body,
+             f'the error_names body must not forbid the exemption the check offers: {body}')
 
     for message in failures:
         print(f'check_census selftest: {message}', file=sys.stderr)

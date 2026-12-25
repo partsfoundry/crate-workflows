@@ -223,7 +223,7 @@ echo "==> python selftests"
 "$py" helpers/lint_python_deps.py --check
 # The helpers that carry their own tests, named here so a helper without a selftest is a visible
 # gap in this list rather than an invisible gap in a grep.
-for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names british_spelling stranger_reports service_model contract_names question_shape ordinals organization standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
+for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names error_names british_spelling stranger_reports service_model contract_names question_shape ordinals organization standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
 	base_token_head_check clippy_record issue_forms memory_fence organization_rename workflow_checkout_retry workflow_parses observed_failing counted_claims stdlib_imports cache_save_scope \
 	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies own_dependency_owners existing_tag newest_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage settings_labels scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on selftest_jobs; do
 	"$py" "helpers/$f.py" --selftest
@@ -426,7 +426,7 @@ rs="$(git ls-files 'sample/*.rs' 'helpers/*.rs' 'helpers/**/*.rs')"
 "$py" helpers/spelled_out.py --manifest sample/Cargo.toml $rs
 # shellcheck disable=SC2086
 "$py" helpers/unit_symbols.py --manifest sample/Cargo.toml $rs
-for check in access_widths register_names british_spelling service_model contract_names question_shape ordinals; do
+for check in access_widths register_names british_spelling service_model contract_names question_shape ordinals error_names; do
 	# shellcheck disable=SC2086
 	"$py" "helpers/$check.py" --manifest sample/Cargo.toml $rs
 done
@@ -445,6 +445,26 @@ ex=fixtures/register-name-exemptions
 	fail "register_names refused ROOT_PORT_CONFIGURATION_OFFSET that .github/register-name-exemptions lists"
 (cd "$ex/stale" && "$py" ../../../helpers/register_names.py --exemptions .github/register-name-exemptions src/lib.rs >/dev/null 2>&1) &&
 	fail "register_names accepted an exemption entry that matches no refused name"
+# The error-name rules refuse a public error type that does not end in Error and a public error
+# variant that opens with Multiple; a per-name exemption accepts one exact item, and a stale entry
+# fails.
+ex=fixtures/error-names
+(cd "$ex/bad" && "$py" ../../../helpers/error_names.py src/lib.rs >/dev/null 2>&1) &&
+	fail "error_names accepted UnsupportedLink with no exemption entry"
+(cd "$ex/good-type" && "$py" ../../../helpers/error_names.py src/lib.rs >/dev/null) ||
+	fail "error_names refused UnsupportedLinkError"
+(cd "$ex/bad-variant" && "$py" ../../../helpers/error_names.py src/lib.rs >/dev/null 2>&1) &&
+	fail "error_names accepted ProblemError::MultipleThings"
+(cd "$ex/good-variant" && "$py" ../../../helpers/error_names.py src/lib.rs >/dev/null) ||
+	fail "error_names refused ProblemError with DuplicateThings and TooManyThings"
+(cd "$ex/test-code" && "$py" ../../../helpers/error_names.py src/lib.rs tests/integration.rs >/dev/null) ||
+	fail "error_names refused a type in test code"
+(cd "$ex/kept" && "$py" ../../../helpers/error_names.py --exemptions .github/error-name-exemptions src/lib.rs >/dev/null) ||
+	fail "error_names refused UnsupportedLink that .github/error-name-exemptions lists"
+(cd "$ex/stale" && "$py" ../../../helpers/error_names.py --exemptions .github/error-name-exemptions src/lib.rs >/dev/null 2>&1) &&
+	fail "error_names accepted an exemption entry that matches no refused name"
+(cd "$ex/stale" && "$py" ../../../helpers/error_names.py --exemptions .github/error-name-exemptions src/lib.rs 2>&1 >/dev/null | grep -q 'kept UnsupportedLinkError') ||
+	fail "error_names stale entry failure does not name the stale entry"
 # The abbreviations check reports and never fails on a finding, so its run here proves only that the
 # shipped word lists and tables load and that it reads the fixture; its selftest above holds the rule.
 # shellcheck disable=SC2086

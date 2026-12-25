@@ -6,7 +6,7 @@
 
 The naming step of `check / standalone` hands every `.rs` file of the crate to the naming checks
 (spelled_out, unit_symbols, access_widths, register_names, british_spelling, service_model,
-contract_names, question_shape and ordinals), and every tracked file to service_model's prose
+contract_names, question_shape, ordinals and error_names), and every tracked file to service_model's prose
 pass. A repository that carries
 another project's code, such as a fork that sends its fixes upstream, keeps that project's names:
 renaming them here would make every fix unmergeable upstream. It lists those paths in
