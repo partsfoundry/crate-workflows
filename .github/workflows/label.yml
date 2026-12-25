@@ -5,7 +5,8 @@
 #      standing approval covers in an unpublished fuzz crate and less our own crates (a git
 #      dependency on a repository that is ours for this repository's owner, as
 #      settings/repository-settings.json lists them, or a plain crates.io requirement for a
-#      package in helpers/own-crates.txt); that helper's header names them;
+#      package that helpers/own-crates.txt marks `published`); a package that moves to another
+#      source is new too; that helper's header names them;
 #   2. a major break cargo-semver-checks reports against the last release that the pull request
 #      introduces (helpers/semver-rule.sh); a break already on the base branch does not count.
 # The labeler adds `needs-architect` when a rule fires. When no rule fires, it removes a

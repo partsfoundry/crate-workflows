@@ -26,16 +26,17 @@ does not parse: the rest of the manifest is still judged, and a person looks at 
 At the base, such an entry counts as absent. To accept one more shape, add it to `SHAPES` with a
 test.
 
-A dependency is new when its package is absent from the base's graph. The package is the name cargo
-resolves: the `package =` of a renamed dependency, else its key. A change of version requirement,
-git rev, tag or branch on a package the base already depends on is not new, and neither is a new key
-that renames a package already there. A package that the base takes only from our own tree or
-repositories, with no `version`, is new when it moves to another source; any other change of source
-is not new. A package the base only reaches under a renamed key counts as present. A path dependency
-on another member of the same workspace is how one crate of a repository of several uses another, so
-it is not a dependency new to the graph (the member is read as a manifest of its own). With a
-`version`, crates.io answers for it in the published crate, so it is a dependency like the rest
-unless `helpers/own-crates.txt` names it. The same holds for a git dependency on one of our own
+A dependency is new when the base's graph does not take its package from the same source. The
+package is the name cargo resolves: the `package =` of a renamed dependency, else its key. The
+source is crates.io, a `path`, or the repository of a `git` entry; a `git` or `path` entry with a
+`version` has a second one, because the published crate takes the package from crates.io, unless the
+crate is never published. So a package that moves to another source is new, and so is one that gains
+a `version` beside its `git` or `path`. A change of version requirement, git rev, tag or branch is
+not new, and neither is a new key that renames a package already there. A path dependency on another
+member of the same workspace is how one crate of a repository of several uses another, so it is not
+a dependency new to the graph (the member is read as a manifest of its own). With a `version`,
+crates.io answers for it in the published crate, so it is a dependency like the rest unless
+`helpers/own-crates.txt` names it. The same holds for a git dependency on one of our own
 repositories. Any other path, a vendored third-party crate included, is a dependency like the rest.
 
 Two standing approvals are skipped, and only in a fuzz crate: a manifest at `<dir>/fuzz/Cargo.toml`
@@ -55,11 +56,10 @@ kept beside this file. A git dependency that also has a `version` is approved on
 names its package. Any other key naming where cargo fetches code (`registry`, `path`, a foreign
 `git`) takes a dependency out of the approval. The list is read from the template checkout the
 caller pinned, never from the pull request. A third-party crate fires, and so does one whose name
-only resembles ours: `partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. A package that
-the base takes only from our own tree or repositories, with no `version`, is new when it moves to
-another source. The judging owner is `--owner`, else the owner in `GITHUB_REPOSITORY`, else
-`template.organization` with a notice. A judging owner that differs from `template.organization`
-prints one notice and is still judged as itself.
+only resembles ours: `partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. The judging owner
+is `--owner`, else the owner in `GITHUB_REPOSITORY`, else `template.organization` with a notice. A
+judging owner that differs from `template.organization` prints one notice and is still judged as
+itself.
 
 The second rule (a semver break new against the last release) is not here:
 it needs `cargo-semver-checks` run against the crate twice, which helpers/semver-rule.sh does as
@@ -99,8 +99,9 @@ SHAPES = {
 }
 
 # One dependency as a manifest declares it: its key, its version requirement, and the package cargo
-# resolves it to (the `package =` of a renamed dependency, else the key).
-Dependency = collections.namedtuple('Dependency', 'name req package near', defaults=(False,))
+# resolves it to (the `package =` of a renamed dependency, else the key), and where its code comes from
+# (`dependency_sources`).
+Dependency = collections.namedtuple('Dependency', 'name req package sources')
 
 
 def workspace_member_dirs(path):
@@ -259,6 +260,18 @@ def unread_shapes(data, path):
     return out
 
 
+def dependency_sources(spec, unpublished):
+    """Where the code of one entry comes from: what a build here fetches, and, for a `git` or `path`
+    entry with a `version`, `published`, because the published crate takes it from crates.io. A crate
+    that is never published (`unpublished`) has no such second source."""
+    if not isinstance(spec, dict) or not {'git', 'path'} & set(spec):
+        return frozenset({'crates.io'})
+    build = 'path'
+    if 'git' in spec:
+        build = 'git ' + str(spec['git']).rstrip('/').removesuffix('.git')
+    return frozenset({build} | ({'published'} if 'version' in spec and not unpublished else set()))
+
+
 def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None, judging=None,
                   template=None, only_read=False):
     """{Dependency} from one manifest's dependency tables, or () when it parses to nothing.
@@ -268,7 +281,7 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
     With `own` from `own_crate_names`, a dependency on one of our own crates is left out too: a git
     dependency on one of our repositories for `judging` and `template`, or a plain crates.io
     requirement for one that is published. With `own` None nothing is approved, which is how the base
-    graph is read: a package present in the base counts as present however it was fetched. With
+    graph is read: a package in the base counts as present from each source it is taken from. With
     `only_read`, an entry or a table that `SHAPES` does not list is left out, so nothing at the base
     rests on one."""
     try:
@@ -297,24 +310,19 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
                 req = str(spec.get('version', '*')) if isinstance(spec, dict) else '*'
             if own is not None and own_dependency(spec, package, own, judging, template):
                 continue
-            # With no version, or in an unpublished fuzz crate, only our own tree or repositories
-            # can answer for it.
-            near = isinstance(spec, dict) and (
-                'path' in spec and ('version' not in spec or fuzz)
-                or 'git' in spec and 'version' not in spec and judging is not None
-                and own_dependency(spec, package, frozenset(), judging, template))
-            out.add(Dependency(name, req, package, near))
+            out.add(Dependency(name, req, package, dependency_sources(spec, fuzz)))
     return out
 
 
 def new_dependencies(base, head):
-    """The members of `head` whose package `base` does not depend on, sorted.
+    """The members of `head` with a source that `base` does not take their package from, sorted.
 
-    Packages are compared, not (key, requirement) pairs: a moved requirement or rev on a package the
-    base already has adds nothing to the graph."""
-    present = {d.package for d in base}
-    elsewhere = {d.package for d in base if not d.near}
-    return sorted(d for d in head if d.package not in (present if d.near else elsewhere))
+    Packages and sources are compared, not (key, requirement) pairs: a moved requirement or rev on a
+    package the base already takes from there adds nothing to the graph."""
+    present = {}
+    for d in base:
+        present.setdefault(d.package, set()).update(d.sources)
+    return sorted((d for d in head if not d.sources <= present.get(d.package, set())), key=lambda d: d[:3])
 
 
 def finding(path, dep):
@@ -368,7 +376,7 @@ def run(base_rev, diff_text, judging, template):
     own = own_crate_names()
     base = set()
     for path, text in base_manifests(base_rev).items():
-        base |= manifest_deps(text, path, judging=judging, template=template, only_read=True)
+        base |= manifest_deps(text, path, only_read=True)
     found = []
     for path in changed:
         try:
@@ -526,9 +534,39 @@ trybuild = "1"
         'rev = "0df47609df2715101925de7d14537960e5fe1965" }\n'), [])
     expect('a moved version requirement on a present package is not new',
            new('[dependencies]\nlog = "0.4"\n', '[dependencies]\nlog = "0.4.22"\n'), [])
-    expect('a git dependency that moves to crates.io is not new',
-           new(f'[dependencies]\nlog = {{ git = "{url}", rev = "a" }}\n',
-               '[dependencies]\nlog = "0.4"\n'), [])
+    # Every move of one package between two sources, at a base and a head that differ in nothing else.
+    # `unmarked` and `marked` are names of ours; only a marked one is approved from crates.io.
+    unmarked, marked = 'page_tables', 'static_elf'
+    for name in ('log', unmarked, marked):
+        ours = f'git = "https://github.com/partsfoundry/{name}", rev = "a"'
+        entries = {'plain': '"0.4"', 'table': '{ version = "0.4" }', 'path': '{ path = "v" }',
+                   'path, version': '{ path = "v", version = "0.4" }',
+                   'git': '{ git = "https://example.org/g", rev = "a" }',
+                   'git, version': '{ git = "https://example.org/g", rev = "a", version = "0.4" }',
+                   'ours': f'{{ {ours} }}', 'ours, version': f'{{ {ours}, version = "0.4" }}'}
+        sources = {'plain': 'c', 'table': 'c', 'path': 'v', 'path, version': 'vp', 'git': 'g',
+                   'git, version': 'gp', 'ours': 'o', 'ours, version': 'op'}
+        approved = {'log': {'ours'}, unmarked: {'ours', 'ours, version'},
+                    marked: {'ours', 'ours, version', 'plain', 'table'}}[name]
+        for before, old in entries.items():
+            for after, text in entries.items():
+                want = after not in approved and not set(sources[after]) <= set(sources[before])
+                expect(f'{name}: {before}, then {after}', bool(new_dependencies(
+                    manifest_deps(f'[dependencies]\n{name} = {old}\n', 'Cargo.toml'),
+                    manifest_deps(f'[dependencies]\n{name} = {text}\n', 'Cargo.toml', own=own_crate_names(),
+                                  judging='partsfoundry', template=template))), want)
+    # The crates.io version beside a `path` in a fuzz crate answers for nothing, as the crate is never
+    # published: it is no source there, and it makes none present for a crate that is published.
+    plain, both = ('[dependencies]\nlog = { path = "v"%s }\n' % v for v in ('', ', version = "0.4"'))
+    for label, base_text, head_text, path, want in (
+            ('a fuzz crate that adds a version', fuzz_head + plain, fuzz_head + both, 'fuzz/Cargo.toml', False),
+            ('a version that only the fuzz crate had', fuzz_head + both, both, 'Cargo.toml', True)):
+        expect(label, bool(new_dependencies(manifest_deps(base_text, 'fuzz/Cargo.toml'),
+                                            manifest_deps(head_text, path, own=own_crate_names(),
+                                                          judging='partsfoundry', template=template))), want)
+    expect('a repository spelled with .git is the same source',
+           new('[dependencies]\nlog = { git = "https://example.org/g", rev = "a" }\n',
+               '[dependencies]\nlog = { git = "https://example.org/g.git/", rev = "b" }\n'), [])
     expect('a present package moving between tables is not new',
            new('[dev-dependencies]\nlog = "0.4"\n', '[dependencies]\nlog = "0.4"\n'), [])
     expect('a new key renaming a present package is not new',
@@ -642,8 +680,8 @@ trybuild = "1"
         '[dev-dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
     expect('an own crate in the workspace table passes', manifest_deps(
         '[workspace.dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
-    # A git dependency that moves to crates.io, and the other way: a source change on a package
-    # the base has adds nothing, and so does a first move onto crates.io for an own crate.
+    # A published crate of ours is approved from crates.io and from our repository, so a move between
+    # the two is not new.
     expect('an own crate moving from git to crates.io is not new', [
         finding('Cargo.toml', d) for d in new_dependencies(
             manifest_deps(f'[dependencies]\nbyte_glob = {{ git = "{git_own}", rev = "a" }}\n', 'Cargo.toml'),
