@@ -60,6 +60,7 @@ check in-flight-newest 0 "" "" "$(red 11),$(busy 13)"
 check in-flight-older 0 "13" "" "$(busy 11),$(red 13)"
 check no-run-listed 0 "" "" ""
 check near-miss-labels 0 "11" "needs-architect-not held-by-lane-not" "$(red 11)"
+check newest-timed-out 0 "" "" "$(run 11 completed '"timed_out"')"
 
 [ "$fail" = 0 ] && echo "hold-rerun selftest: ok"
 exit "$fail"
