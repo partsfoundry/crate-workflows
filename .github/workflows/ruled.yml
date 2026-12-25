@@ -1,7 +1,6 @@
 # The ruled workflow: when `architect-ruled` lands on a pull request, remove `needs-architect` (a
-# ruling is the thing it waits for) and rerun the failed hold runs on the head, so the newest
-# result is the one GitHub counts. Ported from nife, whose #1766 left an armed pull request out of
-# the queue for two hours because an older red run kept counting.
+# ruling is the thing it waits for) and rerun the newest hold run on the head when it failed or was
+# cancelled, because GitHub counts the newest result (helpers/hold-rerun.sh).
 
 name: ruled clears hold
 

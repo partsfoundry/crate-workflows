@@ -2,7 +2,7 @@
 # shellcheck shell=sh
 #
 # helpers/label-release.sh: when no rule fires on a pull request, remove a `needs-architect` that
-# label.yml added itself, then rerun the hold runs it failed. Provisional name.
+# label.yml added itself, then rerun the newest hold run if it failed. Provisional name.
 #
 #     helpers/label-release.sh <pr-number> <owner/repo> <head-sha> <base-ref>
 #

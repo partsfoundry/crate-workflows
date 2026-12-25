@@ -7,6 +7,7 @@
 # partsfoundry. The pull request that moves the crate's row to `published-crate`, right after its
 # first release, adds the mark, once crates.io names the owners in helpers/crates-io-owners.txt for
 # the package (docs/adopting-this-template.md).
+# helpers/own_dependency_owners.py looks each of these names up on crates.io before a real publish.
 # rsext4 is not here: on crates.io that name is Starry-OS's crate, and ours is not published.
 byte_glob
 capability_table published
