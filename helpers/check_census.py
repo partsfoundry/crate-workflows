@@ -27,8 +27,9 @@ unit_symbols, access_widths, british_spelling, service_model, contract_names, qu
 ordinals or register_names. For each manifest a caller's workflows name, the census clones the
 caller's default branch, takes the tracked files under the manifest's directory after
 `helpers/naming_exempt_paths.py`, runs the check over the `.rs` files, and for `service_model` also
-runs its `--prose` pass over every non-exempt tracked file. A check that refuses a name records the
-file, line, kind, name and message; findings from every manifest of a caller are one list.
+runs its `--prose` pass over every non-exempt tracked file, which skips a stranger run report
+(helpers/stranger_reports.py). A check that refuses a name records the file, line, kind, name and
+message; findings from every manifest of a caller are one list.
 
 **Issues.** With `--file-issue`, a refused caller gets one open `triaged` issue marked
 `<!-- check-census: <check> -->` on its body's first line, which lists every refused name. A rerun

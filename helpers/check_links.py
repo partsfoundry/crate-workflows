@@ -7,11 +7,20 @@ External links (http, https, mailto) are not fetched; this checks that a reader 
 into the repository lands on a file that exists. Anchors are stripped before the check, so a link
 to `README.md#bugs` resolves when `README.md` does; whether the anchor itself exists is a check
 nife does not run either, and a wrong anchor is a cosmetic bug rather than a dead one.
+
+A stranger run report (helpers/stranger_reports.py says which files those are) is kept unchanged, so
+the links in it are not checked. A link to a report is.
 """
 
+import os
 import re
 import sys
 from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import stranger_reports  # noqa: E402
 
 LINK = re.compile(r'\[[^\]]*\]\(([^)\s]+)\)')
 
@@ -40,7 +49,7 @@ def main(argv):
     if not paths:
         paths = sorted(Path('.').rglob('*.md'))
     bad = False
-    for p in paths:
+    for p in stranger_reports.without_reports(paths):
         for target in broken(p):
             print(f'check_links: {p}: link to {target} does not resolve', file=sys.stderr)
             bad = True
@@ -50,6 +59,8 @@ def main(argv):
 
 
 def selftest():
+    import contextlib
+    import io
     import tempfile
     ok = True
 
@@ -65,6 +76,19 @@ def selftest():
                                         '[external](https://example.com) [section](#x)\n')
         (root / 'LICENSE-MIT').write_text('MIT\n')
         expect('one dead link', broken(root / 'README.md'), ['GONE.md'])
+        docs = root / 'docs'
+        (docs / 'stranger-test-runs').mkdir(parents=True)
+        (root / 'Cargo.toml').write_text('')
+        dead = 'The [build log](build.log) shows it.\n'
+        for name, text, want in (('stranger-test-runs/2026-12-22.md', dead, 0),
+                                 ('other.md', dead, 1), ('stranger-test-runs.md', dead, 1),
+                                 ('stranger-test-runs/notes.md', dead, 1),
+                                 ('index.md', '[a run](stranger-test-runs/2026-12-22.md)\n', 0),
+                                 ('index.md', '[a run](stranger-test-runs/2026-12-23.md)\n', 1)):
+            (docs / name).write_text(text)
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                got = main(['check_links.py', str(docs / name)])
+            expect(f'docs/{name} holding {text!r}', got, want)
     print('check_links selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 

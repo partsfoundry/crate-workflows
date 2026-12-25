@@ -96,8 +96,9 @@ the check, `check.yml` by default and `--workflow` for another. It skips the tem
 and any private or archived repository. It clones each caller's default branch into a temporary
 directory. For each crate manifest the workflow names (`manifest-path`, default `Cargo.toml`), it
 runs the check over the crate's tracked `.rs` files after `helpers/naming_exempt_paths.py`. For
-`service_model` it also runs the prose check over every non-exempt tracked file. `--repo
-<owner>/<name>` limits the run to named callers. `--check` names one refusing naming check:
+`service_model` it also runs the prose check over every non-exempt tracked file. That check skips a
+stranger run report, as it does in `check / standalone`. `--repo <owner>/<name>` limits the run to
+named callers. `--check` names one refusing naming check:
 `ordinals`, `spelled_out`, `unit_symbols`, `access_widths`, `british_spelling`, `service_model`,
 `contract_names`, `question_shape` or `register_names`. A refusing check outside these nine joins
 `CHECKS` in the same pull request that adds it. Until it does, the release cannot claim a census.
