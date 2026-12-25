@@ -18,7 +18,8 @@ which. Three rules, one per mode:
   docs open with `(<name>, <source>)`, as rust_names.py describes for a package.
 - `--prose` reads text files (README, docs, comments, manifests) and refuses the word `daemon` on
   any line. A line that quotes a source keeps it by holding `(daemon, <source>)`. The vocabulary
-  is component, service and contract.
+  is component, service and contract. A stranger run report (helpers/stranger_reports.py says
+  which files those are) is quoted text and is skipped.
 
 A Rust name kept from a datasheet, a specification or the standard library uses the kept form at the
 item: the doc comment's first paragraph opens with `(<name>, <source>)` and `#[doc(alias)]` carries
@@ -28,15 +29,19 @@ The rule follows the naming rules page of the operating system project this temp
 (design/naming.md there). The file's name is provisional.
 """
 
+import contextlib
+import io
 import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import rust_names  # noqa: E402
+import stranger_reports  # noqa: E402
 
 RULE = 'a name claims no Unix service model'
 
@@ -76,7 +81,7 @@ def prose_problems(path, text):
 
 def prose(files):
     bad, read = [], 0
-    for path in files:
+    for path in stranger_reports.without_reports(files):
         try:
             data = Path(path).read_bytes()
         except OSError:
@@ -133,6 +138,19 @@ pub fn thread() { let spawned = 1; }
     if len(lines) != 2 or not lines[0].startswith('x.md:1:') or not lines[1].startswith('x.md:2:'):
         failed += 1
         print(f'service_model selftest: prose {lines}', file=sys.stderr)
+    with tempfile.TemporaryDirectory() as tmp:
+        docs = Path(tmp) / 'docs'
+        (docs / 'stranger-test-runs').mkdir(parents=True)
+        (Path(tmp) / 'Cargo.toml').write_text('')
+        for name, want in (('stranger-test-runs/2026-12-22.md', 0), ('other.md', 1),
+                           ('stranger-test-runs.md', 1), ('stranger-test-runs/notes.md', 1)):
+            (docs / name).write_text('It printed `Cannot connect to the Docker daemon`.\n')
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                got = prose([str(docs / name)])
+            if got != want:
+                failed += 1
+                print(f'service_model selftest: a quoted daemon in docs/{name} exits {got}, wanted '
+                      f'{want}', file=sys.stderr)
     if failed:
         return 1
     print('service_model selftest: ok')

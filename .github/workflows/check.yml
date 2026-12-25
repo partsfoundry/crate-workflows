@@ -467,6 +467,7 @@ jobs:
             python3 .crate-workflows/helpers/register_names.py --manifest "$MANIFEST" \
               --exemptions "$GITHUB_WORKSPACE/.github/register-name-exemptions" $rs
           fi
+          # The helper skips a stranger run report, which is kept unchanged (helpers/stranger_reports.py).
           # shellcheck disable=SC2086
           [ -z "$files" ] || python3 .crate-workflows/helpers/service_model.py --prose $files
       # The record a crate's names carry: the crate's own `Name:` block from its root docs, and every
@@ -558,6 +559,8 @@ jobs:
           python3 .crate-workflows/helpers/orphan_modules.py \
             --root "$(dirname "$MANIFEST")" \
             --exemptions "$GITHUB_WORKSPACE/.github/orphan-modules-exemptions"
+      # A stranger run report is kept unchanged, so its own links are not checked
+      # (helpers/stranger_reports.py says which files those are).
       - name: markdown links resolve
         run: |
           # shellcheck disable=SC2046  # one file per argument is the point
