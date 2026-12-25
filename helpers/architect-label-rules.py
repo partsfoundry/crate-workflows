@@ -256,7 +256,7 @@ def base_manifests(base_rev):
     out = {}
     files = git('ls-tree', '-r', '--name-only', base_rev).splitlines()
     for f in files:
-        if f.endswith('Cargo.toml'):
+        if os.path.basename(f) == 'Cargo.toml':
             out[f] = git('show', f'{base_rev}:{f}')
     return out
 
@@ -662,6 +662,18 @@ trybuild = "1"
             git('rm', '-q', '.gitattributes')
             git('commit', '-qm', 'no attributes')
             restore()
+
+        # Only a file named Cargo.toml is a manifest of the base.
+        os.symlink('[dependencies]\ncfg-if = "1"\n', os.path.join(d, 'xCargo.toml'))
+        git('add', 'xCargo.toml')
+        git('commit', '-qm', 'a file whose name ends in Cargo.toml')
+        before = head()
+        cli(base_manifest + 'cfg-if = "1"\n')
+        r = judge(before)
+        expect('a file that is no manifest adds nothing to the base', (r.returncode, r.stdout),
+               (0, 'dependency: Cargo.toml: cfg-if 1\n'))
+        git('rm', '-q', 'xCargo.toml')
+        git('commit', '-qm', 'no such file')
 
         # The labeler checks its helpers out over `.crate-workflows`, so nothing there is judged.
         os.mkdir(os.path.join(d, '.crate-workflows'))
