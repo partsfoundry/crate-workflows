@@ -626,6 +626,19 @@ grep -qF 'helpers/stale_pull_requests.py blocked' .github/workflows/stale-pull-r
 	fail "stale-pull-requests.yml does not ask helpers/stale_pull_requests.py which pull requests are blocked"
 grep -qF 'helpers/stale_pull_requests.py pool' .github/workflows/stale-pull-requests.yml ||
 	fail "stale-pull-requests.yml does not ask helpers/stale_pull_requests.py whether the runner pool is starved"
+# The sweep's selftest is a dry run, so it holds read permissions only.
+"$py" - <<'PY' || fail "stale-dry-run in selftest.yml is not a dry run that reads only, or the sweep does not take its caller's grant"
+import yaml
+
+sweep = yaml.safe_load(open('.github/workflows/stale-pull-requests.yml'))
+assert 'permissions' not in sweep, 'stale-pull-requests.yml names permissions, and must take the caller grant'
+assert 'permissions' not in sweep['jobs']['stale'], 'the job stale names permissions, and must take the caller grant'
+job = yaml.safe_load(open('.github/workflows/selftest.yml'))['jobs']['stale-dry-run']
+read = {'contents': 'read', 'issues': 'read', 'pull-requests': 'read'}
+assert job.get('permissions') == read, f"stale-dry-run holds {job.get('permissions')}"
+for name in ('dry-run', 'blocked-dry-run'):
+    assert job.get('with', {}).get(name) is True, f'stale-dry-run does not pass {name}: true'
+PY
 "$py" helpers/job_budget.py lint
 echo "ok"
 

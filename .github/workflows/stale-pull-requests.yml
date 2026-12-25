@@ -9,7 +9,8 @@
 # drafts included, and closes nothing but its own starved-pool issue. It runs actions/stale with the
 # caller's GITHUB_TOKEN and holds no secret. The rules it adds to actions/stale, the exempt list, the
 # label removal, the blocked shapes and the pool finding are helpers/stale_pull_requests.py's, whose
-# selftest script/lint runs.
+# selftest script/lint runs. The job takes the caller's grant: a caller that sweeps grants
+# `contents: read`, `issues: write` and `pull-requests: write`, and a dry run needs read only.
 #
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
@@ -70,10 +71,6 @@ jobs:
     name: stale pull requests
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    permissions:
-      contents: read
-      issues: write
-      pull-requests: write
     # One live run at a time in a repository. A run that changes nothing gets a group of its own, so
     # a selftest never waits on, or is cancelled by, another run.
     concurrency:

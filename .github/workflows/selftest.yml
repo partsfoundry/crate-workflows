@@ -836,10 +836,11 @@ jobs:
     name: selftest (stale pull requests, dry run)
     needs: lint
     if: contains(needs.lint.outputs.jobs, ',stale-dry-run,')
+    # The sweep takes this grant, and a dry run reads only.
     permissions:
       contents: read
-      issues: write
-      pull-requests: write
+      issues: read
+      pull-requests: read
     uses: ./.github/workflows/stale-pull-requests.yml
     with:
       dry-run: true

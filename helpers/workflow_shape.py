@@ -51,6 +51,11 @@ INHERITS_CALLER = {
         'mutation-issue': 'files the crate\'s issue with issues: write when the caller grants it, '
                           'and warns when it does not, without failing the run',
     },
+    'stale-pull-requests.yml': {
+        'stale': 'labels and comments with issues: write and pull-requests: write when the caller '
+                 'sweeps; the dry run of selftest.yml grants read only, so asking by name would '
+                 'fail it at startup',
+    },
 }
 
 
