@@ -25,12 +25,14 @@
 # dependencies builds the pull request. The job that holds the caller's write grant checks out
 # nothing but this repository's helpers, at the commit of the workflow itself, and treats what it
 # gets from the other jobs as text. A rule that was not judged holds the pull request, and the next
-# run that judges both rules and finds nothing takes the label off.
+# run that judges both rules and finds nothing takes the label off, if the pull request still has the
+# head and the base branch that the run judged, and that base is the default branch.
 
 # Each rule step re-resolves the merge base itself, because steps do not share shell state. The
 # base is the base branch's real current tip through origin, never the payload's cached sha
 # (nife's #1416 was flagged for a dependency a DIFFERENT pull request had added to main; the
-# cached sha pointed one merge behind it).
+# cached sha pointed one merge behind it). Each also checks that the merge commit it reads joins the
+# event's head to that base branch, and is not one built for an earlier base.
 
 name: architect label
 
@@ -45,7 +47,9 @@ on:
 # caller's (see above).
 
 concurrency:
-  group: architect-label-${{ github.event.pull_request.number }}
+  # A caller skips its job on an edit of the title or the body. Such a run judges nothing, so it has
+  # a group of its own, and neither cancels a run that judges nor takes the place of one that waits.
+  group: architect-label-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && github.event.changes.base == null && '-text' || '' }}
   cancel-in-progress: true
 
 defaults:
@@ -98,13 +102,34 @@ jobs:
         if: steps.stand-down.outputs.skip != '1'
         env:
           RUSTUP_TOOLCHAIN: stable
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ACTION: ${{ github.event.action }}
         run: |
           set -e
+          # GitHub starts the run of a changed base on the merge commit it built for the earlier base,
+          # and a rerun gets the same commit, so such a run merges the head into the base itself.
+          # The merge rewrites the working tree, so no side of it may have a file where the helpers are.
+          if [ "$ACTION" = edited ]; then
+            for side in HEAD "refs/remotes/origin/$BASE_REF" "$HEAD_SHA"; do
+              tracked="$(git ls-tree "$side" -- .crate-workflows)" || exit 1
+              [ -z "$tracked" ] || { echo "$side has a .crate-workflows of its own; routing to a person"; exit 1; }
+            done
+            git checkout --quiet --detach "refs/remotes/origin/$BASE_REF"
+            git -c user.name=labeler -c user.email=labeler@localhost \
+              merge --quiet --no-ff --no-edit "$HEAD_SHA" || {
+              echo "the head does not merge into the base; routing to a person"; exit 1
+            }
+          fi
           base=$(.crate-workflows/helpers/scope-merge-base.sh \
-              "${{ github.event.pull_request.base.ref }}" \
-              "${{ github.event.pull_request.base.sha }}") || {
+              "$BASE_REF" "$BASE_SHA") || {
             echo "could not resolve a merge base; routing to a person"; exit 1
           }
+          if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ] ||
+            ! git merge-base --is-ancestor HEAD^1 "refs/remotes/origin/$BASE_REF"; then
+            echo "the merge commit is not of this head and base; routing to a person"; exit 1
+          fi
           git diff --text --no-renames --unified=1000000 "$base" HEAD -- '*.toml' > "$RUNNER_TEMP/rule.diff"
           # What the engine prints comes from the pull request, so it is text to the runner too.
           pause="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
@@ -160,12 +185,34 @@ jobs:
           persist-credentials: false
       - name: rule 2, a semver break new in this pull request
         id: rule
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          ACTION: ${{ github.event.action }}
         run: |
           set -e
           : > "$RUNNER_TEMP/findings.txt"
+          # GitHub starts the run of a changed base on the merge commit it built for the earlier base,
+          # and a rerun gets the same commit, so such a run merges the head into the base itself.
+          # The merge rewrites the working tree, so no side of it may have a file where the helpers are.
+          if [ "$ACTION" = edited ]; then
+            for side in HEAD "refs/remotes/origin/$BASE_REF" "$HEAD_SHA"; do
+              tracked="$(git ls-tree "$side" -- .crate-workflows)" || exit 1
+              [ -z "$tracked" ] || { echo "$side has a .crate-workflows of its own; routing to a person"; exit 1; }
+            done
+            git checkout --quiet --detach "refs/remotes/origin/$BASE_REF"
+            git -c user.name=labeler -c user.email=labeler@localhost \
+              merge --quiet --no-ff --no-edit "$HEAD_SHA" || {
+              echo "the head does not merge into the base; routing to a person"; exit 1
+            }
+          fi
           base=$(.crate-workflows/helpers/scope-merge-base.sh \
-              "${{ github.event.pull_request.base.ref }}" \
-              "${{ github.event.pull_request.base.sha }}")
+              "$BASE_REF" "$BASE_SHA")
+          if [ "$(git rev-parse HEAD^2)" != "$HEAD_SHA" ] ||
+            ! git merge-base --is-ancestor HEAD^1 "refs/remotes/origin/$BASE_REF"; then
+            echo "the merge commit is not of this head and base; routing to a person"; exit 1
+          fi
           git diff -z --name-only "$base" HEAD > "$RUNNER_TEMP/names"
           if ! grep -zqE '(\.rs|(^|/)Cargo\.toml)$' "$RUNNER_TEMP/names"; then
             echo "no Rust source or manifest change; the semver rule does not run"
@@ -267,10 +314,11 @@ jobs:
         run: |
           set -e
           echo "no rule fired"
-          .crate-workflows/helpers/label-release.sh "$PR" "$GITHUB_REPOSITORY" "$HEAD_SHA"
+          .crate-workflows/helpers/label-release.sh "$PR" "$GITHUB_REPOSITORY" "$HEAD_SHA" "$BASE_REF"
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
       - name: fail when a rule was not judged
         if: needs.dependency.result != 'success' || needs.semver.result != 'success'
         run: |

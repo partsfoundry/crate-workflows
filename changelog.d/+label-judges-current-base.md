@@ -1,0 +1,1 @@
+- `label.yml` takes its label off only while the pull request has the head and the base branch that the run judged, and that base is the default branch. In the caller's `label.yml`, add `edited` to `types` and `if: github.event.action != 'edited' || github.event.changes.base` to the job, as the scaffold has them, so a pull request whose base branch changes is judged again.
