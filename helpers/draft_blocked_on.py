@@ -13,11 +13,10 @@ allowed, case ignored) with at least one letter or digit after the colon. Any wo
 check can tell whether a statement is there, not whether it is true, which is the reviewer's
 question. So `Blocked on: nothing at all` passes.
 
-**Where it is read.** In the body, and in the hidden form a template uses,
-`<!-- Blocked on: waiting for #123 -->`, because a template may keep its prompts out of the
-rendered page. A `Blocked on:` line inside a fenced code block is a quoted example and not a
-statement, so it reads as absent, as `helpers/prose_text.py` reads fences elsewhere. A body with
-no line at all is absent.
+**Where it is read.** In the body, on a visible line outside a fenced code block and outside an
+HTML comment. One inside a fenced code block is a quoted example and not a statement, and one
+inside an HTML comment is hidden; the check reads each as absent, as `helpers/prose_text.py`
+reads fences elsewhere. A body with no line at all is absent.
 
 The helper reads the body it is given, on standard input or from `--body-file`, and never calls
 the API, so its selftest needs no token.
@@ -30,24 +29,42 @@ import sys
 FENCE = re.compile(r'\s*(```|~~~)')
 LINE = re.compile(r'^\s*(?:[>*-]+\s*)*Blocked[ \t]+on[ \t]*:[ \t]*(.*)$', re.IGNORECASE)
 CONTENT = re.compile(r'[A-Za-z0-9]')
+CODE_OR_COMMENT = re.compile(r'`[^`]*`|<!--')
 
 
-def uncommented(line):
-    """A line with the markers of an HTML comment removed, so its content reads like a statement."""
-    return line.replace('<!--', ' ').replace('-->', ' ')
+def visible_text(line, hidden):
+    """(the text of `line` outside HTML comments, whether a comment is still open after it).
+
+    `hidden` says whether a comment was open before the line. A `<!--` inside an inline code span
+    opens nothing.
+    """
+    shown = ''
+    while True:
+        if hidden:
+            _, closed, line = line.partition('-->')
+            if not closed:
+                return shown, True
+        opening = next((m for m in CODE_OR_COMMENT.finditer(line) if m.group() == '<!--'), None)
+        if opening is None:
+            return shown + line, False
+        shown += line[:opening.start()]
+        line = line[opening.end():]
+        hidden = True
 
 
 def blocked_on(body):
-    """The words after the first `Blocked on:` line outside a fence, or None when there are none."""
+    """The words after the first visible `Blocked on:` line outside a fence, or None."""
     fence = None
+    hidden = False
     for line in body.splitlines():
-        mark = FENCE.match(line)
+        mark = None if hidden else FENCE.match(line)
         if mark:
             fence = None if fence == mark.group(1) else (fence or mark.group(1))
             continue
         if fence:
             continue
-        match = LINE.match(uncommented(line))
+        shown, hidden = visible_text(line, hidden)
+        match = LINE.match(shown)
         if match and CONTENT.search(match.group(1)):
             return match.group(1).strip()
     return None
@@ -61,10 +78,10 @@ def verdict(body, draft):
         return 0, ''
     return 1, (
         'draft pull request: the body names nothing it is blocked on. '
-        'Add a line saying what has not happened yet, for example:\n'
+        'Add a visible line saying what has not happened yet, for example:\n'
         '  Blocked on: waiting for #123\n'
-        'A quoted example inside a code block does not count. When the thing has happened, '
-        'mark the pull request ready.')
+        'A quoted example inside a code block or a line inside an HTML comment does not count. '
+        'When the thing has happened, mark the pull request ready.')
 
 
 def selftest():
@@ -76,7 +93,16 @@ def selftest():
         ('a ready pull request needs no line', 'Ready for review.\n', False, 0),
         ('a quoted example is not a statement',
          'Example:\n```\nBlocked on: waiting for #123\n```\n', True, 1),
-        ('the hidden comment form counts', '<!-- Blocked on: waiting for #123 -->\n', True, 0),
+        ('a line hidden in a comment does not count', '<!-- Blocked on: waiting for #123 -->\n', True, 1),
+        ('a multi-line comment does not count', '<!--\nBlocked on: waiting for #123\n-->\n', True, 1),
+        ('a visible line with a trailing comment counts', 'Blocked on: waiting for #123 <!-- note -->\n', True, 0),
+        ('words only in a comment do not count', 'Blocked on: <!-- waiting for #123 -->\n', True, 1),
+        ('a comment mark in a code span hides nothing',
+         'Drop the `<!--` mark.\n\nBlocked on: waiting for #123\n', True, 0),
+        ('a comment mark in a fence hides nothing',
+         '```\n<!--\n```\nBlocked on: waiting for #123\n', True, 0),
+        ('a fence mark in a comment opens no fence',
+         '<!--\n```\n-->\nBlocked on: waiting for #123\n', True, 0),
         ('an empty hidden line does not', '<!-- Blocked on: -->\n', True, 1),
         ('nothing at all is a statement', 'Blocked on: nothing at all\n', True, 0),
         ('mid-line prose is not a statement', 'We were blocked on: it once.\n', True, 1),
@@ -89,7 +115,8 @@ def selftest():
             failed += 1
             print(f'FAIL {label}: exit {code}, wanted {want}', file=sys.stderr)
     code, message = verdict('Ready for review.\n', True)
-    if code != 1 or 'Blocked on: waiting for #123' not in message:
+    if (code != 1 or 'Blocked on: waiting for #123' not in message
+            or 'visible' not in message or 'HTML comment' not in message):
         failed += 1
         print(f'FAIL the failure does not name the line to add: {message!r}', file=sys.stderr)
     print('draft_blocked_on selftest: %s' % ('FAILED' if failed else 'ok'))
