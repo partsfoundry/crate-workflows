@@ -6,7 +6,8 @@
 A repository marks a claim in its Markdown or other text with one of three HTML comments, and its
 lint checks each marker against the tree and its charts read a ceiling back through `ceiling`.
 Both use this module, so a chart cannot draw a ceiling the gate is not holding. The marker and the
-number it binds to are the convention; the names and counts are the caller's data.
+number it binds to are the convention; the names and counts are the caller's data. A marker name
+is lowercase letters, digits, hyphens and underscores.
 
 Name: provisional, minted 2026-10-19 (UTC) in nife as metrics/unsafe-chart-matches-lint and shared
 from 2026-12-18 (UTC) for nifeos/record#619 step 4. A shared python module, which a repository's
@@ -50,7 +51,7 @@ import sys
 # The exception is a population small and consequential enough that every addition deserves the
 # stop: a claim written at the tree's exact value for that reason moves twice in three weeks rather
 # than 38 times in two.
-MARKER = re.compile(r'<!--count(-at-least|-at-most)?:([a-z0-9-]+)-->')
+MARKER = re.compile(r'<!--count(-at-least|-at-most)?:([a-z0-9_-]+)-->')
 
 # Prose explaining this convention has to be able to spell it, the same exemption a vocabulary
 # check carries for the documents that argue about a word. A marker inside a backtick span is being
@@ -175,6 +176,27 @@ def selftest():
     check('a marker name donates no number to the marker after it',
           list(claims('a.md', '7 <!--count:one--> <!--count:two-->')),
           [(1, None, 'one', 7), (1, None, 'two', 7)])
+
+    def checked(name, files, actual):
+        """The caller's check: every claim for `name` is present and equals `actual`."""
+        found = [number for path, text in files
+                 for _line, _relation, marker, number in claims(path, text)
+                 if marker == name]
+        return bool(found) and all(number == actual for number in found)
+
+    check('a marker name with an underscore is read like any other',
+          list(claims('a.md', 'Five calls <!--count:system_calls-->')),
+          [(1, None, 'system_calls', 5)])
+    check('an underscore name keeps its relation and its number',
+          list(claims('a.md', 'at least 2 <!--count-at-least:a_b--> and at most 4 <!--count-at-most:c_d-->')),
+          [(1, '-at-least', 'a_b', 2), (1, '-at-most', 'c_d', 4)])
+    check('an underscore name passes the right count and fails a wrong one',
+          (checked('system_calls', [('a.md', 'Five calls <!--count:system_calls-->')], 5),
+           checked('system_calls', [('a.md', 'Six calls <!--count:system_calls-->')], 5)),
+          (True, False))
+    check('ceiling finds an underscore name',
+          ceiling('system_calls', [('a.md', 'at most 7 <!--count-at-most:system_calls-->')]),
+          7)
     check('a line without a marker yields no claim', list(claims('a.md', 'no marker here')), [])
     check('ceiling takes the lowest at-most across files',
           ceiling('held', [('a.md', 'at most 9 <!--count-at-most:held-->'),
