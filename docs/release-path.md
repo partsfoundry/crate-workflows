@@ -100,8 +100,9 @@ runs the check over the crate's tracked `.rs` files after `helpers/naming_exempt
 stranger run report, as it does in `check / standalone`. `--repo <owner>/<name>` limits the run to
 named callers. `--check` names one refusing naming check:
 `ordinals`, `spelled_out`, `unit_symbols`, `access_widths`, `british_spelling`, `service_model`,
-`contract_names`, `question_shape` or `register_names`. A refusing check outside these nine joins
-`CHECKS` in the same pull request that adds it. Until it does, the release cannot claim a census.
+`contract_names`, `question_shape`, `register_names` or `error_names`. A refusing check outside
+these ten joins `CHECKS` in the same pull request that adds it. Until it does, the release cannot
+claim a census.
 
 `check / tests (32-bit)` is the exception, because the helper runs no crate's code. Its census is
 `helpers/tests-32-bit.sh` run by hand over each caller's default branch, for each manifest the
