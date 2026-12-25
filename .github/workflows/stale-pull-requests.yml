@@ -1,6 +1,6 @@
 # The reusable stale pull requests workflow: labels an open pull request `stalled` when nothing has
 # happened on it for the idle window, posts the caller's message each time it does, and removes the
-# label at the next run after any activity. Beside it, a second label, `blocked`, names the shapes
+# label at the next run after any activity. Beside it, a second label, `stuck`, names the shapes
 # that stall a merge candidate without looking idle: a conflicted branch, a branch that is BEHIND
 # while armed, an armed branch whose required check fails, and a draft whose body names no blocker.
 # A third finding, on the repository rather than on a pull request, names a starved runner pool: a
@@ -8,7 +8,8 @@
 # because each armed pull request may be green on an earlier head. It acts on pull requests only,
 # drafts included, and closes nothing but its own starved-pool issue. It runs actions/stale with the
 # caller's GITHUB_TOKEN and holds no secret. The rules it adds to actions/stale, the exempt list, the
-# label removal, the blocked shapes and the pool finding are helpers/stale_pull_requests.py's, whose
+# label removal, the second label's shapes and the pool finding are
+# helpers/stale_pull_requests.py's, whose
 # selftest script/lint runs. The job takes the caller's grant: a caller that sweeps grants
 # `contents: read`, `issues: write` and `pull-requests: write`, and a dry run needs read only.
 #
@@ -48,17 +49,17 @@ on:
         type: boolean
         default: false
       blocked-label:
-        description: The label for the blocked shapes; an empty value turns the second sweep off.
+        description: The label for the second sweep's shapes; an empty value turns the second sweep off.
         type: string
-        default: blocked
+        default: stuck
       blocked-minutes:
         description: >-
-          Minutes a red armed check, or a BEHIND while armed, sits before it is labeled blocked.
+          Minutes a red armed check, or a BEHIND while armed, sits before the second label is added.
           This matches the default idle window of one hour.
         type: number
         default: 60
       blocked-dry-run:
-        description: Read and report, and change nothing about blocked.
+        description: Read and report, and change nothing about the second label.
         type: boolean
         default: false
     outputs:
@@ -117,7 +118,7 @@ jobs:
             gh label create stalled --repo "$REPOSITORY" --color ff8800 \
               --description "No activity for the idle window; any activity removes it"
           fi
-      - name: Create the blocked label when it is missing
+      - name: Create the second label when it is missing
         if: ${{ !inputs.blocked-dry-run && inputs.blocked-label != '' }}
         shell: bash
         env:
@@ -127,7 +128,7 @@ jobs:
         run: |
           encoded="$(jq -rn --arg label "$LABEL" '$label|@uri')"
           if ! gh api "repos/$REPOSITORY/labels/$encoded" --silent 2>/dev/null; then
-            gh label create "$LABEL" --repo "$REPOSITORY" --color 554400 \
+            gh label create "$LABEL" --repo "$REPOSITORY" --color 6699cc \
               --description "Conflicts, behind while armed, a failing armed check, or a draft with no blocker"
           fi
       - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11
@@ -236,7 +237,7 @@ jobs:
               gh api -X POST "repos/$REPOSITORY/issues/$number/labels" -f "labels[]=stalled" --silent
             fi
           done
-      - name: Label the blocked shapes, and take the label off
+      - name: Label the second sweep's shapes, and take the label off
         if: ${{ inputs.blocked-label != '' }}
         shell: bash
         env:
