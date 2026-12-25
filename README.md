@@ -313,8 +313,9 @@ script/apply-settings <owner>/<name> --labels-only
 
 Add `--dry-run` to preview the plan without writing.
 
-The workflows create `stalled`, `starved-pool`, `mutation-survivors` and `weekly-failure` when they
-need one. `arm.yml` fails a review that names `dependency-review` when the labels were not applied.
+The workflows create `stalled`, `stuck`, `starved-pool`, `mutation-survivors` and `weekly-failure`
+when they need one. `arm.yml` fails a review that names `dependency-review` when the labels were
+not applied.
 
 ### The seven-day lag
 

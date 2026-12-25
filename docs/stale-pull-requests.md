@@ -18,11 +18,11 @@ label went on loses it, and one idle past the window with no label gains it and 
 fetches the open pull requests and their events and the helper reads them, and `script/lint` runs
 its selftest against `fixtures/stale-pull-requests/`; the workflow checks it out at its own commit.
 
-## The blocked label
+## The stuck label
 
 `stalled` sees silence, and a pull request that is pushed to hourly is never silent. The second
-label, `blocked`, names the shapes that stall a merge candidate while it looks healthy. A pull
-request gets `blocked` when any of these holds:
+label, `stuck` by default, names the shapes that stall a merge candidate while it looks healthy. A
+pull request gets it when any of these holds:
 
 - `mergeable` is `CONFLICTING`: the branch conflicts with its base, and nothing else says so.
 - `mergeStateStatus` is `BEHIND` and auto-merge is set, for `blocked-minutes`: it waits on a rule
@@ -35,14 +35,21 @@ request gets `blocked` when any of these holds:
   someone names the blocker.
 
 The label comes off at the next run when none of the four holds, and a pull request may carry both
-labels. `blocked` ignores `needs-architect` and `exempt-labels`: a conflict is a fact whatever
-ruling waits. No comment is posted for it; the run's log carries the shape and its window.
+labels. The second label ignores `needs-architect` and `exempt-labels`: a conflict is a fact
+whatever ruling waits. No comment is posted for it; the run's log carries the shape and its window.
+
+In crate repositories `blocked` is the shared hold label (`README.md`, "The label set"), so the
+sweep leaves it alone unless a caller passes it as `blocked-label`. A repository whose pin moved
+from v36 or earlier may still carry `blocked` where the sweep put it. After the pin moves, read each
+open pull request carrying `blocked` and take the label off by hand when no reason remains:
+`gh pr edit <number> --remove-label blocked`. Keep it, with a comment saying why, when a comment
+or the body still gives a reason, such as an open ask or a `Blocked on:` line.
 
 A pull request in the base branch's merge queue is not blocked by either auto-merge shape. GitHub
 clears auto-merge when it enqueues one, so the two are separate states: armed is auto-merge set,
 queued is an entry in the queue at a position, and a pull request can read as unarmed while the
 queue is already working it. The rules read `mergeQueueEntry { position state }` beside
-`autoMergeRequest` for that reason, and a queued pull request that carried `blocked` loses it with
+`autoMergeRequest` for that reason, and a queued pull request that carried `stuck` loses it with
 the position named. An armed pull request that also has a queue entry is not waiting on a rule that
 will never fire, because the queue merges it.
 
@@ -61,9 +68,9 @@ compatibility alias: a value above zero wins and converts at 24 hours a day, so 
 `message` (the comment it posts), `exempt-labels` (labels that exempt a pull request besides
 `needs-architect`, separated by commas or newlines; default none), `operations-per-run` (300),
 `dry-run` (false: read and report, change nothing about `stalled` or the starved pool),
-`blocked-label` (`blocked`; an empty value turns the second sweep off), `blocked-minutes` (60, the
+`blocked-label` (`stuck`; an empty value turns the second sweep off), `blocked-minutes` (60, the
 hour the idle window also uses) and `blocked-dry-run` (false: read and report, change nothing about
-`blocked`). Its output `exempt-labels` is the list the run used, joined by commas.
+`stuck`). Its output `exempt-labels` is the list the run used, joined by commas.
 
 ## The starved pool
 
@@ -72,8 +79,8 @@ progress, so no pull request moves whatever its head says. Measured 2026-12-15 U
 pull requests in this repository were each green on an earlier head while `main` stood still for
 half an hour and every repository's queue held zero jobs in progress; GitHub reported operational
 and there are no self-hosted runners, so the constraint was the account's concurrent-job ceiling.
-None of the four `blocked` shapes fires on that, because the freeze is a property of the fleet and
-not of one pull request.
+None of the four shapes fires on that, because the freeze is a property of the fleet and not of one
+pull request.
 
 The workflow reads the repository's newest hundred runs with
 `gh api repos/<owner>/<repo>/actions/runs?per_page=100`, on the same `GITHUB_TOKEN` as the rest of
@@ -98,9 +105,10 @@ A repository calls it on a schedule, granting `contents: read` (to check the hel
 `issues: write` and `pull-requests: write`; it passes no secret. The job takes that
 grant as it is, so a caller that grants less gets a sweep whose writes are refused; a dry run needs
 read only. The scaffold's caller, `scaffold/caller-workflows/stale-pull-requests.yml`, runs it every
-hour and on dispatch, and passes neither window, so it takes the hour. A repository made from an
-older scaffold copies that file into `.github/workflows/` with the pin filled in: Dependabot moves
-the pins of the callers a repository has and adds no new file.
+hour and on dispatch, and passes neither window, so it takes the hour. It names no `blocked-label`,
+so it takes `stuck`. A repository that moves its pin from v36 or earlier gets `stuck` with no caller
+edit. A repository made from an older scaffold copies that file into `.github/workflows/` with the
+pin filled in: Dependabot moves the pins of the callers a repository has and adds no new file.
 
 ```yaml
 name: stale pull requests

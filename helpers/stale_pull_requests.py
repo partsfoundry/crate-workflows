@@ -48,8 +48,9 @@ the idle window before `--now`, which is the one case the action's own saved sta
 window in hours is why this rule exists: an hour is the working definition of a stall, and the
 action is handed that window as `hours / 24` days.
 
-`blocked` says which open pull requests the run labels `blocked`, and which lose it again. It reads
-the same PATH and no events. A pull request gets `blocked` when any of these holds:
+`blocked` says which open pull requests the run labels with the name `--label` gives (default
+`blocked`), and which lose it again. It reads the same PATH and no events. A pull request gets
+that label when any of these holds:
 
 - `mergeable` is `CONFLICTING`, with no window: the branch cannot merge and nothing else says so;
 - `mergeStateStatus` is `BEHIND` and `autoMergeRequest` is set, for at least M minutes since the
