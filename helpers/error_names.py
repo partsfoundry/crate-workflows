@@ -52,6 +52,7 @@ BUGS:
 - A renamed `pub use ... as Alias` is not resolved.
 - A `#[path]` module file is not tied to its declaration.
 - A `pub use` path that goes through an imported module (`use crate::imp; pub use imp::*;`) is not resolved.
+- A leading `::` in a `pub use` path is ignored, and `pub use super::*;` exports nothing.
 - A `crate::` path is tried from every enclosing module, and a `pub use` in a private module counts as an export, so a private type can be refused.
 - `examples/` files are read as crate code.
 - `cfg_attr` conditions are not evaluated; derives and `cfg(test)` inside one are read as written.
