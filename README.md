@@ -108,26 +108,10 @@ write here) and fails naming the secret when one is missing.
 
 ## Repository configuration
 
-`settings/repository-settings.json` holds the configuration of a crate repository, not of this
-template, whose own differences live in `docs/known-limitations.md`. It covers features and merge
-behavior. It also covers the two
-rulesets, the `crates-io` environment with a person as required reviewer, security features, Actions
-permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`. When the API refuses a setting, the script reports it and fails, never skipping it. `script/check-settings` reads the live settings
-back and fails on any difference. A repository's description is its Cargo.toml `description`; a crate without one fails. Its homepage follows one rule: an entry in the file's `own_sites` table is used as it stands; otherwise a package on crates.io whose `repository` field names this repository takes `https://docs.rs/<package>`; every other repository has the empty homepage. A first publish does not set it yet; [docs/known-limitations.md](docs/known-limitations.md) says what to run. The weekly `settings-drift` job runs the check, so a hand edit is a red run.
-Its `template` block names the organization this template serves, the repository whose workflows
-callers pin, and the exact repositories elsewhere that count as ours. The `app` slugs name the
-trusted release Apps. `helpers/organization.py` (provisional name) reads both at run time, so a
-second organization changes the settings values and no helper.
-
-The architect rules a crate repository keeps: a dependency new to the crate's graph, and a
-breaking change cargo-semver-checks reports against the previous release tag. The semver rule holds
-only a break the pull request introduces. It checks the merge base against the same tag; a break
-already on the base branch had its own pull request and ruling, so the rule does not hold a later
-one. A diff that touches no `.rs` file (build scripts included) and no `Cargo.toml` does not run
-the tool. `Cargo.lock` is not in that filter: a dependent resolves its own lockfile, and the tool
-reads only the crate's own items. Everything else
-nife's labeler watched (the application binary interface (ABI) surface, the spawn protocol, the syscall errors, the decisions
-tree) lives in nife and stays there.
+`settings/repository-settings.json` holds the configuration of a crate repository, and
+`script/apply-settings` applies it while `script/check-settings` reads it back and fails on any
+difference. Its scope, the homepage rule and the architect rules are in
+[docs/repository-configuration.md](docs/repository-configuration.md).
 
 ## An opt-in ratchet for a large debt
 
@@ -299,7 +283,13 @@ Each caller fixes its job ids, and that is what makes these names resolve.
 
 ### The label set
 
-`apply-settings` creates six labels:
+`label_palette` in `settings/repository-settings.json` decides every label's color. The helpers
+and `stale-pull-requests.yml` repeat the color of each label they create, and `script/lint` refuses
+a copy that differs.
+`script/lint` also refuses a duplicate or malformed color in the palette. The key name is
+provisional until calef's naming pass.
+
+`labels` names the six labels every repository gets, and `apply-settings` creates them:
 
 | label | meaning |
 |---|---|
@@ -309,6 +299,19 @@ Each caller fixes its job ids, and that is what makes these names resolve.
 | `dependency-review` | a bot pull request not armed; a review reads it before arming |
 | `triaged` | assessed, ordered and claimable unless a hold label says otherwise |
 | `blocked` | assessed, and waiting on a named event or issue |
+
+The other palette labels are recolored only where a repository already has them and are never
+created. Dependabot creates `dependencies` in its own color when a repository lacks it, so
+`check-settings` reports it until the labels-only repair runs. A live label whose name is not in the
+palette is never renamed or deleted.
+`check-settings` compares colors of both kinds and reports a live label the palette does not name.
+To repair a repository's labels without applying any other setting, run:
+
+```sh
+script/apply-settings <owner>/<name> --labels-only
+```
+
+Add `--dry-run` to preview the plan without writing.
 
 The workflows create `stalled`, `starved-pool`, `mutation-survivors` and `weekly-failure` when they
 need one. `arm.yml` fails a review that names `dependency-review` when the labels were not applied.
