@@ -135,7 +135,8 @@ def color_copies(root):
             for match in WORKFLOW_COPY.finditer(text):
                 label = match.group(1)
                 if label == '"$LABEL"':
-                    label = 'blocked'
+                    # stale-pull-requests.yml's blocked-label input is stuck by default.
+                    label = 'stuck'
                 out.append((str(path.relative_to(root)), label, match.group(2)))
     return out
 
@@ -246,6 +247,7 @@ def selftest():
             'starved-pool': '553399',
             'triaged': 'fbca04',
             'blocked': '554400',
+            'stuck': '6699cc',
         },
         'labels': [
             {'name': 'triaged', 'description': 'assessed'},
@@ -336,7 +338,7 @@ def selftest():
         (root / 'helpers' / 'nolabel.py').write_text("LABEL_COLOR = 'd73a4a'\n")
         (root / '.github' / 'workflows' / 'ok.yml').write_text(
             '      gh label create stalled --repo "$REPOSITORY" --color ff8800 \\\n'
-            '      gh label create "$LABEL" --repo "$REPOSITORY" --color 554400 \\\n')
+            '      gh label create "$LABEL" --repo "$REPOSITORY" --color 6699cc \\\n')
         (root / '.github' / 'workflows' / 'bad.yml').write_text(
             '      gh label create starved-pool --repo "$REPOSITORY" --color 111111 \\\n')
         copies = color_copies(root)
@@ -348,8 +350,8 @@ def selftest():
                ('helpers/upper.py', 'bug', 'D73A4A') in copies, True)
         expect('a matching workflow copy is read',
                ('.github/workflows/ok.yml', 'stalled', 'ff8800') in copies, True)
-        expect('the workflow "$LABEL" is read as blocked',
-               ('.github/workflows/ok.yml', 'blocked', '554400') in copies, True)
+        expect('the workflow "$LABEL" is read as stuck',
+               ('.github/workflows/ok.yml', 'stuck', '6699cc') in copies, True)
         expect('a differing workflow copy is read',
                ('.github/workflows/bad.yml', 'starved-pool', '111111') in copies, True)
         found = copy_findings(root, good)

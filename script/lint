@@ -673,6 +673,18 @@ assert job.get('permissions') == read, f"stale-dry-run holds {job.get('permissio
 for name in ('dry-run', 'blocked-dry-run'):
     assert job.get('with', {}).get(name) is True, f'stale-dry-run does not pass {name}: true'
 PY
+# The second label is stuck by default, so the sweep never adds or removes blocked, which is a hold.
+"$py" - <<'PY' || fail "stale-pull-requests.yml does not label the second sweep with stuck by default, or names blocked as a label"
+import yaml
+
+sweep = yaml.safe_load(open('.github/workflows/stale-pull-requests.yml'))
+default = sweep[True]['workflow_call']['inputs']['blocked-label'].get('default')
+assert default == 'stuck', f'blocked-label default is {default!r}, and must be stuck'
+for step in sweep['jobs']['stale']['steps']:
+    run = step.get('run', '')
+    for literal in ('labels/blocked', 'labels[]=blocked', 'gh label create blocked'):
+        assert literal not in run, f'a step names the blocked label literally: {literal}'
+PY
 "$py" helpers/job_budget.py lint
 echo "ok"
 
