@@ -570,6 +570,44 @@ for path in ("scaffold/caller-workflows/release.yml", "scaffold-workspace/releas
 PY
 echo "ok"
 
+echo "==> canary adopt: main's code and main's releases only, and the writing token last"
+# The job holds an App's key, so the order of its steps decides which commit's code can run beside
+# a token that writes: the workflow and the adopted release are both on main before it is minted.
+"$py" - <<'PY' || fail "canary-adopt.yml: the refusals, the checkouts or the order of the writing token is wired wrong"
+import yaml
+steps = yaml.safe_load(open(".github/workflows/canary-adopt.yml"))["jobs"]["adopt"]["steps"]
+first = steps[0]
+assert "uses" not in first, first
+read = first.get("env", {}).values()
+assert "${{ github.ref }}" in read and "${{ github.workflow_sha }}" in read, first
+assert "...main" in first["run"], first
+writers = []
+for i, step in enumerate(steps):
+    if step.get("uses", "").startswith("actions/create-github-app-token@"):
+        asked = {k: v for k, v in step["with"].items() if k.startswith("permission-")}
+        assert asked, step["name"]
+        if "write" in asked.values():
+            writers.append(i)
+assert len(writers) == 1, writers
+[writer] = writers
+[release] = [i for i, step in enumerate(steps) if step.get("id") == "release"]
+assert release < writer, (release, writer)
+assert "=~ ^v[0-9]+$" in steps[release]["run"] and "...main" in steps[release]["run"], steps[release]
+for i, step in enumerate(steps):
+    if "template/helpers/" in step.get("run", ""):
+        assert i < writer, step.get("name")
+checkouts = [(i, step.get("with", {})) for i, step in enumerate(steps)
+             if step.get("uses", "").startswith("actions/checkout@")]
+[tools] = [given for _, given in checkouts if given.get("path") == "tools"]
+assert tools.get("ref") == "${{ github.workflow_sha }}", tools
+[template] = [given for _, given in checkouts if given.get("path") == "template"]
+assert template.get("ref") == "${{ steps.release.outputs.sha }}", template
+for i, given in checkouts:
+    if i < writer:
+        assert given.get("persist-credentials") is False, given
+PY
+echo "ok"
+
 echo "==> the held-dependency notice in check / standalone is a notice, never a failure"
 # A crate that carries publish = false may hold a git source, or a path with no version, on purpose
 # while it waits for a sibling's first release. check / standalone prints one ::notice:: for each

@@ -5,6 +5,10 @@
 # here merges: once the canary calls arm.yml, that arms the pull request, and the eleven required
 # checks gate the merge.
 #
+# The rule: this workflow runs only from main or a v<N> release, at a commit on main; it adopts only
+# a release tag v<N> whose commit is on main; and it mints the token that can write only after both
+# checks and after the release's own helper has run.
+#
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
 name: canary adopt
@@ -45,6 +49,22 @@ jobs:
     env:
       CANARY: crate-workflows-test
     steps:
+      # This step runs before any action or helper, and is written here because a helper would come
+      # from the commit it judges. The comparison reads from the commit to main: `ahead` means main
+      # is ahead of the commit, so main contains it.
+      - name: refuse a run whose workflow is not on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          COMMIT: ${{ github.workflow_sha }}
+        run: |
+          set -e
+          [[ "$REF" == refs/heads/main || "$REF" =~ ^refs/tags/v[0-9]+$ ]] || { echo "::error::canary adopt runs from main or a v<N> release"; exit 1; }
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$COMMIT...main?per_page=1" --jq .status)"
+          case "$status" in
+            ahead|identical) ;;
+            *) echo "::error::canary adopt runs from a commit on main only; this workflow is at $COMMIT, which is not on main"; exit 1 ;;
+          esac
       # A pull request opened with github.token triggers no workflows, and github.token cannot
       # write to another repository at all. The nife-smelter app's token does both; it needs
       # workflows write on the canary because every changed file is under .github/workflows.
@@ -66,8 +86,69 @@ jobs:
         env:
           APP_ID: ${{ secrets.SMELTER_APP_ID }}
           APP_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
+      - name: mint a token that reads the canary's pull requests
+        id: read
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.SMELTER_APP_ID }}
+          private-key: ${{ secrets.SMELTER_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ env.CANARY }}
+          permission-contents: read
+          permission-pull-requests: read
+      # The helper comes from this workflow's own commit, so a release that predates it can still
+      # be adopted.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: tools
+          sparse-checkout: helpers
+          persist-credentials: false
+      # A release and a dispatch name the tag; a scheduled run derives it from the canary's open
+      # adopt-v<N> pull request that is behind its main, and this step does nothing else. An empty
+      # output is nothing to re-cut, and every step that needs the tag skips.
+      - name: the tag this run adopts
+        id: tag
+        env:
+          GH_TOKEN: ${{ steps.read.outputs.token }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: python3 tools/helpers/canary_recut.py decide
+      - name: refuse a tag that is not a release of main
+        id: release
+        if: steps.tag.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -e
+          [[ "$TAG" =~ ^v[0-9]+$ ]] || { echo "::error::canary adopt adopts a release tag only, one that matches ^v[0-9]+$"; exit 1; }
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$TAG" --jq .sha)"
+          status="$(gh api "repos/$GITHUB_REPOSITORY/compare/$sha...main?per_page=1" --jq .status)"
+          case "$status" in
+            ahead|identical) ;;
+            *) echo "::error::canary adopt adopts a release of main only; $TAG is at $sha, which is not on main"; exit 1 ;;
+          esac
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.tag.outputs.tag != ''
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          path: template
+          persist-credentials: false
+      - name: the canary's mutation weekday, from the release's own helper
+        id: cron
+        if: steps.tag.outputs.tag != ''
+        run: |
+          set -e
+          # The mutation caller's cron is the canary's own weekday, which the release's helper prints.
+          cron=''
+          if [ -f template/helpers/mutation_plan.py ]; then
+            cron="$(python3 template/helpers/mutation_plan.py schedule "$CANARY")"
+          fi
+          echo "cron=$cron" >> "$GITHUB_OUTPUT"
       - name: mint a nife-smelter installation token for the canary
         id: app
+        if: steps.tag.outputs.tag != ''
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.SMELTER_APP_ID }}
@@ -77,27 +158,6 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
-      # The helper comes from this workflow's own commit, so a release that predates it can still
-      # be adopted.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.workflow_sha }}
-          path: tools
-          sparse-checkout: helpers
-      # A release and a dispatch name the tag; a scheduled run derives it from the canary's open
-      # adopt-v<N> pull request that is BEHIND, and this step does nothing else. An empty output is
-      # nothing to re-cut, and every step that needs the tag skips.
-      - name: the tag this run adopts
-        id: tag
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          TAG: ${{ github.event.release.tag_name || inputs.tag }}
-        run: python3 tools/helpers/canary_recut.py decide
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        if: steps.tag.outputs.tag != ''
-        with:
-          ref: ${{ steps.tag.outputs.tag }}
-          path: template
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: steps.tag.outputs.tag != ''
         with:
@@ -109,22 +169,17 @@ jobs:
         if: steps.tag.outputs.tag != ''
         env:
           TAG: ${{ steps.tag.outputs.tag }}
+          SHA: ${{ steps.release.outputs.sha }}
+          CRON: ${{ steps.cron.outputs.cron }}
         run: |
           set -e
-          sha="$(git -C template rev-parse "$TAG^{commit}")"
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          # The mutation caller's cron is the canary's own weekday, which the release's helper prints.
-          cron=''
-          if [ -f template/helpers/mutation_plan.py ]; then
-            cron="$(python3 template/helpers/mutation_plan.py schedule "$CANARY")"
-          fi
           # The canary's own inputs (allow-unpublished on this fixture) survive the copy; an input
           # the release no longer declares is dropped. Each kept or dropped input goes in the body.
           notes="$RUNNER_TEMP/adopt-notes"
           : > "$notes"
           for f in template/scaffold/caller-workflows/*.yml; do
             dest="canary/.github/workflows/$(basename "$f")"
-            sed -e "s/@PINS@/@$sha # $TAG/" -e "s/@MUTATION_CRON@/$cron/" "$f" > "$RUNNER_TEMP/template.yml"
+            sed -e "s/@PINS@/@$SHA # $TAG/" -e "s/@MUTATION_CRON@/$CRON/" "$f" > "$RUNNER_TEMP/template.yml"
             python3 tools/helpers/adopt_callers.py "$RUNNER_TEMP/template.yml" "$dest" \
               template/.github/workflows > "$RUNNER_TEMP/merged.yml" 2>> "$notes" ||
               { cat "$notes"; exit 1; }
@@ -137,7 +192,7 @@ jobs:
           # means this run has nothing to push; a scheduler is never pointed at such a branch.
           if git -C canary diff --quiet; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "$CANARY's callers already match $TAG ($sha); nothing to open."
+            echo "$CANARY's callers already match $TAG ($SHA); nothing to open."
           else
             echo "changed=true" >> "$GITHUB_OUTPUT"
             git -C canary diff --stat
@@ -149,7 +204,7 @@ jobs:
         working-directory: canary
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          SHA: ${{ steps.copy.outputs.sha }}
+          SHA: ${{ steps.release.outputs.sha }}
           TAG: ${{ steps.tag.outputs.tag }}
           RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ steps.tag.outputs.tag }}
         run: |

@@ -7,45 +7,49 @@
 
 `decide` prints what it found and writes `tag=<tag>` to $GITHUB_OUTPUT, empty when there is nothing
 to re-cut. A tag already in TAG (a release, or a dispatch naming one) passes through untouched.
-GITHUB_REPOSITORY_OWNER and CANARY name the canary; GH_TOKEN reads it, and needs pull requests read.
+GITHUB_REPOSITORY_OWNER and CANARY name the canary; GH_TOKEN reads it, and needs contents and pull
+requests read.
 
 The state that says a re-cut is needed lives in another repository, and no event of this repository
-describes it, so a scheduled run asks the canary for its open pull requests and reads three fields:
-the number, the head branch and the merge state.
+describes it, so a scheduled run asks the canary for its open pull requests, and for each
+`adopt-v<N>` one asks `compare/main...<head>` how many commits of main the head lacks, which answers
+the same to every reader.
 
-- A head branch `adopt-v<N>` whose merge state is `BEHIND` is one to re-cut, and its tag is `v<N>`.
-- `UNKNOWN` means GitHub has not computed mergeability yet, which it answers after a push. This run
-  leaves it alone and the next run asks again; it is never taken as clean.
-- Every other state (`CLEAN`, `BLOCKED`, `DIRTY`, `UNSTABLE`) is nothing to re-cut.
+- A head branch `adopt-v<N>` whose `behind_by` is above 0 is one to re-cut, and its tag is `v<N>`.
+- A re-cut reads only the canary's own branches: a pull request from another repository is neither
+  compared nor selected.
 
 The re-cut itself is the workflow's: a dispatch naming the tag already copies the canary's main into
 `adopt-<tag>` and force-pushes it, and a force-push of an open pull request cannot be a no-op, since
 a pull request that is still open cannot have its pins on the canary's main.
 
-A reply that is neither a list of pull requests nor a refusal is a failure, because treating it as
-"nothing to re-cut" would leave a behind pull request behind with a green run.
+A reply that is neither a list of pull requests nor a refusal, or a comparison that cannot be read,
+is a failure, because treating it as "nothing to re-cut" would leave a behind pull request behind
+with a green run.
 
 Provisional name, for calef's naming pass, like the rest of this repository.
 """
 
+import contextlib
+import io
 import json
 import os
 import re
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 
 GRAPHQL = 'https://api.github.com/graphql'
+REST = 'https://api.github.com'
 AGENT = 'crate-workflows-canary-recut'
 ADOPT = re.compile(r'^adopt-v([0-9]+)$')
-BEHIND = 'BEHIND'
-UNKNOWN = 'UNKNOWN'
 
 # First 100 open pull requests: the canary holds one per unmerged release, so far fewer.
 QUERY = """query($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: OPEN, first: 100) {
-      nodes { number headRefName mergeStateStatus }
+      nodes { number headRefName headRefOid isCrossRepository }
     }
   }
 }"""
@@ -65,12 +69,31 @@ def graphql(query, variables, token, url=GRAPHQL):
     return answer['data']['repository']['pullRequests']['nodes']
 
 
+def behind_by(owner, name, head, token):
+    """How many commits of main the head lacks: `compare/main...<head>`'s `behind_by`."""
+    headers = {'Accept': 'application/json', 'Content-Type': 'application/json', 'User-Agent': AGENT}
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    request = urllib.request.Request(f'{REST}/repos/{owner}/{name}/compare/main...{head}',
+                                     headers=headers)
+    with urllib.request.urlopen(request, timeout=30) as reply:
+        answer = json.load(reply)
+    return int(answer['behind_by'])
+
+
+def adoption(node):
+    """The `ADOPT` match of a node on one of the canary's own branches, or None."""
+    if node.get('isCrossRepository') is not False:
+        return None
+    return ADOPT.match(node.get('headRefName') or '')
+
+
 def select(nodes):
-    """The tags to re-cut, one per `adopt-v<N>` pull request that is BEHIND, in pull request order."""
+    """The tags to re-cut, one per `adopt-v<N>` pull request that is behind, in pull request order."""
     found = []
     for node in nodes:
-        match = ADOPT.match(node.get('headRefName') or '')
-        if match and node.get('mergeStateStatus') == BEHIND:
+        match = adoption(node)
+        if match and node.get('behind_by', 0) > 0:
             found.append((node.get('number') or 0, 'v' + match.group(1)))
     return [tag for _, tag in sorted(found)]
 
@@ -79,21 +102,13 @@ def plan(given, nodes):
     """(tag to write, lines to print); the tag is empty when there is nothing to re-cut."""
     if given:
         return given, [f'==> tag {given}: given by this run']
-    unknown = sum(1 for node in nodes if node.get('mergeStateStatus') == UNKNOWN)
     tags = select(nodes)
     if not tags:
-        lines = ['canary_recut: nothing to re-cut: no open adopt-v<N> pull request is BEHIND']
-        if unknown:
-            lines.append(f'canary_recut: {unknown} open pull request(s) read UNKNOWN, which GitHub '
-                         f'answers until it has computed mergeability; the next run asks again')
-        return '', lines
+        return '', ['canary_recut: nothing to re-cut: no open adopt-v<N> pull request is behind']
     lines = [f'==> tag {tags[0]}: re-cutting adopt-{tags[0]}, which is behind']
     if len(tags) > 1:
-        lines.append(f'canary_recut: {len(tags)} adopt branches are BEHIND ({", ".join(tags)}); '
+        lines.append(f'canary_recut: {len(tags)} adopt branches are behind ({", ".join(tags)}); '
                      f'this run re-cuts {tags[0]} and the next run re-cuts {", ".join(tags[1:])}')
-    if unknown:
-        lines.append(f'canary_recut: {unknown} open pull request(s) read UNKNOWN and are left for '
-                     f'the next run')
     return tags[0], lines
 
 
@@ -106,50 +121,84 @@ def selftest():
             ok = False
             print(f'FAIL {label}: expected {want}, got {got}')
 
-    def nodes(text):
-        return json.loads(text)
+    def node(number, branch, behind, cross=False):
+        return {'number': number, 'headRefName': branch, 'headRefOid': f'head{number}',
+                'isCrossRepository': cross, 'behind_by': behind}
 
-    behind = '[{"number": 7, "headRefName": "adopt-v7", "mergeStateStatus": "BEHIND"}]'
-    clean = '[{"number": 7, "headRefName": "adopt-v7", "mergeStateStatus": "CLEAN"}]'
-    unknown = '[{"number": 7, "headRefName": "adopt-v7", "mergeStateStatus": "UNKNOWN"}]'
-    other = '[{"number": 7, "headRefName": "recut-v7", "mergeStateStatus": "BEHIND"}]'
-    two = ('[{"number": 6, "headRefName": "adopt-v6", "mergeStateStatus": "BEHIND"},'
-           '{"number": 7, "headRefName": "adopt-v7", "mergeStateStatus": "BEHIND"}]')
-    mixed = ('[{"number": 6, "headRefName": "adopt-v6", "mergeStateStatus": "BEHIND"},'
-             '{"number": 7, "headRefName": "adopt-v7", "mergeStateStatus": "BEHIND"},'
-             '{"number": 8, "headRefName": "adopt-v8", "mergeStateStatus": "CLEAN"}]')
+    behind = [node(7, 'adopt-v7', 3)]
+    clean = [node(7, 'adopt-v7', 0)]
+    other = [node(7, 'recut-v7', 3)]
+    two = [node(6, 'adopt-v6', 3), node(7, 'adopt-v7', 3)]
+    mixed = two + [node(8, 'adopt-v8', 0)]
 
-    check('an adopt-v7 pull request that is BEHIND yields v7', select(nodes(behind)), ['v7'])
-    check('a clean one yields nothing', select(nodes(clean)), [])
-    check('an UNKNOWN one yields nothing', select(nodes(unknown)), [])
-    check('a branch that is not adopt-v<N> yields nothing', select(nodes(other)), [])
-    check('two BEHIND pull requests yield both', select(nodes(two)), ['v6', 'v7'])
-    check('a BEHIND pull request beside a clean one yields only the BEHIND ones',
-          select(nodes(mixed)), ['v6', 'v7'])
+    check('an adopt-v7 pull request that is behind yields v7', select(behind), ['v7'])
+    check('one behind by a single commit yields it', select([node(7, 'adopt-v7', 1)]), ['v7'])
+    check('a clean one yields nothing', select(clean), [])
+    check('a behind one from another repository yields nothing',
+          select([node(7, 'adopt-v7', 3, cross=True)]), [])
+    check('a branch that is not adopt-v<N> yields nothing', select(other), [])
+    check('two behind pull requests yield both', select(two), ['v6', 'v7'])
+    check('a behind pull request beside a clean one yields only the behind ones',
+          select(mixed), ['v6', 'v7'])
 
     check('a given tag passes through without a lookup', plan('v9', []), ('v9', ['==> tag v9: given by this run']))
-    check('the run re-cuts the first BEHIND pull request',
-          plan('', nodes(behind))[0], 'v7')
-    check('and says which branch it is', plan('', nodes(behind))[1][0],
+    check('the run re-cuts the first behind pull request', plan('', behind)[0], 'v7')
+    check('and says which branch it is', plan('', behind)[1][0],
           '==> tag v7: re-cutting adopt-v7, which is behind')
-    check('two BEHIND: the tag is the first, in pull request order',
-          plan('', nodes(two))[0], 'v6')
-    check('two BEHIND: and the next run is named',
-          any('next run re-cuts v7' in line for line in plan('', nodes(two))[1]), True)
-    tag, lines = plan('', nodes(clean))
+    check('two behind: the tag is the first, in pull request order', plan('', two)[0], 'v6')
+    check('two behind: and the next run is named',
+          any('next run re-cuts v7' in line for line in plan('', two)[1]), True)
+    tag, lines = plan('', clean)
     check('nothing to re-cut: an empty tag', tag, '')
     check('nothing to re-cut: and says so', lines[0],
-          'canary_recut: nothing to re-cut: no open adopt-v<N> pull request is BEHIND')
-    tag, lines = plan('', nodes(unknown))
-    check('UNKNOWN: an empty tag', tag, '')
-    check('UNKNOWN: and says the next run asks again',
-          any('UNKNOWN' in line and 'next run asks again' in line for line in lines), True)
+          'canary_recut: nothing to re-cut: no open adopt-v<N> pull request is behind')
+
+    def decide(listed, compare):
+        """`decide` with stubs: (exit code, what it wrote to $GITHUB_OUTPUT)."""
+        saved = dict(os.environ)
+        try:
+            with tempfile.TemporaryDirectory() as scratch:
+                out = os.path.join(scratch, 'output')
+                open(out, 'w').close()
+                os.environ.update(TAG='', GITHUB_REPOSITORY_OWNER='o', CANARY='c',
+                                  GITHUB_OUTPUT=out)
+                said = io.StringIO()
+                with contextlib.redirect_stdout(said), contextlib.redirect_stderr(said):
+                    code = main(['', 'decide'], graphql=lambda *_: listed, behind_by=compare)
+                with open(out) as f:
+                    return code, f.read()
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
+
+    def unread(number, branch, cross=False):
+        fresh = node(number, branch, 0, cross)
+        del fresh['behind_by']
+        return fresh
+
+    compared = []
+
+    def three(owner, name, head, token):
+        compared.append(head)
+        return 3
+
+    check('decide writes tag=v7 for a behind adopt-v7',
+          decide([unread(7, 'adopt-v7')], three), (0, 'tag=v7\n'))
+    compared.clear()
+    decide([unread(5, 'recut-v5'), unread(6, 'adopt-v6', cross=True), unread(7, 'adopt-v7')], three)
+    check('decide compares only the adopt-v<N> branches of the canary itself', compared, ['head7'])
+
+    def refuses(owner, name, head, token):
+        raise ValueError('refused')
+
+    check('a comparison that raises exits 1 and writes no tag',
+          decide([unread(7, 'adopt-v7')], refuses), (1, ''))
 
     print('canary_recut selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
 
-def main(argv):
+def main(argv, graphql=graphql, behind_by=behind_by):
     if argv[1:] == ['--selftest']:
         return selftest()
     if argv[1:] != ['decide']:
@@ -165,10 +214,14 @@ def main(argv):
                   file=sys.stderr)
             return 1
         try:
-            nodes = graphql(QUERY, {'owner': owner, 'name': canary}, os.environ.get('GH_TOKEN') or '')
+            token = os.environ.get('GH_TOKEN') or ''
+            nodes = graphql(QUERY, {'owner': owner, 'name': canary}, token)
+            for node in nodes:
+                if adoption(node):
+                    node['behind_by'] = behind_by(owner, canary, node['headRefOid'], token)
         except Exception as e:  # noqa: BLE001 (any failure to look is one failure to report)
-            print(f'canary_recut: could not list the open pull requests of {owner}/{canary} ({e}); '
-                  f'not guessing', file=sys.stderr)
+            print(f'canary_recut: could not list or compare the open pull requests of '
+                  f'{owner}/{canary} ({e}); not guessing', file=sys.stderr)
             return 1
     tag, lines = plan(given, nodes)
     for line in lines:
