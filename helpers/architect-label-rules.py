@@ -30,13 +30,13 @@ A dependency is new when the base's graph does not take its package from the sam
 package is the name cargo resolves: the `package =` of a renamed dependency, else its key. The
 source is crates.io, a `path`, or the repository of a `git` entry; a `git` or `path` entry with a
 `version` has a second one, because the published crate takes the package from crates.io, unless the
-crate is never published. So a package that moves to another source is new, and so is one that gains
-a `version` beside its `git` or `path`. A change of version requirement, git rev, tag or branch is
-not new, and neither is a new key that renames a package already there. A path dependency on another
-member of the same workspace is how one crate of a repository of several uses another, so it is not
-a dependency new to the graph (the member is read as a manifest of its own). With a `version`,
-crates.io answers for it in the published crate, so it is a dependency like the rest unless
-`helpers/own-crates.txt` names it. The same holds for a git dependency on one of our own
+crate is an unpublished fuzz crate. So a package that moves to another source is new, and so is one
+that gains a `version` beside its `git` or `path`. A change of version requirement, git rev, tag or
+branch is not new, and neither is a new key that renames a package already there. A path dependency
+on another member of the same workspace is how one crate of a repository of several uses another, so
+it is not a dependency new to the graph (the member is read as a manifest of its own). With a
+`version`, crates.io answers for it in the published crate, so it is a dependency like the rest
+unless `helpers/own-crates.txt` names it. The same holds for a git dependency on one of our own
 repositories. Any other path, a vendored third-party crate included, is a dependency like the rest.
 
 Two standing approvals are skipped, and only in a fuzz crate: a manifest at `<dir>/fuzz/Cargo.toml`
@@ -262,8 +262,8 @@ def unread_shapes(data, path):
 
 def dependency_sources(spec, unpublished):
     """Where the code of one entry comes from: what a build here fetches, and, for a `git` or `path`
-    entry with a `version`, `published`, because the published crate takes it from crates.io. A crate
-    that is never published (`unpublished`) has no such second source."""
+    entry with a `version`, `published`, because the published crate takes it from crates.io. An
+    unpublished fuzz crate (`unpublished`) has no such second source."""
     if not isinstance(spec, dict) or not {'git', 'path'} & set(spec):
         return frozenset({'crates.io'})
     build = 'path'
