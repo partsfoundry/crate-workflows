@@ -15,12 +15,8 @@ Blocked on: waiting for #123
 ```
 
 The words after the colon are free text: a pull request number, a ruling, a release, a person.
-The line may also sit in a hidden comment, where a pull request template can keep its prompts out
-of the rendered page:
-
-```
-<!-- Blocked on: waiting for #123 -->
-```
+The line must be visible in the body, not inside an HTML comment. A `Blocked on:` line such as
+`<!-- Blocked on: waiting for #123 -->` is not read and does not count.
 
 A `Blocked on:` line inside a fenced code block is a quoted example, not a statement, so the
 check reads it as absent. A line with nothing after the colon is absent too. The check reads

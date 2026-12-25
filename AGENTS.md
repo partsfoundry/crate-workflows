@@ -18,6 +18,8 @@ from nife's own CI.
   `sample/` is the template's own fixture and may name nife; `scaffold/`
   is copied into every crate repository and may not (`helpers/scaffold_alone.sh` refuses it, and
   `script/lint` runs the typos gate over `scaffold/`).
+  A stranger run's report under `docs/stranger-test-runs/` is quoted text: commit it unchanged. The
+  vocabulary, spelling and prose checks do not read it.
 - Every third-party action is pinned to a full commit SHA, with the tag in a trailing comment.
   `script/lint` refuses anything else.
 - A workflow that swallows a failure says where the failure goes.

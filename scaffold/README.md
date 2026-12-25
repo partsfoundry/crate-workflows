@@ -51,8 +51,8 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 
 The pull request template's `## Blocked on` heading is where a draft says what it waits for. The
 body needs a line that begins `Blocked on:` with words after the colon, or `Blocked on: nothing`
-when nothing blocks it; `check / supply-chain` refuses a draft without one and reads the line in
-an HTML comment too.
+when nothing blocks it; `check / supply-chain` refuses a draft without one. A `Blocked on:` line
+inside an HTML comment does not count.
 
 A copied repository carries no budgets file, and a job it measures above its default takes one line
 with its reason.

@@ -116,9 +116,10 @@ import datetime
 import io
 import json
 import os
-import re
 import sys
 import tempfile
+
+from draft_blocked_on import blocked_on
 
 ALWAYS_EXEMPT = 'needs-architect'  # the hold label; a pull request carrying it waits on a ruling
 LABEL = 'stalled'
@@ -134,8 +135,6 @@ QUEUED = 'queued'
 IN_PROGRESS = 'in_progress'
 STARVED_MINUTES = 20  # the queue a pool may hold before it is starved rather than provisioned
 POOL_MARKER = '<!-- starved-pool -->'  # the first line of the one issue an episode gets
-# `Blocked on: #267`, `**Blocked on:** #267` and a quoted line all state the blocker.
-BLOCKED_ON = re.compile(r'^[\s>*_]*\**\s*blocked on\s*:')
 STALLED_FIELDS = ('number', 'updatedAt', 'labels')
 BLOCKED_FIELDS = ('number', 'updatedAt', 'labels', 'isDraft', 'body', 'mergeable',
                   'mergeStateStatus', 'autoMergeRequest', 'mergeQueueEntry', 'commits')
@@ -277,11 +276,6 @@ def newest_failure(pull_request):
             if failed and when:
                 times.append(when)
     return max(times, key=moment) if times else None
-
-
-def blocked_on(body):
-    """True when the body carries a line that names the blocker."""
-    return any(BLOCKED_ON.match(line.lower()) for line in body.splitlines())
 
 
 def queue_position(pull_request):
