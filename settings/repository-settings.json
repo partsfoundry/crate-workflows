@@ -364,7 +364,7 @@
     "partsfoundry/pci_configuration_space": "published-crate",
     "partsfoundry/rsext4": "published-crate",
     "partsfoundry/sha256_digest": "unpublished-crate",
-    "partsfoundry/static_elf": "unpublished-crate",
+    "partsfoundry/static_elf": "published-crate",
     "partsfoundry/test_and_set_lock": "unpublished-crate",
     "partsfoundry/universal_serial_bus_host": "published-crate"
   },
