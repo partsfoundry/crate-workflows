@@ -95,11 +95,12 @@ of its own: twenty minutes is the rule, and `dry-run` turns its writes off, as i
 `stalled`.
 
 A repository calls it on a schedule, granting `contents: read` (to check the helper out),
-`issues: write` and `pull-requests: write`; it passes no secret. The scaffold's caller,
-`scaffold/caller-workflows/stale-pull-requests.yml`, runs it every hour and on dispatch, and passes
-neither window, so it takes the hour. A repository made from an older scaffold copies that file
-into `.github/workflows/` with the pin filled in: Dependabot moves the pins of the callers a
-repository has and adds no new file.
+`issues: write` and `pull-requests: write`; it passes no secret. The job takes that
+grant as it is, so a caller that grants less gets a sweep whose writes are refused; a dry run needs
+read only. The scaffold's caller, `scaffold/caller-workflows/stale-pull-requests.yml`, runs it every
+hour and on dispatch, and passes neither window, so it takes the hour. A repository made from an
+older scaffold copies that file into `.github/workflows/` with the pin filled in: Dependabot moves
+the pins of the callers a repository has and adds no new file.
 
 ```yaml
 name: stale pull requests
