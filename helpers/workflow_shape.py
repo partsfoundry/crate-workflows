@@ -43,7 +43,7 @@ INHERITS_CALLER = {
                         'grants it, and warns when it does not, without failing the run',
     },
     'label.yml': {
-        'label': 'reruns the hold runs it failed with actions: write after it removes a needs-architect '
+        'label': 'reruns the newest hold run with actions: write after it removes a needs-architect '
                  'no rule supports; a caller on an older scaffold grants no such scope, so asking by '
                  'name would fail its label run at startup',
     },

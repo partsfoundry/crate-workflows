@@ -1,10 +1,10 @@
 #!/bin/sh
 # shellcheck shell=sh
 #
-# helpers/hold-rerun.sh: once a hold is released, rerun every failed or cancelled hold run on a
-# pull request's current head, so the newest result is the one GitHub counts. Ported from nife's
-# helper of the same behavior (#1766: the release landed, an older red run still counted, and the
-# pull request sat out of the queue until a person reran it by hand).
+# helpers/hold-rerun.sh: once a hold is released, rerun the newest hold run on a pull request's
+# current head when it failed or was cancelled, so the newest result is the one GitHub counts.
+# Older failed or cancelled runs are left as they are, and when a newer run passed nothing is
+# rerun.
 #
 #     helpers/hold-rerun.sh <pr-number> <owner/repo> [workflow-file]
 #
@@ -19,8 +19,14 @@
 #
 # Runs still in flight are waited for first (bounded by HOLD_RERUN_WAIT tries of HOLD_RERUN_SLEEP
 # seconds), because a run started by the label that was just removed can still land red after this
-# pass. The labels are read after that wait. A rerun race with another trigger loses its `gh run
+# pass. The labels are read after that wait. Only the newest run is rerun: older runs count for
+# nothing, and rerunning more than one can cancel the reruns against each other where the hold
+# workflow has a per-ref concurrency group. A rerun race with another trigger loses its `gh run
 # rerun` call and logs it, rather than failing.
+#
+# BUGS: the runs are listed once. A run that a new event queues between that list and the rerun can
+# be cancelled by the rerun where the hold workflow has a per-ref concurrency group, and this script
+# does not look again.
 
 set -u
 pr="$1"
@@ -50,7 +56,7 @@ while :; do
 	[ "$busy" = 0 ] && break
 	i=$((i + 1))
 	if [ "$i" -ge "$tries" ]; then
-		echo "hold-rerun: $busy hold run(s) on $sha still running after $tries tries; rerunning what has finished" >&2
+		echo "hold-rerun: $busy hold run(s) on $sha still running after $tries tries; not waiting longer" >&2
 		break
 	fi
 	sleep "$nap"
@@ -70,18 +76,31 @@ if ! has architect-ruled && has needs-architect; then
 	exit 1
 fi
 
-ids="$(printf '%s' "$json" | jq -r '.workflow_runs[]
-  | select(.status == "completed" and (.conclusion == "failure" or .conclusion == "cancelled"))
-  | .id')" || exit 2
-if [ -z "$ids" ]; then
-	echo "hold-rerun: no failed hold run on $sha"
+newest="$(printf '%s' "$json" | jq -r '.workflow_runs
+  | if length == 0 then "" else max_by(.id) | "\(.id) \(.status) \(.conclusion)" end')" || exit 2
+if [ -z "$newest" ]; then
+	echo "hold-rerun: no hold run on $sha"
 	exit 0
 fi
-for id in $ids; do
+id="${newest%% *}"
+state="${newest#* }"
+status="${state%% *}"
+conclusion="${state#* }"
+if [ "$status" != completed ]; then
+	echo "hold-rerun: the newest hold run $id on $sha is still $status; nothing rerun"
+	exit 0
+fi
+if [ "$conclusion" = success ]; then
+	echo "hold-rerun: the newest hold run $id on $sha passed"
+	exit 0
+fi
+if [ "$conclusion" = failure ] || [ "$conclusion" = cancelled ]; then
 	if gh run rerun "$id" --repo "$repo" 2>&1; then
 		echo "RERAN #$pr run $id"
 	else
 		echo "hold-rerun: could not rerun run $id (another rerun may have started it); not fatal" >&2
 	fi
-done
+	exit 0
+fi
+echo "hold-rerun: the newest hold run $id on $sha ended $conclusion; nothing rerun"
 exit 0
