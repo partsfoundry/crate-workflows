@@ -24,7 +24,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | caller-workflows/mutation.yml | calls mutation.yml on the repository's own weekday, three tries inside 08:00-13:00 UTC, and on dispatch |
 | caller-workflows/fuzz.yml | calls fuzz.yml on a Tuesday cron and on dispatch; fuzzes nothing until the caller sets `public-crash-inputs: true`, which only a crate with no `unsafe` code does (crash inputs are public); see the template README |
 | caller-workflows/release.yml | calls release.yml on dispatch |
-| caller-workflows/label.yml | calls label.yml on pull request pushes |
+| caller-workflows/label.yml | calls label.yml on pull request pushes and changes of the base branch |
 | caller-workflows/hold.yml | calls hold.yml on pull request and label events |
 | caller-workflows/ruled.yml | calls ruled.yml on label events |
 | caller-workflows/arm.yml | calls arm.yml on pull request events through pull_request_target, with the release app's two secrets |
