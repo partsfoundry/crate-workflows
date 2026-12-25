@@ -10,8 +10,8 @@ one rule. With no members (a repository of one crate) the settings are returned 
 A repository of several crates calls `check` and `proofs` once for each crate, and a required
 status is named for the caller's job, so each crate has its own: the caller's job ids are
 `check-<crate>` and `proofs-<crate>`, and the one `check / fmt` becomes `check-<crate> / fmt` for
-each. The release workflow tags `<crate>-v<version>` there, so the tags ruleset also covers
-`refs/tags/*-v*`; a tag that the ruleset does not name is a tag anybody may make.
+each. The release workflow tags `<crate>-v<version>` there, which the tags ruleset covers as it is,
+since it names every tag.
 
 The module also reads a root manifest's `[workspace] members` for the refusal.
 `workspace_refusal(repo, cargo_toml, members)` returns a sentence naming every member and asking
@@ -27,7 +27,6 @@ import sys
 import tomllib
 
 PER_CRATE = ('check', 'proofs')
-CRATE_TAGS = 'refs/tags/*-v*'
 
 
 def expand(settings, members):
@@ -45,9 +44,6 @@ def expand(settings, members):
                 else:
                     wanted.append(entry)
             checks['required_status_checks'] = wanted
-        include = rs['conditions'].get('ref_name', {}).get('include', [])
-        if rs['target'] == 'tag' and 'refs/tags/v*' in include and CRATE_TAGS not in include:
-            include.append(CRATE_TAGS)
     return out
 
 
@@ -106,7 +102,7 @@ def selftest():
          'rules': {'required_status_checks': {'strict': True, 'required_status_checks': [
              {'context': 'check / fmt'}, {'context': 'proofs / kani'},
              {'context': 'hold / architect hold'}]}}},
-        {'target': 'tag', 'conditions': {'ref_name': {'include': ['refs/tags/v*']}}, 'rules': {}}]}
+        {'target': 'tag', 'conditions': {'ref_name': {'include': ['~ALL']}}, 'rules': {}}]}
     ok = True
     if expand(base, []) is not base:
         ok = False
@@ -117,10 +113,10 @@ def selftest():
                     'hold / architect hold']:
         ok = False
         print(f'FAIL: contexts {contexts}')
-    if got['rulesets'][1]['conditions']['ref_name']['include'] != ['refs/tags/v*', CRATE_TAGS]:
+    if got['rulesets'][1] != base['rulesets'][1]:
         ok = False
-        print('FAIL: tag patterns')
-    if base['rulesets'][1]['conditions']['ref_name']['include'] != ['refs/tags/v*']:
+        print('FAIL: the tags ruleset is not the one given')
+    if base['rulesets'][0]['rules']['required_status_checks']['required_status_checks'][0]['context'] != 'check / fmt':
         ok = False
         print('FAIL: the input was changed')
 

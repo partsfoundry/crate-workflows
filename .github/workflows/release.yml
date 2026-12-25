@@ -7,7 +7,8 @@
 # mutation.yml, so the gate dispatches one there and waits for it rather than sending a person to
 # do it by hand and dispatch the release again (helpers/mutation_dispatch.py). On a real publish it
 # also refuses a dependency cargo publish cannot package (a git source, or a path without a version),
-# before a tag exists; a rehearsal lists the same (helpers/publishable_dependencies.py). `tag`
+# before a tag exists; a rehearsal lists the same (helpers/publishable_dependencies.py), and so with
+# a dependency of ours whose package on crates.io is not ours (helpers/own_dependency_owners.py). `tag`
 # creates `v<version>` (`<crate>-v<version>` in a repository of several crates, where
 # `manifest-path` names the crate being released and a crate that may not be published releases no
 # further than a tag) and is the only thing in the crate repository that may. A tag that already
@@ -148,6 +149,16 @@ jobs:
           mode=report
           if [ "$PUBLISH" = true ] && [ "$DRY_RUN" = false ]; then mode=refuse; fi
           python3 .crate-workflows/helpers/publishable_dependencies.py "$mode" "$MANIFEST"
+      # The published crate takes each dependency from crates.io, so the package there must be ours
+      # when the dependency is (helpers/own_dependency_owners.py holds the rule).
+      - name: crates.io's copy of each dependency of ours is ours
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          mode=report
+          if [ "$PUBLISH" = true ] && [ "$DRY_RUN" = false ]; then mode=refuse; fi
+          python3 .crate-workflows/helpers/own_dependency_owners.py "$mode" "$MANIFEST"
       # A crate needs a stranger-test run on record before its first release (ruled 2026-11-01
       # UTC). The weekly cadence job is separate and also fails closed on 'Last run: none', so a
       # new repository's weekly run is red until its first stranger run is recorded.
@@ -210,7 +221,7 @@ jobs:
           VERSION: ${{ inputs.version }}
           DRY_RUN: ${{ inputs.dry-run }}
           PUBLISH: ${{ inputs.publish }}
-      # The tags ruleset lets only the release app create a v* tag, and github.token is not
+      # The tags ruleset lets only the release app create a tag, and github.token is not
       # permitted as a bypass actor. There is no fallback to github.token: a missing secret is a red
       # job that names what to create, because a fallback would fail later with a bare 422.
       - name: the app credentials exist

@@ -6,7 +6,9 @@ unless the check and proof runs at that exact commit are green. A green `mutatio
 must have tested every mutant, or found the tree unchanged since a green full run. Before a real
 publish tags, `gate` refuses a dependency `cargo publish` cannot package (a git source, or a path
 without a version), naming it and its manifest; a rehearsal lists them
-(`helpers/publishable_dependencies.py`). `tag` creates `v<version>`, refusing a version the manifest
+(`helpers/publishable_dependencies.py`). It refuses, or lists, a dependency of ours in the same way
+when crates.io has no such package or names an owner that `helpers/crates-io-owners.txt` does not
+(`helpers/own_dependency_owners.py`). `tag` creates `v<version>`, refusing a version the manifest
 does not state or a tag that exists. A failed publish resumes on its own tag at this commit, and
 no tag is moved or deleted (`helpers/existing_tag.py`).
 `publish` runs last, in the `crates-io` environment (a person approves), gets
