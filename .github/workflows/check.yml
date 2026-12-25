@@ -667,6 +667,14 @@ jobs:
       # shell: bash or sets -o pipefail.
       - name: caller workflows keep a failure's status
         run: python3 .crate-workflows/helpers/workflow_shape.py --callers .github/workflows
+      # A caller's release.yml grants every permission the pinned release workflow asks for
+      # (helpers/caller_permissions.py). Without actions: write the gate job ends at startup
+      # with no job and no message; the pull request finds it first and names the permission.
+      - name: caller release workflow grants the permissions it asks for
+        run: |
+          python3 .crate-workflows/helpers/caller_permissions.py --workflow release.yml \
+            --workflows-dir .crate-workflows/.github/workflows \
+            --callers .github/workflows
       - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
         with:
           tool: cargo-deny@0.20.2
