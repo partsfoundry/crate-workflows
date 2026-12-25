@@ -3,9 +3,9 @@
 
     git diff --text --no-renames --unified=1000000 <base> HEAD -- '*.toml' | python3 architect-label-rules.py --base-rev <base> [--owner OWNER] [--settings PATH]
 
-Exit 0 means a rule fired and the caller adds `needs-architect`; 1 means nothing fired; 2 usage;
-3 crash. The caller routes 2 and 3 to a person. `--ask` reads findings back and prints the
-question each one asks, for the finding comment.
+Exit 0 means a rule fired and the caller adds `needs-architect`; 1 means nothing fired; 2 usage; 3 a
+crash, or a tree this cannot read, such as one with a submodule. The caller routes 2 and 3 to a
+person. `--ask` reads findings back and prints the question each one asks, for the finding comment.
 
 This is nife's labeler reduced to the one rule a standalone crate keeps. The dropped rules (the
 ABI surface, the spawn protocol, the syscall errors, the decisions tree) watch files only nife
@@ -21,36 +21,39 @@ Every dependency table counts: `[dependencies]`, `[dev-dependencies]` and `[buil
 `[target.'cfg(...)']` or `[target.<triple>]`, and `[workspace.dependencies]`. `[patch]` and
 `[replace]` change where a package comes from, not which packages the graph has, and are not read.
 
-A dependency is new when its package is absent from the base's graph. The package is the name
-cargo resolves: the `package =` of a renamed dependency, else its key. A change of version
-requirement, git rev, tag, branch or source on a package the base already depends on is not new,
-and neither is a new key that renames a package already there. A package the base only reaches
-under a renamed key counts as present. A path dependency on another member of the same workspace is how one
-crate of a repository of several uses another, so it is not a dependency new to the graph (the
-member is read as a manifest of its own). Any other path, a vendored third-party crate included,
-is a dependency like the rest.
+A dependency is new when its package is absent from the base's graph. The package is the name cargo
+resolves: the `package =` of a renamed dependency, else its key. A change of version requirement,
+git rev, tag or branch on a package the base already depends on is not new, and neither is a new key
+that renames a package already there. A package that the base takes only from our own tree or
+repositories, with no `version`, is new when it moves to another source; any other change of source
+is not new. A package the base only reaches under a renamed key counts as present. A path dependency
+on another member of the same workspace is how one crate of a repository of several uses another, so
+it is not a dependency new to the graph (the member is read as a manifest of its own). With a
+`version`, crates.io answers for it in the published crate, so it is a dependency like the rest
+unless `helpers/own-crates.txt` names it. The same holds for a git dependency on one of our own
+repositories. Any other path, a vendored third-party crate included, is a dependency like the rest.
 
 Two standing approvals are skipped, and only in a fuzz crate: a manifest at `<dir>/fuzz/Cargo.toml`
 whose package has `publish = false` (or `publish = []`) and `[package.metadata] cargo-fuzz = true`.
 In its `[dependencies]` table, `libfuzzer-sys` from crates.io with a requirement inside 0.4 (`0.4`,
 `0.4.N`, with an optional `^`, `~` or `=`) is approved, and so is a path dependency on `<dir>`
 itself, the crate under test, when its name matches the package `<dir>/Cargo.toml` declares. Any
-other dependency of a fuzz crate fires, as does `libfuzzer-sys` anywhere else. 
-A third standing approval covers the organizations' own crates, in any manifest and any table.
-A dependency is our own when it is a git dependency on a repository that is ours for the repository
-being judged: the judging organization's own repositories, `template.repository`, and the exact
+other dependency of a fuzz crate fires, as does `libfuzzer-sys` anywhere else. A third standing
+approval covers the organizations' own crates, in any manifest and any table. A dependency is our
+own when it is a git dependency on a repository that is ours for the repository being judged: the
+judging organization's own repositories, `template.repository`, and the exact
 `repositories_elsewhere` names in `settings/repository-settings.json` (read by
 helpers/organization.py), whatever `rev`, `branch` or `tag` it names; or when it is a plain
 crates.io requirement (only `version`, `features`, `default-features` and `optional` keys) whose
 package is named in `helpers/own-crates.txt`, the one list of our crates' names, kept beside this
 file. Any other key naming where cargo fetches code (`registry`, `path`, a foreign `git`) takes a
-dependency out of the approval. The list is read from the template checkout the caller pinned,
-never from the pull request. A third-party crate fires, and so does one whose name only resembles
-ours: `partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. A change of source on a package
-the base already depends on adds nothing to the graph and never fires.
-The judging owner is `--owner`, else the owner in `GITHUB_REPOSITORY`, else
-`template.organization` with a notice. A judging owner that differs from `template.organization`
-prints one notice and is still judged as itself.
+dependency out of the approval. The list is read from the template checkout the caller pinned, never
+from the pull request. A third-party crate fires, and so does one whose name only resembles ours:
+`partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. A package that the base takes only
+from our own tree or repositories, with no `version`, is new when it moves to another source. The
+judging owner is `--owner`, else the owner in `GITHUB_REPOSITORY`, else `template.organization` with
+a notice. A judging owner that differs from `template.organization` prints one notice and is still
+judged as itself.
 
 The second rule (a semver break new against the last release) is not here:
 it needs `cargo-semver-checks` run against the crate twice, which helpers/semver-rule.sh does as
@@ -75,7 +78,7 @@ DEPENDENCY_KEYS = ('dependencies', 'dev-dependencies', 'build-dependencies',
 
 # One dependency as a manifest declares it: its key, its version requirement, and the package cargo
 # resolves it to (the `package =` of a renamed dependency, else the key).
-Dependency = collections.namedtuple('Dependency', 'name req package')
+Dependency = collections.namedtuple('Dependency', 'name req package near', defaults=(False,))
 
 
 def workspace_member_dirs(path):
@@ -121,7 +124,8 @@ def own_dependency(spec, package, own, judging, template):
             return False
         match = GITHUB_GIT_URL.fullmatch(git_url)
         return (match is not None
-                and organization.owns(match.group(1), match.group(2), judging, template))
+                and organization.owns(match.group(1), match.group(2), judging, template)
+                and ('version' not in spec or package in own))
     return package in own and set(spec) - {'package'} <= PLAIN_REQUIREMENT_KEYS
 
 
@@ -204,7 +208,11 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
     out = set()
     for table, node in dependency_tables(data):
         for name, spec in node.items():
+            package = spec.get('package') if isinstance(spec, dict) else None
+            package = package if isinstance(package, str) else name
             if (isinstance(spec, dict) and isinstance(spec.get('path'), str) and 'git' not in spec
+                    and ('version' not in spec or own is None
+                         or (package in own and not {'registry', 'registry-index'} & set(spec)))
                     and os.path.realpath(os.path.join(os.path.dirname(path), spec['path'])) in member_dirs):
                 continue
             if fuzz and fuzz_approved(table, name, spec, path, crate_name):
@@ -213,11 +221,15 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
                 req = spec
             else:
                 req = spec.get('version', '*') if isinstance(spec, dict) else '*'
-            package = spec.get('package') if isinstance(spec, dict) else None
-            package = package if isinstance(package, str) else name
             if own is not None and own_dependency(spec, package, own, judging, template):
                 continue
-            out.add(Dependency(name, req, package))
+            # With no version, or in an unpublished fuzz crate, only our own tree or repositories
+            # can answer for it.
+            near = isinstance(spec, dict) and (
+                'path' in spec and ('version' not in spec or fuzz)
+                or 'git' in spec and 'version' not in spec and judging is not None
+                and own_dependency(spec, package, frozenset(), judging, template))
+            out.add(Dependency(name, req, package, near))
     return out
 
 
@@ -227,7 +239,8 @@ def new_dependencies(base, head):
     Packages are compared, not (key, requirement) pairs: a moved requirement or rev on a package the
     base already has adds nothing to the graph."""
     present = {d.package for d in base}
-    return sorted(d for d in head if d.package not in present)
+    elsewhere = {d.package for d in base if not d.near}
+    return sorted(d for d in head if d.package not in (present if d.near else elsewhere))
 
 
 def finding(path, dep):
@@ -269,6 +282,8 @@ def run(base_rev, diff_text, judging, template):
         mode, _, path = entry.partition('\t')
         if mode.startswith('120000 ') and os.path.basename(path) == 'Cargo.toml':
             raise ValueError(f'a manifest that is a link: {path!r}')
+        if mode.startswith('160000 '):
+            raise ValueError(f'a submodule, whose manifests this cannot read: {path!r}')
         if path.split('/')[0] == '.crate-workflows':
             raise ValueError(f'a path the checkout of the helpers replaces: {path!r}')
         if os.path.basename(path) == 'Cargo.toml' and open(path).read() != git('show', f'HEAD:{path}'):
@@ -279,7 +294,7 @@ def run(base_rev, diff_text, judging, template):
     own = own_crate_names()
     base = set()
     for path, text in base_manifests(base_rev).items():
-        base |= manifest_deps(text, path)
+        base |= manifest_deps(text, path, judging=judging, template=template)
     found = []
     for path in changed:
         try:
@@ -662,6 +677,48 @@ trybuild = "1"
             git('rm', '-q', '.gitattributes')
             git('commit', '-qm', 'no attributes')
             restore()
+
+        # A package from our own tree or repository says nothing of the one crates.io has.
+        os.makedirs(os.path.join(d, 'm', 'src'))
+        for path, text in (('m/src/lib.rs', ''),
+                           ('m/Cargo.toml', '[package]\nname = "m"\nversion = "0.4.0"\n'),
+                           ('src/lib.rs', '')):
+            os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+            with open(os.path.join(d, path), 'w') as f:
+                f.write(text)
+        git('add', 'm', 'src')
+        git('commit', '-qm', 'a member')
+        ours = 'git = "https://github.com/partsfoundry/static_elf"'
+        for near in ('path = "m"', ours):
+            tail = '\n[workspace]\nmembers = ["m"]\n'
+            for version, want in (('', (1, '')), (', version = "0.4"', (0, 'dependency: Cargo.toml: m 0.4\n'))):
+                r = cli(f'{base_manifest}m = {{ {near}{version} }}\n{tail}', '--owner', 'partsfoundry')
+                expect(f'm by {near}{version}', (r.returncode, r.stdout), want)
+            cli(f'{base_manifest}m = {{ {near} }}\n{tail}', '--owner', 'partsfoundry')
+            before = head()
+            for later in ('"0.4"', f'{{ {near}, version = "0.4" }}'):
+                cli(f'{base_manifest}m = {later}\n{tail}', '--owner', 'partsfoundry')
+                r = judge(before, '--owner', 'partsfoundry')
+                expect(f'm by {near}, then {later}', (r.returncode, r.stdout),
+                       (0, 'dependency: Cargo.toml: m 0.4\n'))
+        os.mkdir(os.path.join(d, 'm', 'fuzz'))
+        with open(os.path.join(d, 'm', 'fuzz', 'Cargo.toml'), 'w') as f:
+            f.write(fuzz_head + '[dependencies]\nm = { path = "..", version = "0.4" }\n')
+        git('add', 'm')
+        git('commit', '-qm', 'a fuzz crate of the member')
+        cli(base_manifest)
+        before = head()
+        cli(base_manifest + 'm = "0.4"\n')
+        r = judge(before)
+        expect('m in its fuzz crate, then m from crates.io', (r.returncode, r.stdout),
+               (0, 'dependency: Cargo.toml: m 0.4\n'))
+        git('rm', '-qr', 'm', 'src')
+        git('update-index', '--add', '--cacheinfo', f'160000,{base},m')
+        git('commit', '-qm', 'the member is a submodule')
+        r = cli(base_manifest)
+        expect('a submodule exits 3', (r.returncode, r.stdout), (3, ''))
+        git('rm', '-q', '--cached', 'm')
+        git('commit', '-qm', 'no submodule')
 
         # Only a file named Cargo.toml is a manifest of the base.
         os.symlink('[dependencies]\ncfg-if = "1"\n', os.path.join(d, 'xCargo.toml'))
