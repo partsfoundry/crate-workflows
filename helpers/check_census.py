@@ -25,8 +25,7 @@ template in a comment or a string is not a call. The manifest for each call is t
 **Checks.** `--check` names one of the ten naming checks `check / standalone` runs: spelled_out,
 unit_symbols, access_widths, british_spelling, service_model, contract_names, question_shape,
 ordinals, register_names or error_names. For each manifest a caller's workflows name, the census
-clones the
-caller's default branch, takes the tracked files under the manifest's directory after
+clones the caller's default branch, takes the tracked files under the manifest's directory after
 `helpers/naming_exempt_paths.py`, runs the check over the `.rs` files, and for `service_model` also
 runs its `--prose` pass over every non-exempt tracked file, which skips a stranger run report
 (helpers/stranger_reports.py). A check that refuses a name records the file, line, kind, name and
