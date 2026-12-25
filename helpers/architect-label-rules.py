@@ -4,7 +4,7 @@
     git diff --text --no-renames --unified=1000000 <base> HEAD -- '*.toml' | python3 architect-label-rules.py --base-rev <base> [--owner OWNER] [--settings PATH]
 
 Exit 0 means a rule fired and the caller adds `needs-architect`; 1 means nothing fired; 2 usage; 3 a
-crash, or a tree this cannot read, such as one with a submodule. The caller routes 2 and 3 to a
+crash, or a tree this cannot judge, such as one with a submodule. The caller routes 2 and 3 to a
 person. `--ask` reads findings back and prints the question each one asks, for the finding comment.
 
 This is nife's labeler reduced to the one rule a standalone crate keeps. The dropped rules (the
@@ -18,9 +18,13 @@ manifest and is skipped.
 
 Every dependency table counts: `[dependencies]`, `[dev-dependencies]` and `[build-dependencies]`
 (with the underscore spellings cargo reads before edition 2024), the same three under each
-`[target.'cfg(...)']` or `[target.<triple>]`, and `[workspace.dependencies]`. An entry with
-`workspace = true` is judged where the workspace names it. `[patch]` and `[replace]` change where a
-package comes from, not which packages the graph has, and are not read.
+`[target.'cfg(...)']` or `[target.<triple>]`, and `[workspace.dependencies]`.
+
+The rule reads the shapes that `SHAPES` lists and no other. In a manifest that the diff changes, a
+table, a key or an entry that it does not list is a finding named `shape`, and so is a manifest that
+does not parse: the rest of the manifest is still judged, and a person looks at what was not read.
+At the base, such an entry counts as absent. To accept one more shape, add it to `SHAPES` with a
+test.
 
 A dependency is new when its package is absent from the base's graph. The package is the name cargo
 resolves: the `package =` of a renamed dependency, else its key. A change of version requirement,
@@ -63,6 +67,7 @@ the calling workflow's own step, merged into the same findings list.
 
 import argparse
 import collections
+import json
 import os
 import re
 import subprocess
@@ -76,6 +81,21 @@ import organization
 # too.
 DEPENDENCY_KEYS = ('dependencies', 'dev-dependencies', 'build-dependencies',
                    'dev_dependencies', 'build_dependencies')
+
+# What the rule reads, the one list. A manifest that says anything else is a finding of its own, so a
+# person looks: `manifest`, `workspace` and `target` are the keys of the manifest, of `[workspace]`
+# and of each `[target.<...>]`; `source` is each set of keys that may name an entry's source, all
+# strings; `option` is what may stand beside them, with its type. An entry that is a string is read.
+SHAPES = {
+    'manifest': {'package', 'dependencies', 'dev-dependencies', 'build-dependencies', 'target',
+                 'workspace', 'lints', 'features', 'profile', 'lib', 'bin', 'test', 'bench', 'example'},
+    'workspace': {'members', 'exclude', 'default-members', 'resolver', 'package', 'metadata', 'lints',
+                  'dependencies'},
+    'target': {'dependencies', 'dev-dependencies', 'build-dependencies'},
+    'source': ({'version'}, {'path'}, {'path', 'version'}, {'git', 'rev'}, {'git', 'rev', 'version'},
+               {'package', 'version'}),
+    'option': {'features': list, 'default-features': bool, 'optional': bool},
+}
 
 # One dependency as a manifest declares it: its key, its version requirement, and the package cargo
 # resolves it to (the `package =` of a renamed dependency, else the key).
@@ -124,7 +144,7 @@ def own_dependency(spec, package, own, judging, template):
         if not isinstance(git_url, str):
             return False
         match = GITHUB_GIT_URL.fullmatch(git_url)
-        return (match is not None
+        return (match is not None and not {'registry', 'registry-index'} & set(spec)
                 and organization.owns(match.group(1), match.group(2), judging, template)
                 and ('version' not in spec or package in own))
     return package in own and set(spec) - {'package'} <= PLAIN_REQUIREMENT_KEYS
@@ -174,11 +194,11 @@ def fuzz_approved(table, name, spec, path, crate_name):
             and crate_name is not None and spec.get('package', name) == crate_name)
 
 
-def dependency_tables(data):
+def dependency_tables(data, keys=DEPENDENCY_KEYS):
     """[(table, entries)] for every dependency table of a parsed manifest: the package's own, each
     under `[target.'cfg(...)']` or `[target.<triple>]`, and `[workspace.dependencies]`. `table` is
-    the dotted name, `target.<cfg>.dependencies` for a target's."""
-    out = [(key, data.get(key)) for key in DEPENDENCY_KEYS]
+    the dotted name, `target.<cfg>.dependencies` for a target's. `keys` are the names looked for."""
+    out = [(key, data.get(key)) for key in keys]
     workspace = data.get('workspace')
     if isinstance(workspace, dict):
         out.append(('workspace.dependencies', workspace.get('dependencies')))
@@ -186,12 +206,55 @@ def dependency_tables(data):
     if isinstance(targets, dict):
         for cfg, table in targets.items():
             if isinstance(table, dict):
-                out += [(f'target.{cfg}.{key}', table.get(key)) for key in DEPENDENCY_KEYS]
+                out += [(f'target.{cfg}.{key}', table.get(key)) for key in keys]
     return [(table, node) for table, node in out if isinstance(node, dict)]
 
 
+def unread_entry(spec):
+    """What `SHAPES` does not list in one dependency entry, in words; '' when the rule reads it."""
+    if isinstance(spec, str):
+        return ''
+    if not isinstance(spec, dict):
+        return f'the value is of type {type(spec).__name__}'
+    source = set(spec) - set(SHAPES['option'])
+    if source not in SHAPES['source']:
+        return f'the source keys are {json.dumps(sorted(source))}'
+    wrong = [key for key in sorted(spec) if not isinstance(spec[key], SHAPES['option'].get(key, str))]
+    return f'the wrong type is given for {json.dumps(wrong)}' if wrong else ''
+
+
+def unread_shapes(data, path):
+    """One finding for each table, key or entry of a parsed manifest that `SHAPES` does not list."""
+    out = []
+
+    def table(where, node, known):
+        if not isinstance(node, dict):
+            out.append(f'shape: {path}: {where}: not a table')
+            return {}
+        out.extend(f'shape: {path}: {where}: the key {json.dumps(key)}'
+                   for key in sorted(set(node) - known) if known)
+        return node
+
+    def entries(where, node):
+        for name, spec in table(where, node, set()).items():
+            unread = unread_entry(spec)
+            if unread:
+                out.append(f'shape: {path}: {where}, entry {json.dumps(name)}: {unread}')
+
+    table('the manifest', data, SHAPES['manifest'])
+    parents = [('', data)]
+    parents.append(('workspace.', table('[workspace]', data.get('workspace', {}), SHAPES['workspace'])))
+    for cfg, node in table('[target]', data.get('target', {}), set()).items():
+        where = f'target.{json.dumps(cfg)}'
+        parents.append((f'{where}.', table(f'[{where}]', node, SHAPES['target'])))
+    for prefix, node in parents:
+        for key in sorted(SHAPES['target'] & set(node)):
+            entries(f'[{prefix}{key}]', node[key])
+    return out
+
+
 def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None, judging=None,
-                  template=None):
+                  template=None, only_read=False):
     """{Dependency} from one manifest's dependency tables, or () when it parses to nothing.
 
     A path dependency that resolves to a directory in `member_dirs` is left out, and so is one a
@@ -199,7 +262,9 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
     With `own` a set of package names, a dependency on one of our own crates is left out too: a git
     dependency on one of our repositories for `judging` and `template`, or a plain crates.io
     requirement for a package in `own`. With `own` None nothing is approved, which is how the base
-    graph is read: a package present in the base counts as present however it was fetched."""
+    graph is read: a package present in the base counts as present however it was fetched. With
+    `only_read`, an entry or a table that `SHAPES` does not list is left out, so nothing at the base
+    rests on one."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
@@ -207,10 +272,10 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
         return set()
     fuzz = unpublished_fuzz_crate(data, path)
     out = set()
-    for table, node in dependency_tables(data):
+    for table, node in dependency_tables(data, SHAPES['target'] if only_read else DEPENDENCY_KEYS):
         for name, spec in node.items():
-            if isinstance(spec, dict) and spec.get('workspace') is True:
-                continue  # [workspace.dependencies] says what it is, and is read as its own table
+            if only_read and unread_entry(spec):
+                continue
             package = spec.get('package') if isinstance(spec, dict) else None
             package = package if isinstance(package, str) else name
             if (isinstance(spec, dict) and isinstance(spec.get('path'), str) and 'git' not in spec
@@ -297,7 +362,7 @@ def run(base_rev, diff_text, judging, template):
     own = own_crate_names()
     base = set()
     for path, text in base_manifests(base_rev).items():
-        base |= manifest_deps(text, path, judging=judging, template=template)
+        base |= manifest_deps(text, path, judging=judging, template=template, only_read=True)
     found = []
     for path in changed:
         try:
@@ -305,7 +370,11 @@ def run(base_rev, diff_text, judging, template):
         except FileNotFoundError:
             continue  # deleted in this diff; a deletion adds nothing to the graph
         if os.path.basename(path) == 'Cargo.toml':
-            tomllib.loads(head)  # a manifest this cannot read was not judged: main exits 3
+            try:
+                found.extend(unread_shapes(tomllib.loads(head), path))
+            except tomllib.TOMLDecodeError as e:
+                found.append(f'shape: {path}: does not parse: {e}')
+                continue
         crate_name = package_name(os.path.join(os.path.dirname(os.path.dirname(path)), 'Cargo.toml'))
         head_deps = manifest_deps(head, path, workspace_member_dirs(path), crate_name, own,
                                   judging, template)
@@ -317,6 +386,8 @@ QUESTIONS = {
     'dependency': 'A dependency is a decision, not a convenience. What does this one buy, what '
                   'does it cost the proof story, and is there prior art we should have taken '
                   'instead?',
+    'shape': 'The dependency rule does not read this, so it judges nothing about it. What does it '
+             'change about where a package comes from, and should `SHAPES` list it?',
 }
 
 
@@ -471,6 +542,58 @@ trybuild = "1"
            new_dependencies(manifest_deps('[dependencies]\nlog = "0.4"\n', 'a/Cargo.toml'),
                             manifest_deps('[dependencies]\nlog = "0.4.1"\n', 'b/Cargo.toml')), [])
 
+    def unread(text):
+        return unread_shapes(tomllib.loads(text), 'Cargo.toml')
+
+    for spec in ('"0.4"', '{ version = "0.4" }', '{ path = "a" }', '{ path = "a", version = "0.4" }',
+                 '{ git = "u", rev = "a" }', '{ git = "u", rev = "a", version = "0.4" }',
+                 '{ package = "b", version = "0.4" }',
+                 '{ version = "0.4", features = ["x"], default-features = false, optional = true }'):
+        for table in ('dependencies', 'dev-dependencies', 'build-dependencies', 'workspace.dependencies',
+                      "target.'cfg(unix)'.dependencies"):
+            expect(f'[{table}] {spec} is read', unread(f'[{table}]\nlog = {spec}\n'), [])
+    for spec, want in (
+            ('true', 'the value is of type bool'),
+            ('["0.4"]', 'the value is of type list'),
+            ('{}', 'the source keys are []'),
+            ('{ optional = true }', 'the source keys are []'),
+            ('{ workspace = true }', 'the source keys are ["workspace"]'),
+            ('{ workspace = true, version = "0.4" }', 'the source keys are ["version", "workspace"]'),
+            ('{ git = "u" }', 'the source keys are ["git"]'),
+            ('{ git = "u", tag = "a" }', 'the source keys are ["git", "tag"]'),
+            ('{ git = "u", branch = "a" }', 'the source keys are ["branch", "git"]'),
+            ('{ git = "u", rev = "a", path = "a" }', 'the source keys are ["git", "path", "rev"]'),
+            ('{ git = "u", rev = "a", package = "b" }', 'the source keys are ["git", "package", "rev"]'),
+            ('{ path = "a", package = "b" }', 'the source keys are ["package", "path"]'),
+            ('{ version = "0.4", registry = "r" }', 'the source keys are ["registry", "version"]'),
+            ('{ version = "0.4", registry-index = "r" }',
+             'the source keys are ["registry-index", "version"]'),
+            ('{ version = "0.4", default_features = false }',
+             'the source keys are ["default_features", "version"]'),
+            ('{ version = "0.4", public = true }', 'the source keys are ["public", "version"]'),
+            ('{ version = 4 }', 'the wrong type is given for ["version"]'),
+            ('{ version = "0.4", features = "x", optional = "y" }',
+             'the wrong type is given for ["features", "optional"]')):
+        for table in ('dependencies', 'workspace.dependencies'):
+            expect(f'[{table}] {spec} is not read', unread(f'[{table}]\nlog = {spec}\n'),
+                   [f'shape: Cargo.toml: [{table}], entry "log": {want}'])
+    expect('an entry under a target is named with it', unread("[target.'cfg(a)'.dependencies]\nlog = 1\n"),
+           ['shape: Cargo.toml: [target."cfg(a)".dependencies], entry "log": the value is of type int'])
+    for key in ('patch', 'replace', 'dev_dependencies', 'build_dependencies', 'project', 'badges', 'x'):
+        expect(f'[{key}] is not read', unread(f'[{key}]\n'),
+               [f'shape: Cargo.toml: the manifest: the key "{key}"'])
+    for text, want in (
+            ('[workspace.x]\n', '[workspace]: the key "x"'),
+            ('[target.a.dev_dependencies]\n', '[target."a"]: the key "dev_dependencies"'),
+            ('workspace = 1\n', '[workspace]: not a table'),
+            ('target = 1\n', '[target]: not a table'),
+            ('[target]\na = 1\n', '[target."a"]: not a table'),
+            ('dependencies = 1\n', '[dependencies]: not a table'),
+            ('[workspace]\ndependencies = 1\n', '[workspace.dependencies]: not a table')):
+        expect(f'{text!r} is not read', unread(text), [f'shape: Cargo.toml: {want}'])
+    expect('a finding stays on one line', unread('[dependencies]\n"a\\nb" = 1\n'),
+           ['shape: Cargo.toml: [dependencies], entry "a\\nb": the value is of type int'])
+
     unix = "target.'cfg(unix)'"
     for table in (f'{unix}.dependencies', f'{unix}.dev-dependencies', f'{unix}.build-dependencies',
                   f'{unix}.dev_dependencies', f'{unix}.build_dependencies',
@@ -622,7 +745,7 @@ trybuild = "1"
         notice = ('this repository is owned by example, and template.organization names '
                   'partsfoundry: judging for example')
         example_head = (base_manifest +
-                        'byte_glob = { git = "https://github.com/example/byte_glob", version = "0.1" }\n')
+                        'byte_glob = { git = "https://github.com/example/byte_glob", rev = "a", version = "0.1" }\n')
         r = cli(example_head, '--owner', 'example')
         expect('--owner example approves its own repository', (r.returncode, r.stdout), (1, ''))
         expect('--owner example prints the mismatch notice once', r.stderr.count(notice), 1)
@@ -636,7 +759,7 @@ trybuild = "1"
         expect('GITHUB_REPOSITORY example prints the mismatch notice once',
                r.stderr.count(notice), 1)
         parts_head = (base_manifest +
-                      'byte_glob = { git = "https://github.com/partsfoundry/byte_glob", version = "0.1" }\n')
+                      'byte_glob = { git = "https://github.com/partsfoundry/byte_glob", rev = "a", version = "0.1" }\n')
         r = cli(parts_head, '--owner', 'example')
         expect('--owner example fires on a template-organization repository',
                (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
@@ -646,11 +769,13 @@ trybuild = "1"
                (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
         expect('a matching owner prints no mismatch notice', r.stderr, '')
 
-        # A manifest the engine cannot read was not judged: exit 3, and no finding.
-        r = cli(base_manifest + 'byte_glob = {\n  version = "0.1"\n}\n')
-        expect('an inline table over several lines exits 3', (r.returncode, r.stdout), (3, ''))
-        r = cli('\ufeff' + base_manifest + 'byte_glob = "0.1"\n')
-        expect('a manifest with a byte order mark exits 3', (r.returncode, r.stdout), (3, ''))
+        # A manifest the engine cannot parse was not judged, and the finding says so.
+        for label, text in (('an inline table over several lines',
+                             base_manifest + 'byte_glob = {\n  version = "0.1"\n}\n'),
+                            ('a byte order mark', '\ufeff' + base_manifest)):
+            r = cli(text)
+            expect(f'{label} is a finding', (r.returncode, r.stdout.count('\n'), r.stdout.startswith(
+                'shape: Cargo.toml: does not parse: ')), (0, 1, True))
         os.mkdir(os.path.join(d, 'sub'))
         os.symlink('../Cargo.toml', os.path.join(d, 'sub', 'Cargo.toml'))
         git('add', 'sub/Cargo.toml')
@@ -691,7 +816,7 @@ trybuild = "1"
                 f.write(text)
         git('add', 'm', 'src')
         git('commit', '-qm', 'a member')
-        ours = 'git = "https://github.com/partsfoundry/static_elf"'
+        ours = 'git = "https://github.com/partsfoundry/static_elf", rev = "a"'
         for near in ('path = "m"', ours):
             tail = '\n[workspace]\nmembers = ["m"]\n'
             for version, want in (('', (1, '')), (', version = "0.4"', (0, 'dependency: Cargo.toml: m 0.4\n'))):
@@ -704,24 +829,24 @@ trybuild = "1"
                 r = judge(before, '--owner', 'partsfoundry')
                 expect(f'm by {near}, then {later}', (r.returncode, r.stdout),
                        (0, 'dependency: Cargo.toml: m 0.4\n'))
-        # A dependency that takes its source from the workspace is judged where the workspace names it.
-        def inherited(source, more=''):
-            return (f'{base_manifest}m = {{ workspace = true }}\n{more}\n[workspace]\nmembers = ["m"]\n'
-                    f'[workspace.dependencies]\nm = {source}\n')
-        fires = (0, 'dependency: Cargo.toml: m 0.4\n')
-        for near in ('path = "m"', ours):
-            r = cli(inherited(f'{{ {near} }}'), '--owner', 'partsfoundry')
-            expect(f'm from the workspace by {near}', (r.returncode, r.stdout), (1, ''))
+        entry = f'{{ {ours}, version = "0.1", registry-index = "https://example.org/i" }}'
+        r = cli(f'{base_manifest}static_elf = {entry}\n', '--owner', 'partsfoundry')
+        expect('a listed crate by our git that also names a registry', (r.returncode, r.stdout), (
+            0, 'shape: Cargo.toml: [dependencies], entry "static_elf": the source keys are '
+               '["git", "registry-index", "rev", "version"]\ndependency: Cargo.toml: static_elf 0.1\n'))
+        # Nothing at the base rests on an entry or a table that the rule does not read.
+        for unread in ('m = { workspace = true }\n',
+                       '[dev-dependencies]\nlog = "0.4"\n[dev_dependencies]\nm = "0.4"\n'):
+            cli(base_manifest + unread)
             before = head()
-            for later in ('"0.4"', f'{{ {near}, version = "0.4" }}'):
-                cli(inherited(later), '--owner', 'partsfoundry')
-                r = judge(before, '--owner', 'partsfoundry')
-                expect(f'm from the workspace by {near}, then {later}', (r.returncode, r.stdout), fires)
-        cli(inherited('{ package = "log", version = "0.4" }'))
-        before = head()
-        cli(inherited('{ package = "log", version = "0.4" }', '[build-dependencies]\nm = "0.4"\n'))
-        r = judge(before)
-        expect('a key the workspace renames is not a package', (r.returncode, r.stdout), fires)
+            cli(base_manifest + 'm = "0.4"\n')
+            r = judge(before)
+            expect(f'after {unread!r}, m from crates.io', (r.returncode, r.stdout),
+                   (0, 'dependency: Cargo.toml: m 0.4\n'))
+        # A key the rule does not read does not stop the rest of the manifest from being judged.
+        r = cli(base_manifest + 'cfg-if = "1"\n[patch.crates-io]\nlog = { path = "m" }\n')
+        expect('a patch and a new dependency', (r.returncode, r.stdout), (
+            0, 'shape: Cargo.toml: the manifest: the key "patch"\ndependency: Cargo.toml: cfg-if 1\n'))
         os.mkdir(os.path.join(d, 'm', 'fuzz'))
         with open(os.path.join(d, 'm', 'fuzz', 'Cargo.toml'), 'w') as f:
             f.write(fuzz_head + '[dependencies]\nm = { path = "..", version = "0.4" }\n')
