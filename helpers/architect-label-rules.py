@@ -114,29 +114,12 @@ def workspace_member_dirs(path):
         return set()
 
 
-# The packages of the organizations' own crates, one per line, `#` begins a comment.
-OWN_CRATES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'own-crates.txt')
 # A git dependency URL on GitHub. The whole URL must match, and organization.owns judges the two
 # halves exactly, so a look-alike organization or repository is not ours.
 GITHUB_GIT_URL = re.compile(r'https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?')
 # The keys that leave a dependency a plain crates.io requirement.
 PLAIN_REQUIREMENT_KEYS = frozenset({'version', 'features', 'default-features', 'default_features',
                                     'optional'})
-
-
-def own_crate_names(path=OWN_CRATES_FILE):
-    """{package name: True when the list marks it `published`}; empty when the file cannot be read."""
-    try:
-        with open(path) as f:
-            lines = f.read().splitlines()
-    except OSError:
-        return {}
-    out = {}
-    for name, *mark in filter(None, (line.split('#')[0].split() for line in lines)):
-        if mark not in ([], ['published']):
-            raise ValueError(f'{path}: {name} is marked {mark}, not published')
-        out[name] = bool(mark)
-    return out
 
 
 def own_dependency(spec, package, own, judging, template):
@@ -278,7 +261,7 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
 
     A path dependency that resolves to a directory in `member_dirs` is left out, and so is one a
     standing approval covers in an unpublished fuzz crate, whose crate under test is `crate_name`.
-    With `own` from `own_crate_names`, a dependency on one of our own crates is left out too: a git
+    With `own` from `organization.own_crate_names`, a dependency on one of our own crates is left out too: a git
     dependency on one of our repositories for `judging` and `template`, or a plain crates.io
     requirement for one that is published. With `own` None nothing is approved, which is how the base
     graph is read: a package in the base counts as present from each source it is taken from. With
@@ -373,7 +356,7 @@ def run(base_rev, diff_text, judging, template):
     changed = changed_tomls(diff_text)
     if not changed:
         return []
-    own = own_crate_names()
+    own = organization.own_crate_names()
     base = set()
     for path, text in base_manifests(base_rev).items():
         base |= manifest_deps(text, path, only_read=True)
@@ -553,7 +536,7 @@ trybuild = "1"
                 want = after not in approved and not set(sources[after]) <= set(sources[before])
                 expect(f'{name}: {before}, then {after}', bool(new_dependencies(
                     manifest_deps(f'[dependencies]\n{name} = {old}\n', 'Cargo.toml'),
-                    manifest_deps(f'[dependencies]\n{name} = {text}\n', 'Cargo.toml', own=own_crate_names(),
+                    manifest_deps(f'[dependencies]\n{name} = {text}\n', 'Cargo.toml', own=organization.own_crate_names(),
                                   judging='partsfoundry', template=template))), want)
     # The crates.io version beside a `path` in a fuzz crate answers for nothing, as the crate is never
     # published: it is no source there, and it makes none present for a crate that is published.
@@ -562,7 +545,7 @@ trybuild = "1"
             ('a fuzz crate that adds a version', fuzz_head + plain, fuzz_head + both, 'fuzz/Cargo.toml', False),
             ('a version that only the fuzz crate had', fuzz_head + both, both, 'Cargo.toml', True)):
         expect(label, bool(new_dependencies(manifest_deps(base_text, 'fuzz/Cargo.toml'),
-                                            manifest_deps(head_text, path, own=own_crate_names(),
+                                            manifest_deps(head_text, path, own=organization.own_crate_names(),
                                                           judging='partsfoundry', template=template))), want)
     expect('a repository spelled with .git is the same source',
            new('[dependencies]\nlog = { git = "https://example.org/g", rev = "a" }\n',
@@ -715,7 +698,7 @@ trybuild = "1"
         expect(label, manifest_deps(f'[dependencies]\n{text}\n', 'Cargo.toml', own=own, judging=owner, template=template), want)
     expect('without the list an own name from crates.io holds', manifest_deps(
         '[dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml'), {('moho_abi', '0.1')})
-    shipped = own_crate_names()
+    shipped = organization.own_crate_names()
     expect('the shipped list names moho_abi and generational_table',
            (shipped.get('moho_abi'), shipped.get('generational_table')), (False, True))
     expect('the shipped list names no look-alike', {'moho_abi2', 'moho-abi', 'log', 'rsext4'} & set(shipped), set())

@@ -21,6 +21,9 @@ set, else the shared `app.slug`. A missing settings file, template block or key 
 `OrganizationError` naming the file and the key; a caller exits 2 on it, and both CLI subcommands
 validate the template block before they answer.
 
+`own_crate_names()` reads `helpers/own-crates.txt`, the packages of our own crates, and says which the
+list marks `published`.
+
 Names here (`template`, `repositories_elsewhere`, `organization.py`, `owns`, `app_logins`) are
 provisional until calef's naming pass.
 """
@@ -36,11 +39,28 @@ import tempfile
 SETTINGS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'settings',
                         'repository-settings.json')
 OWNER = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]*$')
+# The packages of the organizations' own crates, one per line, `#` begins a comment.
+OWN_CRATES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'own-crates.txt')
 REPOSITORY = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$')
 
 
 class OrganizationError(ValueError):
     """The settings file cannot answer which organization this template serves."""
+
+
+def own_crate_names(path=OWN_CRATES_FILE):
+    """{package name: True when the list marks it `published`}; empty when the file cannot be read."""
+    try:
+        with open(path) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return {}
+    out = {}
+    for name, *mark in filter(None, (line.split('#')[0].split() for line in lines)):
+        if mark not in ([], ['published']):
+            raise ValueError(f'{path}: {name} is marked {mark}, not published')
+        out[name] = bool(mark)
+    return out
 
 
 def read_settings(path=SETTINGS):

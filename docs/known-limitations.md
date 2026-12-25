@@ -71,15 +71,15 @@
   it. The org Actions endpoints answer 403 to a non-admin token; the fork-policy path answers
   Not Found (measured 2026-10-16). Set it once in the org's Actions settings. A public
   repository's default is approval for first-time outside contributors only.
-- Tag rules: the tags ruleset is a tag-target ruleset (`refs/tags/v*`: creation, update,
+- Tag rules: the tags ruleset is a tag-target ruleset on every tag (`~ALL`: creation, update,
   deletion), because a push-target ruleset refuses ref_name conditions ("Target ref_name is not
   supported for push rulesets"). Its only bypass actor is the release app named by `app.slug` in
   `settings/repository-settings.json` (and an owner's overriding app slug and actor id), which the
   release workflow's `tag` job authenticates as. The GitHub Actions integration is refused as a bypass
   actor ("must be part of the ruleset source or owner organization"), so `github.token` cannot
   tag. The app is accepted as a bypass actor only once it is installed on the repository. Measured
-  on the canary 2026-10-17: a repository-level tag ruleset is accepted, a hand-made `v*` tag is
-  refused (422), and a tag that does not match `v*` is allowed.
+  on the canary 2026-10-17: a repository-level tag ruleset is accepted, a hand-made tag that
+  the ruleset names is refused (422).
 - A `Name:` block is read as form, and the parenthetical after the date is never read, so `(UTC)`
   and `(calef, issue#95)` are the same text to `helpers/name_block.py`. A block that names a
   timezone records that a ruling exists without saying who made it. Requiring `<who>, <where>` is a

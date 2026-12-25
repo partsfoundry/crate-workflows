@@ -4,7 +4,7 @@ on:
     # `edited` is the event of a changed base branch: the rules compare a pull request with the base
     # it has now. An edit of the title or the body changes neither, so the job is skipped then.
     types: [opened, reopened, synchronize, edited]
-# actions: write reruns the hold runs after the labeler removes a needs-architect no rule supports.
+# actions: write reruns the newest hold run after the labeler removes a needs-architect no rule supports.
 permissions:
   contents: read
   pull-requests: write

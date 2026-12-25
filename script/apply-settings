@@ -18,7 +18,7 @@ the `description` of the repository's Cargo.toml `[package]` on its default bran
 API, or the repository's own entry in the file's `descriptions` table (helpers/settings_description.py);
 a crate with neither is refused. `--cargo-toml PATH` reads a local Cargo.toml instead, for a new
 repository that has no default branch yet. A repository of several crates passes each crate with `--member`, which
-names the required checks and the tag patterns for each (helpers/settings_members.py). A Cargo
+names the required checks for each (helpers/settings_members.py). A Cargo
 workspace repository of several members must pass every member with `--member`: the script refuses
 such a workspace without it, naming the members it reads from the root `Cargo.toml`. The values
 that differ by organization come from the file's `owners` entry for the repository's owner

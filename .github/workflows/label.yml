@@ -17,7 +17,7 @@
 # keeps the pull request red until then.
 #
 # A label removed with this job's token starts no workflow, so ruled.yml never sees the removal;
-# the job `label` reruns the failed hold runs itself (helpers/hold-rerun.sh), which needs
+# the job `label` reruns the newest hold run itself (helpers/hold-rerun.sh), which needs
 # `actions: write`. The job `label` takes the caller's grant as is (helpers/workflow_shape.py,
 # INHERITS_CALLER): a caller that grants no `actions: write` gets the label removed and a logged
 # warning, and its hold turns green on the next push.
