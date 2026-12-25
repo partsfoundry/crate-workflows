@@ -72,6 +72,28 @@ def tables(settings):
     return out
 
 
+def merge_profile(settings, profile, where='profile'):
+    """(profile name, settings with the profile merged, declined sections) for one profile name.
+
+    The name `merge_profile` is provisional until calef's naming pass. `where` names the source
+    that chose `profile` when it is refused, so `kinds: <repo>` keeps the table's own message and a
+    repository file says the profile it holds. The shared values are every top-level key except
+    `kinds`, `profiles` and `overrides`, so the `owners` table stays in and
+    helpers/settings_owner.py still applies the organization's values after this. A profile entry
+    may carry `declined`, which leaves here as the third item rather than staying in the settings,
+    so no reader mistakes it for a value.
+    """
+    profiles = tables(settings)['profiles']
+    if profile not in profiles:
+        raise ValueError(f'{where} names profile {profile!r}, which `profiles` does not hold; '
+                         f'it holds {", ".join(sorted(profiles))}')
+    over = copy.deepcopy(profiles[profile])
+    declined = over.pop('declined', {}) or {}
+    base = {k: v for k, v in settings.items() if k not in TABLES}
+    merged = settings_owner.merge(base, over)
+    return profile, merged, declined
+
+
 def for_repository(settings, repo):
     """(profile name, settings with the profile merged, declined sections) for `repo`.
 
@@ -84,13 +106,7 @@ def for_repository(settings, repo):
     profile = kind.get(repo)
     if profile is None:
         raise Unclassified(repo, sorted(profiles) or PROFILES)
-    if profile not in profiles:
-        raise ValueError(f'kinds: {repo} names profile {profile!r}, which `profiles` does not hold; '
-                         f'it holds {", ".join(sorted(profiles))}')
-    over = copy.deepcopy(profiles[profile])
-    declined = over.pop('declined', {}) or {}
-    base = {k: v for k, v in settings.items() if k not in TABLES}
-    merged = settings_owner.merge(base, over)
+    profile, merged, declined = merge_profile(settings, profile, where=f'kinds: {repo}')
     extra = tables(settings)['overrides'].get(repo) or {}
     return profile, settings_owner.merge(merged, extra), declined
 
@@ -174,9 +190,9 @@ def selftest():
         ok = False
         print('FAIL a kind naming an absent profile did not raise')
     except ValueError as e:
-        if 'published_crate' not in str(e) or 'profiles' not in str(e):
+        if 'published_crate' not in str(e) or 'profiles' not in str(e) or 'o/typo' not in str(e):
             ok = False
-            print(f'FAIL the profile refusal does not name both: {e}')
+            print(f'FAIL the profile refusal does not name the profile, the table and the repository: {e}')
 
     check('a profile that judges something', judges_anything({}), True)
     check('a profile that declines one section still judges', judges_anything({'labels': 'x'}), True)
