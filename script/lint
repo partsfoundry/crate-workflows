@@ -230,9 +230,10 @@ echo "==> the tooling's Python imports only the standard library"
 echo "ok"
 
 echo "==> shell selftests"
-# The shell engines carry a selftest each: a stand-in apt-get, a scratch git repository, a stub
-# sudo, a stub cargo and a stub rustup, so none of them needs the network, root or a toolchain.
-for f in apt-install apt-packages cargo-mutants commit-msg fmt kani-setup-retry live-process open-kvm patch-section-check replay-line-check rustup-retry; do
+# The shell engines carry a selftest each: a stand-in apt-get and gh, a scratch git repository, a
+# stub sudo, a stub cargo and a stub rustup, so none of them needs the network, root or a
+# toolchain.
+for f in apt-install apt-packages cargo-mutants commit-msg fmt hold-rerun kani-setup-retry live-process open-kvm patch-section-check replay-line-check rustup-retry; do
 	sh "helpers/$f-selftest.sh" >/dev/null
 done
 echo "ok"
