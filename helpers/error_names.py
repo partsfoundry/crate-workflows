@@ -27,12 +27,14 @@ never read. A file's module path comes from its path relative to the crate root 
 directory, or the current directory without one): a path drops any `src` component, drops a final
 `lib.rs`, `main.rs` or `mod.rs`, and drops the `.rs` suffix. A module chain is public while every
 segment's `mod name;` or inline `mod name` declaration in the parent module is plain `pub`; a
-missing declaration leaves it public and not test-only. When a module is declared more than once,
-it is public when any declaration is plain `pub` and test-only when every declaration is
-test-only. A plain `pub use` names its exported items publicly (grouped forms too); a name that is
-a module makes that module count as public, and `pub use path::*;` makes the module named by the
-last segment before `*` public. A `pub` type of that name is public even when its module chain is
-private; a restricted type is not exported.
+missing declaration leaves it public and not test-only. When a module is declared more than once
+it is public when any declaration that is not test-only is plain `pub`, and test-only when every
+declaration is test-only. A `pub use` path is resolved from the module that holds it (`crate::`
+starts at the crate root, and `self::` and `super::` start at that module), and a module is public
+only when that exact path names a declared module; `pub use path::*;` resolves the module the path
+names in the same way, and a path ending in `self` names the module before it. Each name a use
+path lists, alone or in a nested `{...}` group, is publicly exported. A `pub` type of an exported
+name is public even when its module chain is private; a restricted type is not exported.
 
 **Exemptions.** One entry per line in `.github/error-name-exemptions` (or `--exemptions FILE`),
 `<path> <name> <reason>`, with the path from the repository root and the name as reported (`Type`
@@ -48,7 +50,6 @@ BUGS:
 - A trait imported under another name (`use core::error::Error as CoreError`) is not read.
 - A bare `Error` imported from another crate counts as `core::error::Error`.
 - A renamed `pub use ... as Alias` is not resolved.
-- `pub use path::*;` matches its module by the last segment before `*` alone.
 - A `#[path]` module file is not tied to its declaration.
 - `examples/` files are read as crate code.
 - `cfg_attr` conditions are not evaluated; derives and `cfg(test)` inside one are read as written.
@@ -271,7 +272,7 @@ def parse_attribute(toks, i):
 
 
 def parse_use_tokens(toks):
-    """`(names, wildcard_modules)` exported by a use tree's tokens."""
+    """`(name_paths, wildcard_paths)` exported by a use tree's tokens."""
     names, wildcards = set(), set()
     n = len(toks)
 
@@ -303,7 +304,7 @@ def parse_use_tokens(toks):
                     i += 1
                     if i < n and toks[i].kind == 'punct' and toks[i].text == '*':
                         if segs:
-                            wildcards.add(segs[-1])
+                            wildcards.add(tuple(segs))
                         return i + 1
                     if i < n and toks[i].kind == 'punct' and toks[i].text == '{':
                         return group(i + 1, segs)
@@ -313,12 +314,13 @@ def parse_use_tokens(toks):
                     if i < n and toks[i].kind == 'ident':
                         i += 1
                     return i
-                if segs and segs[-1] != 'self':
-                    names.add(segs[-1])
+                path = tuple(segs[:-1]) if segs and segs[-1] == 'self' else tuple(segs)
+                if path:
+                    names.add(path)
                 return i
             if t.kind == 'punct' and t.text == '*':
                 if segs:
-                    wildcards.add(segs[-1])
+                    wildcards.add(tuple(segs))
                 return i + 1
             if t.kind == 'punct' and t.text == '{':
                 return group(i + 1, segs)
@@ -327,6 +329,23 @@ def parse_use_tokens(toks):
 
     branch(0, [])
     return names, wildcards
+
+
+def use_targets(segs, module_path, decls):
+    """The declared modules that a use path can name, from the module that holds it."""
+    mod, rest = list(module_path), list(segs)
+    if rest and rest[0] == 'crate':
+        # A nested crate's root is not known here, so every enclosing chain is tried.
+        rest = rest[1:]
+        starts = [tuple(mod[:i]) for i in range(len(mod) + 1)]
+    else:
+        while rest and rest[0] in ('self', 'super'):
+            if rest[0] == 'super' and mod:
+                mod.pop()
+            rest = rest[1:]
+        starts = [tuple(mod)]
+    return [s + tuple(rest) for s in starts
+            if rest and (s + tuple(rest[:-1]), rest[-1]) in decls]
 
 
 class Walker:
@@ -532,11 +551,11 @@ class Walker:
                 semi = skip_to_semicolon(toks, i + 1, end)
                 if pending_public is True and not (base_test or pending_test):
                     names, wildcards = parse_use_tokens(toks[i + 1:semi])
-                    for name in sorted(names):
-                        self.exports.append({'kind': 'name', 'value': name,
+                    for value in sorted(names):
+                        self.exports.append({'kind': 'name', 'value': value,
                                              'module_path': tuple(module_path)})
-                    for mod_name in sorted(wildcards):
-                        self.exports.append({'kind': 'wildcard', 'value': mod_name,
+                    for value in sorted(wildcards):
+                        self.exports.append({'kind': 'wildcard', 'value': value,
                                              'module_path': tuple(module_path)})
                 i = semi + 1 if semi < end and toks[semi].kind == 'punct' \
                     and toks[semi].text == ';' else semi
@@ -669,7 +688,7 @@ def module_flags(module_path, decls, wildcards):
         else:
             seg_public = d['public']
             seg_test = d['test']
-        public = name in wildcards or (public and seg_public)
+        public = module_path[:i + 1] in wildcards or (public and seg_public)
         test = test or seg_test
     return public, test
 
@@ -688,10 +707,8 @@ def collect(files, decls, wildcards):
             if info['chain_test'] or chain_test(exp['module_path'], decls):
                 continue
             if exp['kind'] == 'name':
-                exported_names.add(exp['value'])
-                wildcards.add(exp['value'])
-            else:
-                wildcards.add(exp['value'])
+                exported_names.add(exp['value'][-1])
+            wildcards.update(use_targets(exp['value'], exp['module_path'], decls))
     for info in files:
         for t in info['walker'].types:
             public, test = module_flags(t['module_path'], decls, wildcards)
@@ -793,7 +810,8 @@ def run(argv):
         for d in info['walker'].decls:
             first = decls.setdefault(d['key'], d)
             if first is not d:
-                first['public'] = first['public'] or d['public']
+                first['public'] = (d['public'] if first['test'] else first['public']
+                                   if d['test'] else first['public'] or d['public'])
                 first['test'] = first['test'] and d['test']
     for info in sorted(files, key=lambda item: len(item['chain'])):
         test = chain_test(info['chain'], decls)
@@ -1012,6 +1030,46 @@ def selftest():
         write('src/shown.rs', 'pub struct Same;\n')
         code, _, err = call(['src/lib.rs', 'src/hidden.rs', 'src/shown.rs'], tmp)
         expect('restricted type not exported by same name', (code, err), (0, ''))
+        write('src/lib.rs', 'mod parse;\npub use parse::parse;\n')
+        write('src/parse.rs',
+              'pub struct BadLink;\n'
+              'impl core::error::Error for BadLink {}\n'
+              'pub fn parse() {}\n')
+        code, _, err = call(['src/lib.rs', 'src/parse.rs'], tmp)
+        expect('function re-export leaves its module private', (code, err), (0, ''))
+        write('src/lib.rs', 'mod a;\nmod b;\npub use a::errors::*;\n')
+        write('src/a.rs', 'pub mod errors;\n')
+        write('src/a/errors.rs', 'pub struct Fine;\n')
+        write('src/b.rs', 'pub mod errors;\n')
+        write('src/b/errors.rs',
+              'pub struct BadLink;\n'
+              'impl core::error::Error for BadLink {}\n')
+        code, _, err = call(['src/lib.rs', 'src/a.rs', 'src/a/errors.rs',
+                             'src/b.rs', 'src/b/errors.rs'], tmp)
+        expect('glob for another module leaves b::errors private', (code, err), (0, ''))
+        write('src/lib.rs', 'mod imp;\npub use imp::errors::{self, Other};\n')
+        write('src/imp.rs', 'pub mod errors;\n')
+        write('src/imp/errors.rs',
+              'pub struct Other;\npub struct HiddenLink;\n'
+              'impl core::error::Error for HiddenLink {}\n')
+        code, _, err = call(['src/lib.rs', 'src/imp.rs', 'src/imp/errors.rs'], tmp)
+        expect('self in a group makes the module public',
+               (code, 'type HiddenLink' in err), (1, True))
+        write('src/lib.rs',
+              '#[cfg(test)]\npub mod inner;\n'
+              '#[cfg(not(test))]\nmod inner;\n')
+        write('src/inner.rs',
+              'pub struct HiddenLink;\n'
+              'impl core::error::Error for HiddenLink {}\n')
+        code, _, err = call(['src/lib.rs', 'src/inner.rs'], tmp)
+        expect('test-only pub mod does not make production module public',
+               (code, err), (0, ''))
+        write('src/lib.rs',
+              '#[cfg(test)]\npub mod inner;\n'
+              'pub mod inner;\n')
+        code, _, err = call(['src/lib.rs', 'src/inner.rs'], tmp)
+        expect('test-only and production pub mod is public and not test-only',
+               (code, 'type HiddenLink' in err), (1, True))
 
         # Exemptions: matching, stale, missing, no reason, report.
         write('src/lib.rs',
@@ -1133,6 +1191,34 @@ def selftest():
         finally:
             os.chdir(here)
         expect('nested crate private and test modules pass', (code, err.getvalue()), (0, ''))
+    # A nested crate re-exporting a module named errors does not publish the root's private errors.
+    with tempfile.TemporaryDirectory() as tmp:
+        def write(name, text):
+            path = Path(tmp, name)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+
+        write('Cargo.toml', '[workspace]\nmembers = ["crates/m"]\n')
+        write('crates/m/Cargo.toml', '[package]\nname = "m"\n')
+        write('src/lib.rs', 'mod errors;\n')
+        write('src/errors.rs',
+              'pub struct RootLink;\n'
+              'impl core::error::Error for RootLink {}\n')
+        write('crates/m/src/lib.rs', 'mod imp;\npub use imp::errors;\n')
+        write('crates/m/src/imp.rs', 'pub mod errors;\n')
+        write('crates/m/src/imp/errors.rs', 'pub struct Fine;\n')
+        out, err = io.StringIO(), io.StringIO()
+        here = os.getcwd()
+        os.chdir(tmp)
+        try:
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = run(['--manifest', 'Cargo.toml', 'src/lib.rs', 'src/errors.rs',
+                            'crates/m/src/lib.rs', 'crates/m/src/imp.rs',
+                            'crates/m/src/imp/errors.rs'])
+        finally:
+            os.chdir(here)
+        expect('nested crate module re-export leaves root errors private',
+               (code, err.getvalue()), (0, ''))
     with tempfile.TemporaryDirectory() as tmp:
         Path(tmp, 'manifest-dir').mkdir()
         out, errs = io.StringIO(), io.StringIO()
