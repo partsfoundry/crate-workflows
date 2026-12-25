@@ -51,6 +51,8 @@ BUGS:
 - A bare `Error` imported from another crate counts as `core::error::Error`.
 - A renamed `pub use ... as Alias` is not resolved.
 - A `#[path]` module file is not tied to its declaration.
+- A `pub use` path that goes through an imported module (`use crate::imp; pub use imp::*;`) is not resolved.
+- A `crate::` path is tried from every enclosing module, and a `pub use` in a private module counts as an export, so a private type can be refused.
 - `examples/` files are read as crate code.
 - `cfg_attr` conditions are not evaluated; derives and `cfg(test)` inside one are read as written.
 
@@ -1070,6 +1072,18 @@ def selftest():
         code, _, err = call(['src/lib.rs', 'src/inner.rs'], tmp)
         expect('test-only and production pub mod is public and not test-only',
                (code, 'type HiddenLink' in err), (1, True))
+        for path in ('crate::imp', 'super::imp'):
+            write('src/lib.rs', 'mod imp;\npub mod api;\n')
+            write('src/api.rs', f'pub use {path}::*;\n')
+            write('src/imp.rs',
+                  'pub struct HiddenLink;\n'
+                  'impl core::error::Error for HiddenLink {}\n')
+            code, _, err = call(['src/lib.rs', 'src/api.rs', 'src/imp.rs'], tmp)
+            expect(f'glob of {path} from a child module',
+                   (code, 'type HiddenLink' in err), (1, True))
+        write('src/lib.rs', '#[cfg(not(test))]\nmod inner;\n#[cfg(test)]\npub mod inner;\n')
+        code, _, err = call(['src/lib.rs', 'src/inner.rs'], tmp)
+        expect('test-only pub mod declared second', (code, err), (0, ''))
 
         # Exemptions: matching, stale, missing, no reason, report.
         write('src/lib.rs',
