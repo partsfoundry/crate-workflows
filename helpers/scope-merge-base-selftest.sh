@@ -24,6 +24,7 @@
 #   4. the fallback sha is used when "origin/<base-ref>" does not exist.
 #   5. an empty base-ref (no pull_request context at all) falls straight to the fallback sha.
 #   6. neither resolving (empty base-ref, no fallback): no output, exit 1.
+#   7. a tag with the short name `origin/main` on the pull request's head does not change the answer.
 
 set -e
 here="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
@@ -102,6 +103,12 @@ if out="$($under_test "" 2>/dev/null)"; then
 	fail "no base resolvable: expected a nonzero exit, got 0 with output [$out]"
 fi
 [ -z "${out:-}" ] || fail "no base resolvable: expected empty stdout, got [$out]"
+
+# 7: a tag with the short name of the base branch's tracking ref is not the base branch.
+git tag origin/main "$pr_head"
+got="$($under_test main)"
+[ "$got" = "$fork_point" ] || fail "tag named origin/main: expected fork point $fork_point, got $got"
+git tag -d origin/main >/dev/null
 
 echo "scope-merge-base: merge base tracks the current base branch tip, not a stale sha; " \
 	"empty-ref, fallback and failure paths all hold"

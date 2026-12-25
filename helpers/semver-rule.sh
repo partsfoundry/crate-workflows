@@ -34,10 +34,17 @@ rule() {
 	base="$2"
 	out="$3"
 	: >"$out"
-	if ! git diff --name-only "$base" HEAD | grep -qE '(\.rs|(^|/)Cargo\.toml)$'; then
+	names="$(mktemp)"
+	git diff -z --name-only "$base" HEAD >"$names" || {
+		rm -f "$names"
+		return 2
+	}
+	if ! grep -zqE '(\.rs|(^|/)Cargo\.toml)$' "$names"; then
+		rm -f "$names"
 		echo "semver-rule: no Rust source or manifest change; the tool does not run"
 		return 0
 	fi
+	rm -f "$names"
 	"$here/semver-run.sh" "$manifest" semver-report.txt HEAD || return 2
 	python3 "$here/semver_major.py" semver-report.txt >"$out"
 	rc=$?
@@ -155,6 +162,13 @@ selftest() {
 	printf '/// Kept.\npub fn kept() {}\npub fn doomed() {}\npub fn other() {}\n' >src/lib.rs
 	git commit -qam 'document kept'
 	expect 'a pull request adding no break passes' "$released" ran quiet
+
+	# git quotes a name that is not ASCII unless asked for the stored names; the filter reads those.
+	git checkout -q -b non_ascii "$released"
+	printf '// Not a module of the crate.\n' >'src/é.rs'
+	git add 'src/é.rs'
+	git commit -qm 'add a source file whose name is not ASCII'
+	expect 'a source file whose name is not ASCII runs the tool' "$released" ran quiet
 
 	# A pull request that removes a released function fires.
 	git checkout -q -b breaking "$released"

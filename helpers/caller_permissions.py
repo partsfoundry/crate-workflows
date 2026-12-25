@@ -17,8 +17,9 @@ finding, and so is one that names the permission nowhere.
 A job that takes the caller's token as granted names no permission, so the workflow cannot say what
 it needs: INHERITED does. A caller that grants less than that does not fail at startup; the job's
 write is refused, and most of these writes end in a warning nobody reads. The cases are the issue
-jobs of weekly.yml and mutation.yml, the job of hold.yml that reruns a hold check, and the job of
-label.yml that writes the pull request's labels and reruns a hold check.
+jobs of weekly.yml and mutation.yml, the job of hold.yml that reruns a hold check, the job of
+label.yml that writes the pull request's labels and reruns a hold check, and the job of
+stale-pull-requests.yml that labels and comments.
 
 The scaffold callers are the source a crate repository copies, so they are checked here by
 default. A crate repository can run the same command against its own `.github/workflows`.
@@ -32,7 +33,8 @@ LEVEL = {'none': 0, 'read': 1, 'write': 2}
 
 # The workflows a caller must grant enough for. A new permission a job in one of them names needs no
 # change here or anywhere else: the requirement is read from the workflow itself.
-CHECKED = ('release.yml', 'weekly.yml', 'mutation.yml', 'hold.yml', 'label.yml')
+CHECKED = ('release.yml', 'weekly.yml', 'mutation.yml', 'hold.yml', 'label.yml',
+           'stale-pull-requests.yml')
 
 # {workflow: {permission: level}}: what the jobs that name no permission need from the caller's
 # grant (helpers/workflow_shape.py, INHERITS_CALLER, lists those jobs).
@@ -40,6 +42,7 @@ INHERITED = {
     'hold.yml': {'actions': 'write'},
     'label.yml': {'actions': 'write', 'pull-requests': 'write'},
     'mutation.yml': {'issues': 'write'},
+    'stale-pull-requests.yml': {'contents': 'read', 'issues': 'write', 'pull-requests': 'write'},
     'weekly.yml': {'issues': 'write'},
 }
 
@@ -290,6 +293,24 @@ def selftest():
         expect('a label caller that omits pull-requests: write fails', len(got), 1)
         expect('the label finding names the job and the permission',
                bool(got) and "the 'label' job grants pull-requests: nothing" in got[0], True)
+
+        # The stale sweep labels and comments with the caller's inherited token.
+        stale_uses = 'partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@' + '0' * 40
+        stale_good = ('name: stale\non:\n  workflow_dispatch:\npermissions: {}\njobs:\n  stale:\n'
+                      '    permissions:\n      contents: read\n      issues: write\n'
+                      '      pull-requests: write\n    uses: ' + stale_uses + '\n')
+        stale_callers = root / 'stale-callers'
+        stale_callers.mkdir()
+        write(stale_callers, 'good.yml', stale_good)
+        write(stale_callers, 'bad.yml', stale_good.replace('      issues: write\n', ''))
+        write(wf, 'stale-pull-requests.yml', 'on:\n  workflow_call:\njobs:\n  stale:\n    runs-on: x\n')
+        stale_found = check((str(stale_callers),), wf)
+        expect('a stale caller that grants the three permissions passes',
+               [f for f in stale_found if 'good.yml' in f], [])
+        got = [f for f in stale_found if 'bad.yml' in f]
+        expect('a stale caller that omits issues: write fails', len(got), 1)
+        expect('the stale finding names the job and the permission',
+               bool(got) and "the 'stale' job grants issues: nothing" in got[0], True)
 
     print('caller_permissions selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1

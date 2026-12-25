@@ -19,13 +19,13 @@
 # (helpers/mutation_plan.py verify, which reads each run's record job). A deferred or repeat run
 # tested nothing and does not count. A release commit whose tree changed needs a full run there.
 #
-# --dispatch is the release's own act, and no other caller passes it: when this commit has no run
-# of mutation.yml at all, the gate dispatches one on main, waits a bounded time for it
-# (MUTATION_WAIT_MINUTES, default 80) and judges it as it judges a run that was already there
-# (helpers/mutation_dispatch.py). A run at another commit never counts, and a dispatch whose branch
-# does not stand at this commit is refused rather than started, because a run started there would
-# be recorded at another commit. Without --dispatch nothing is started, and a missing run is the
-# refusal it always was.
+# --dispatch is the release's own act, and no other caller passes it: when this commit has no run of
+# mutation.yml at all, the gate dispatches one on main, waits a bounded time for it
+# (MUTATION_WAIT_MINUTES, default 80) and judges it by the reading it uses on a run that was already
+# there, repeated for a green run (helpers/mutation_dispatch.py, THE JUDGMENT). A run at another
+# commit never counts, and a dispatch whose branch does not stand at this commit is refused rather
+# than started, because a run started there would be recorded at another commit. Without --dispatch
+# nothing is started, and a missing run is the refusal it always was.
 #
 # A repository of several crates runs the mutation workflow once for each, and each run names its
 # record job for its crate (helpers/mutation_plan.py, THE RECORD); <manifest-path>, the manifest of
