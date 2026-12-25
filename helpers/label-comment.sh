@@ -13,6 +13,10 @@
 # Usage: helpers/label-comment.sh <pr-number> <owner/repo> <report>
 #   <report>  the rule engine's output, one "rule: file: detail" line per match
 #
+# The report comes from the pull request, so it is quoted as an indented code block: Markdown, a
+# mention or a comment marker in it is shown and does nothing. Carriage returns are deleted, and the
+# report is cut to its first 20,000 bytes, which the paragraph after the block then says.
+#
 # Needs `gh` (GH_TOKEN) and `jq`. Never exits non-zero: a failed comment is logged and swallowed.
 # No correction of error should ever be blocked from existing because a comment API call failed.
 
@@ -31,15 +35,22 @@ if [ "${existing:-0}" != "0" ]; then
 	exit 0
 fi
 
+text="$(printf '%s\n' "$report" | tr -d '\r')"
+cut_note=""
+if [ "$(printf '%s' "$text" | wc -c)" -gt 20000 ]; then
+	cut_note="The report was cut at 20,000 bytes; the logs of the jobs \`dependency\` and \`semver\` hold the rest. "
+fi
+quoted="$(printf '%s' "$text" | head -c 20000 | sed 's/^/    /')"
+
 body_file="$(mktemp)"
 trap 'rm -f "$body_file"' EXIT
 
 cat >"$body_file" <<BODY
 \`needs-architect\` was added because this diff matched a rule in \`.crate-workflows/helpers/architect-label-rules.py\`. The findings:
 
-$(printf '%s\n' "$report" | sed 's/^/- /')
+$quoted
 
-The two rules this repository keeps are a dependency new to the crate's graph, and a major break \`cargo-semver-checks\` reports against the previous release that this pull request introduces (a break already on the base branch does not count). What each finding means is in that file's docstring. A ruling is recorded with \`script/record-ruling $pr_number --text '<the ruling>'\`, which swaps the label for \`architect-ruled\`; removing \`needs-architect\` by hand does not stick, because the labeler re-fires on the next push while a rule still fires. "False positive, nothing like that moved" is a ruling like any other.
+${cut_note}The two rules this repository keeps are a dependency new to the crate's graph (a package the base takes from another source is new too, and a manifest that says something the rule does not read is a finding), and a major break \`cargo-semver-checks\` reports against the previous release that this pull request introduces (a break already on the base branch does not count). What each finding means is in that file's docstring. A ruling is recorded with \`script/record-ruling $pr_number --text '<the ruling>'\`, which swaps the label for \`architect-ruled\`; removing \`needs-architect\` by hand does not stick, because the labeler re-fires on the next push while a rule still fires. "False positive, nothing like that moved" is a ruling like any other.
 
 <!-- $marker -->
 BODY

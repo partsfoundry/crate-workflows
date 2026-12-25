@@ -125,7 +125,11 @@ creates the environment, so the first green reading includes it. Nothing else mo
 asks crates.io and reports a disagreement as a question, and a person settles it.
 
 A crate row for a partsfoundry repository adds the package name to `helpers/own-crates.txt` in the
-same change. The selftest of `helpers/architect-label-rules.py` fails while the name is missing.
+same change. The change that moves the row to `published-crate` adds `published` after the name, so
+that a requirement on the new release is not held. Its author first reads the package's owners on
+crates.io (`https://crates.io/api/v1/crates/<package>/owners`) and marks it only when they are those
+in `helpers/crates-io-owners.txt`. The selftest of `helpers/architect-label-rules.py` fails while the
+name or the mark is missing; it does not ask crates.io.
 
 `script/settings-census` lists each organization's repositories that are not archived and fails for
 every public one the table lacks. It never names a private repository, because this file is public; it
