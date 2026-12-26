@@ -103,6 +103,16 @@
   carry; widening the release App's token to carry it is a credential change, not a clean addition.
   Run `script/apply-settings` after the first publish until a later change carries the homepage
   into the release run.
+- A repository adopts the shared-copy sync on the first template bump after its base pin reaches
+  the release that carries the arm workflow's `sync` job. The previous pin's arm workflow judges
+  that bump before the sync can run, so the bump itself moves only the callers.
+- The first canary adoption after the shared copies land may need a person to merge it. The
+  canary's previous pin does not know the shared copies, so its arm workflow judges the adoption
+  without them.
+- `weekly / shared copies` warns and never fails until a later pull request makes it fail and adds
+  it to `weekly-issue.needs`. That change is recorded on the cleanup issue.
+- `CONTRIBUTING.md` sections that `shared-copies.toml` does not list, and `SECURITY.md`, are
+  repository-owned and never synced.
 
 ## The template's own settings
 

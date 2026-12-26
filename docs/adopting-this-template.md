@@ -93,6 +93,11 @@ scaffold with:
 python3 helpers/scaffold_fill.py --name example_thing --pins <SHA> --tag v<N> .
 ```
 
+The release also carries the shared copies that `shared-copies.toml` lists. The canary adoption
+and a template bump run `sync`; the weekly `shared copies` job runs `check`. A copy this
+repository must keep different goes in `.github/shared-copy-exceptions` as `<key> # <reason>`.
+`scaffold/README.md` lists the copies and the repository-owned files.
+
 After the copy, make three edits. `CODEOWNERS` names `@example/crate-maintainers`. `deny.toml`
 sets `github = ["example"]`. `README.md` comes from `scaffold/README-crate.md`, with `partsfoundry`
 replaced by `example` and every placeholder filled. [The scaffold](../scaffold/README.md) describes
