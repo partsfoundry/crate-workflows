@@ -30,9 +30,8 @@ A crate moved by nife's
 [`script/crate-move`](https://github.com/nifeos/nife/blob/main/script/crate-move) arrives with the
 fuzz targets that link only the crate and its own dependencies, staged under `fuzz/`. When it has
 such a target and no `unsafe` code, its `fuzz.yml` caller sets `public-crash-inputs: true`. The
-script stages the seeds in `fuzz/corpus/<target>/`, which the scaffold's `.gitignore` ignores
-(nifeos/nife#5366). Move them to `fuzz/seeds/<target>/`, change each path that names them in the
-crate's tests and under `fuzz/` to match, and commit, or the weekly run starts with no seeds.
+script stages the seeds in `fuzz/seeds/<target>/`, and the weekly run starts each target from those
+seeds beside `fuzz/corpus/<target>/`.
 
 A crate that is refused is fuzzed only by hand (`cargo +nightly fuzz run <target>`); keep its
 inputs private.

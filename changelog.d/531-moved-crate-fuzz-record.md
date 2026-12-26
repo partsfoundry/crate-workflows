@@ -1,3 +1,3 @@
 - `docs/weekly-fuzz-run.md` says what fuzz targets and opt-in a crate moved by nife's
-  `script/crate-move` arrives with, and that its seeds are committed in `fuzz/seeds/<target>/`
-  by hand (#531).
+  `script/crate-move` arrives with. The script stages the crate's seeds in
+  `fuzz/seeds/<target>/` (#531, #544).
