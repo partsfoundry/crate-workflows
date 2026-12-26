@@ -1,8 +1,9 @@
 # Contributing
 
 Issues first: the bug report and feature request forms are the front door, and blank issues are
-off so a report lands in a shape somebody can act on. Changes go through pull requests; the
-shared workflows are the gate, and a red job names its own fix.
+off so a report lands in a shape somebody can act on. Changes go through pull requests; the shared
+workflows in [partsfoundry/crate-workflows](https://github.com/partsfoundry/crate-workflows) are the
+gate, and a red job names its own fix.
 
 ## Who contributes
 
@@ -29,6 +30,18 @@ leaves a commit with none of them set untouched; a merge commit is exempt. The `
 request names another lane owner than the worktree's `lane.owner`; they allow where `lane.owner` is
 unset, as in a contributor's checkout. The hooks run only in your local checkout, and no pull
 request check depends on them.
+
+## Running the checks locally
+
+Before you open a pull request, run these from the repository's root:
+
+    cargo fmt --all -- --check
+    cargo clippy --all-targets -- -D warnings
+    cargo test
+
+The README says which toolchain the crate needs, and how to run its proofs if it has any. The pull
+request runs these checks again, and more: every feature, each bare-metal target the crate names,
+and the documentation, spelling and dependency checks.
 
 ## What the gates will ask of a change
 
