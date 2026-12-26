@@ -1,0 +1,1 @@
+- The architect labeler holds a pull request that deletes `.github/repository-settings.toml`, adds a first file that does not match its table row, changes the profile other than `unpublished-crate` to `published-crate`, or adds an `actions_allowed` pattern (#534).
