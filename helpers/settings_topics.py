@@ -48,6 +48,29 @@ def differences(settings, repo, live):
             'a crate\'s own topics belong in `extra_topics`']
 
 
+def list_findings(topics, shared, where):
+    """Every refused topic list for one repository, with `where` naming its source.
+
+    The name `list_findings` is provisional until calef's naming pass. The checks are a non-list,
+    a malformed topic, a repeat of a shared topic, a duplicate in the list, and a list that takes
+    the repository over GitHub's limit of 20 together with `shared`.
+    """
+    if not isinstance(topics, list):
+        return [f'{where} is not a list']
+    out = []
+    for t in topics:
+        if not isinstance(t, str) or not TOPIC.fullmatch(t):
+            out.append(f'{where} holds {t!r}, which GitHub refuses as a topic')
+        elif t in shared:
+            out.append(f'{where} repeats the shared topic {t!r}')
+    strings = [t for t in topics if isinstance(t, str)]
+    if len(set(strings)) != len(strings):
+        out.append(f'{where} lists a topic twice')
+    if len(set(shared) | set(strings)) > GITHUB_LIMIT:
+        out.append(f'{where} makes more than {GITHUB_LIMIT} topics')
+    return out
+
+
 def file_findings(settings):
     """Every refused entry in the settings file: a malformed topic, a repeat of a shared topic, or
     a list over GitHub's limit of 20."""
@@ -56,21 +79,13 @@ def file_findings(settings):
     for name, topics in (settings.get('extra_topics') or {}).items():
         if name.startswith('_'):
             continue
+        where = f'extra_topics.{name}'
         if not isinstance(topics, list):
-            out.append(f'extra_topics.{name} is not a list')
+            out.extend(list_findings(topics, shared, where))
             continue
         if name != name.split('/')[-1]:
-            out.append(f'extra_topics.{name} names an owner; the key is the repository name alone')
-        for t in topics:
-            if not isinstance(t, str) or not TOPIC.fullmatch(t):
-                out.append(f'extra_topics.{name} holds {t!r}, which GitHub refuses as a topic')
-            elif t in shared:
-                out.append(f'extra_topics.{name} repeats the shared topic {t!r}')
-        strings = [t for t in topics if isinstance(t, str)]
-        if len(set(strings)) != len(strings):
-            out.append(f'extra_topics.{name} lists a topic twice')
-        if len(set(shared) | set(strings)) > GITHUB_LIMIT:
-            out.append(f'extra_topics.{name} makes more than {GITHUB_LIMIT} topics')
+            out.append(f'{where} names an owner; the key is the repository name alone')
+        out.extend(list_findings(topics, shared, where))
     return out
 
 
@@ -102,6 +117,27 @@ def selftest():
     expect('over the limit',
            len(file_findings(s | {'extra_topics': {'own': [f't{i}' for i in range(19)]}})), 1)
     expect('the real settings file', file_findings(json.loads(SETTINGS.read_text())), [])
+
+    shared = ['rust', 'kani']
+    expect('list_findings accepts a good list', list_findings(['usb'], shared, 'topics'), [])
+    expect('list_findings refuses a non-list', list_findings('usb', shared, 'topics'),
+           ['topics is not a list'])
+    expect('list_findings refuses a malformed topic', list_findings(['Bad Topic'], shared, 'topics'),
+           ["topics holds 'Bad Topic', which GitHub refuses as a topic"])
+    expect('list_findings refuses a repeat of a shared topic', list_findings(['rust'], shared, 'topics'),
+           ['topics repeats the shared topic \'rust\''])
+    expect('list_findings refuses a duplicate', list_findings(['usb', 'usb'], shared, 'topics'),
+           ['topics lists a topic twice'])
+    expect('list_findings refuses a list over the limit',
+           list_findings([f't{i}' for i in range(19)], shared, 'topics'),
+           ['topics makes more than 20 topics'])
+    expect('a non-list entry reports only itself',
+           file_findings(s | {'extra_topics': {'owner/own': 'usb'}}),
+           ['extra_topics.owner/own is not a list'])
+    expect('the owner-key finding comes before the list findings',
+           file_findings(s | {'extra_topics': {'o/own': ['Bad Topic']}}),
+           ['extra_topics.o/own names an owner; the key is the repository name alone',
+            "extra_topics.o/own holds 'Bad Topic', which GitHub refuses as a topic"])
     print('settings_topics selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
