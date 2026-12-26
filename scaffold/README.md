@@ -34,6 +34,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .github/dependabot.yml | cargo and github-actions ecosystems, both weekly; each waits 7 days after a third-party release, and security updates and our own workflows do not wait |
 | .github/pull_request_template.md | the `## Blocked on` prompt a draft needs, what changed and why, then the EXAMPLES and BUGS checks |
 | .github/ISSUE_TEMPLATE/ | bug report, escaped defect, feature request and work forms, blank issues off |
+| .github/shared-copy-exceptions | optional; a shared copy this repository keeps different, one line `<key> # <reason>` |
 | `CODEOWNERS` | the crate-maintainers team owns every path |
 | caller `weekly.yml` | forwards the `SETTINGS_TOKEN` secret to the template's weekly workflow, and grants `issues: write` for the weekly and compared-crates issues |
 | `CONTRIBUTING.md` | that outside contributions are welcome, how they are reviewed, and that any tools may be used |
@@ -48,6 +49,26 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .githooks/pre-commit, pre-merge-commit, pre-push | each runs `lane-owner` |
 | docs/stranger-test.md | the stranger cadence record; starts at `Last run: none`, which the release gate refuses |
 | docs/compared-crates.toml | not copied: a crate whose README gains a `## How it differs from` section adds it, listing each crate compared at the version read and the date (`helpers/compared_crates.py` states the format). The section links the file as `https://github.com/<org>/<repo>/blob/main/docs/compared-crates.toml`, because a relative link is dead on docs.rs and crates.io; the link is live once the file is on `main`. A README that splits under the prose cap moves the section to a page of its own and names that page at the top of the file, `comparison-section-file = "docs/how-it-differs.md"`; the check then reads the page instead of the README, and a page it cannot find fails naming the page and the key |
+
+`shared-copies.toml` in the template lists the files and page parts a release carries. The
+whole files are `.githooks/commit-msg`, `.githooks/lane-owner`, `.githooks/pre-commit`,
+`.githooks/pre-merge-commit`, `.githooks/pre-push`, `.github/ISSUE_TEMPLATE/bug_report.yml`,
+`.github/ISSUE_TEMPLATE/config.yml`, `.github/ISSUE_TEMPLATE/escaped-defect.yml`,
+`.github/ISSUE_TEMPLATE/feature_request.yml`, `.github/ISSUE_TEMPLATE/work.yml`,
+`.github/dependabot.yml`, `.github/pull_request_template.md` and `rustfmt.toml`. On
+`docs/stranger-test.md` only the text before `Last run:` is shared, and in `CONTRIBUTING.md` only
+the `## Git hooks` section is shared. Only the canary adoption runs `sync` today, and the weekly
+`shared copies` job runs `check`; a Dependabot template bump moves only the callers until the
+template's arm workflow syncs the shared copies too. To bring a repository's copies to the release
+it pins by hand, run
+`python3 helpers/shared_copies.py sync --repo <crate> --template <template checkout at the pinned release>`.
+A repository that must keep a shared copy different
+lists it in `.github/shared-copy-exceptions` as `<key> # <reason>`, where `<key>` is the path or
+`<path>:<heading>`. The repository owns `README-crate.md`, `CHANGELOG.md`, `CODEOWNERS`,
+`deny.toml`, `_typos.toml`, `SECURITY.md`, `.gitignore`, `.github/accepted-words`,
+`.github/coverage-exemptions`, `.github/mutants-exempts`, `.github/shared-copy-exceptions`, all
+`caller-workflows/`, and `## What the gates will ask of a change` in `CONTRIBUTING.md`. It keeps
+`.gitignore` and the gates section because a crate states its own ignore rules and its own license.
 
 The pull request template's `## Blocked on` heading is where a draft says what it waits for. The
 body needs a line that begins `Blocked on:` with words after the colon, or `Blocked on: nothing`

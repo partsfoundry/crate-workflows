@@ -19,7 +19,9 @@ mutation run finishes.
 
 `.github/workflows/canary-adopt.yml` opens that pull request when a release is published (or on a
 dispatch naming a tag). It copies the release's `scaffold/caller-workflows` into the canary with
-the pin filled in, on the branch `adopt-<tag>`, and a re-run updates the same pull request. A
+the pin filled in, on the branch `adopt-<tag>`, and a re-run updates the same pull request. The
+adoption pull request also moves the shared copies named by the release's `shared-copies.toml` and
+lists each kept exception in its body. A
 scheduled run every 30 minutes re-cuts a pull request that has fallen behind the canary's main, so a
 re-cut arrives within the cron interval rather than immediately. It runs only from `main` or a
 `v<N>` release, and adopts only a `v<N>` release whose commit is on `main`; it refuses any other
