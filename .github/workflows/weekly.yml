@@ -87,14 +87,16 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 5
-    if: github.repository != job.workflow_repository
     steps:
       - name: clock
+        if: github.repository != job.workflow_repository
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - if: github.repository != job.workflow_repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - if: github.repository != job.workflow_repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -104,6 +106,7 @@ jobs:
       # failed by the weekly run. A later release turns each finding into a red job and adds this
       # job to weekly-issue.needs.
       - name: check the shared copies
+        if: github.repository != job.workflow_repository
         run: |
           set -e
           status=0
@@ -114,7 +117,7 @@ jobs:
             exit "$status"
           fi
       - name: budget
-        if: always()
+        if: always() && github.repository != job.workflow_repository
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
   # nife's toolchain-drift, minus the nightly pin: the crate builds on stable, so drift is "the
