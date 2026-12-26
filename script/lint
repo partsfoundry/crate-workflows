@@ -912,6 +912,10 @@ echo "==> changelog sections (Unreleased and the newest two releases)"
 "$py" helpers/changelog_sections.py CHANGELOG.md
 echo "ok"
 
+echo "==> changelog fragments (one entry each)"
+"$py" helpers/changelog_fragments.py text changelog.d >/dev/null
+echo "ok"
+
 echo "==> actionlint (the workflow YAML's own linter)"
 # Required, like typos: without it the workflow YAML would be unchecked until CI. The pins live in
 # helpers/install_actionlint.sh and helpers/install_shellcheck.sh, which the selftest workflow also
