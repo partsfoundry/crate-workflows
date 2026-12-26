@@ -206,11 +206,14 @@ organization edits three files after copying. `CODEOWNERS` names its own `@<org>
 [scaffold/README-crate.md](scaffold/README-crate.md) with its organization in place of
 `partsfoundry`. The badge gate refuses a badge that points at another repository.
 
-The release moves the shared copies that `shared-copies.toml` lists. The whole files, the part of
-`docs/stranger-test.md` before `Last run:`, and the listed `CONTRIBUTING.md` sections are synced
-by the canary adoption and a template bump, and the weekly `shared copies` job checks them. A copy
-a repository must keep different goes in `.github/shared-copy-exceptions` as `<key> # <reason>`.
-`scaffold/README.md` lists the shared and repository-owned files and sections.
+The release carries the shared copies that `shared-copies.toml` lists: the whole files, the part
+of `docs/stranger-test.md` before `Last run:`, and the listed `CONTRIBUTING.md` sections. Only
+the canary adoption runs `sync` today, and the weekly `shared copies` job runs `check`; a
+Dependabot template bump moves only the callers until #583 lands. To bring a repository's copies
+to the release it pins by hand, run
+`python3 helpers/shared_copies.py sync --repo <crate> --template <template checkout at the pinned release>`.
+A copy a repository must keep different goes in `.github/shared-copy-exceptions` as
+`<key> # <reason>`. `scaffold/README.md` lists the shared and repository-owned files and sections.
 
 A job takes its default from `helpers/job_budget.py`, which is 20 minutes for a job the table does
 not name. A job measured above its default takes one line with its reason in

@@ -824,7 +824,9 @@ run = copy.get("run", "")
 assert "[ -f template/shared-copies.toml ]" in run, "the copy step does not guard the shared-copy sync on the release's manifest"
 assert "tools/helpers/shared_copies.py sync --repo canary --template template" in run, "the copy step does not run the shared-copy sync through tools/helpers"
 assert '--notes "$RUNNER_TEMP/adopt-shared-notes"' in run, "the copy step does not record the shared-copy notes"
-assert run.find("shared_copies.py sync") < run.find("git -C canary diff --quiet"), "the shared-copy sync runs after the change gate"
+assert "[ -z \"$(git -C canary status --porcelain)\" ]" in run, "the change gate ignores untracked shared copies"
+assert "none changed" in run, "the shared-copy notes are left blank when nothing changed"
+assert run.find("shared_copies.py sync") < run.find("git -C canary status --porcelain"), "the shared-copy sync runs after the change gate"
 assert "template/helpers/" not in run, "the copy step runs code from the release after the writing token is minted"
 assert "$TAG declares no shared copies" in run, "the copy step does not note an older release without shared copies"
 open_step = next(step for step in steps if step.get("name") == "open or update the pull request")

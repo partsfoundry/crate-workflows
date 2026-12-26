@@ -1,9 +1,10 @@
 # The canary's release ritual, opened by machine: after each template release, one pull request on
 # partsfoundry/crate-workflows-test moves every caller to the release's commit, copied from that
 # release's scaffold/caller-workflows with the pin filled in, so the canary runs exactly what a
-# crate would adopt. The inputs the canary sets itself carry over (helpers/adopt_callers.py). Nothing
-# here merges: once the canary calls arm.yml, that arms the pull request, and the twelve required
-# checks gate the merge.
+# crate would adopt. The inputs the canary sets itself carry over (helpers/adopt_callers.py).
+# `arm.yml` arms an adoption whose changed files are within the canary's bot paths, and the twelve
+# required checks gate the merge; until #583 lands, a person merges each adoption that changes a
+# shared copy.
 #
 # The rule: this workflow runs only from main or a v<N> release, at a commit on main; it adopts only
 # a release tag v<N> whose commit is on main; and it mints the token that can write only after both
@@ -67,7 +68,8 @@ jobs:
           esac
       # A pull request opened with github.token triggers no workflows, and github.token cannot
       # write to another repository at all. The nife-smelter app's token does both; it needs
-      # workflows write on the canary because every changed file is under .github/workflows.
+      # workflows write on the canary because the adoption changes workflow files under
+      # .github/workflows: the callers, and the shared copies that live there.
       # There is no fallback: a missing secret is a red job that names what to create.
       - name: the app credentials exist
         run: |
@@ -188,9 +190,11 @@ jobs:
           if [ -f template/shared-copies.toml ]; then
             python3 tools/helpers/shared_copies.py sync --repo canary --template template \
               --notes "$RUNNER_TEMP/adopt-shared-notes"
-            cat "$RUNNER_TEMP/adopt-shared-notes" >> "$notes"
+            if [ ! -s "$RUNNER_TEMP/adopt-shared-notes" ]; then
+              echo "none changed" > "$RUNNER_TEMP/adopt-shared-notes"
+            fi
+            cat "$RUNNER_TEMP/adopt-shared-notes"
           else
-            echo "$TAG declares no shared copies" >> "$notes"
             echo "$TAG declares no shared copies" > "$RUNNER_TEMP/adopt-shared-notes"
           fi
           cat "$notes"
@@ -198,7 +202,7 @@ jobs:
           # cannot have its pins on the canary's main, so a re-cut always differs and a scheduled
           # run cannot be skipped by it. It is wrong for a branch whose content has merged, which
           # means this run has nothing to push; a scheduler is never pointed at such a branch.
-          if git -C canary diff --quiet; then
+          if [ -z "$(git -C canary status --porcelain)" ]; then
             echo "changed=false" >> "$GITHUB_OUTPUT"
             echo "$CANARY's callers already match $TAG ($SHA); nothing to open."
           else
