@@ -3,7 +3,7 @@
 #
 # helpers/label-comment.sh: post label.yml's one finding comment, marker-guarded so a pull request
 # gets it once, ever. Ported from nife's helpers/architect-label-comment.sh, with the crate
-# repository's two rules in place of nife's five and the drain references dropped (a crate
+# repository's three rules in place of nife's five and the drain references dropped (a crate
 # repository has no merge drain; the hold check itself keeps the label live).
 #
 # Out of the workflow file for the reason its nife original records: a YAML block literal breaks on
@@ -50,7 +50,7 @@ cat >"$body_file" <<BODY
 
 $quoted
 
-${cut_note}The two rules this repository keeps are a dependency new to the crate's graph (a package the base takes from another source is new too, and a manifest that says something the rule does not read is a finding), and a major break \`cargo-semver-checks\` reports against the previous release that this pull request introduces (a break already on the base branch does not count). What each finding means is in that file's docstring. A ruling is recorded with \`script/record-ruling $pr_number --text '<the ruling>'\`, which swaps the label for \`architect-ruled\`; removing \`needs-architect\` by hand does not stick, because the labeler re-fires on the next push while a rule still fires. "False positive, nothing like that moved" is a ruling like any other.
+${cut_note}The three rules this repository keeps are a dependency new to the crate's graph (a package the base takes from another source is new too, and a manifest that says something the rule does not read is a finding), and a major break \`cargo-semver-checks\` reports against the previous release that this pull request introduces (a break already on the base branch does not count), and a change to \`.github/repository-settings.toml\` that deletes the file, adds a first file that does not match its table row, changes the profile other than \`unpublished-crate\` to \`published-crate\`, or adds an \`actions_allowed\` pattern. What each finding means is in that file's docstring. A ruling is recorded with \`script/record-ruling $pr_number --text '<the ruling>'\`, which swaps the label for \`architect-ruled\`; removing \`needs-architect\` by hand does not stick, because the labeler re-fires on the next push while a rule still fires. "False positive, nothing like that moved" is a ruling like any other.
 
 <!-- $marker -->
 BODY

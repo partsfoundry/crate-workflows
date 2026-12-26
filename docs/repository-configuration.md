@@ -11,8 +11,11 @@ callers pin, and the exact repositories elsewhere that count as ours. The `app` 
 trusted release Apps. `helpers/organization.py` (provisional name) reads both at run time, so a
 second organization changes the settings values and no helper.
 
-The architect rules a crate repository keeps: a dependency new to the crate's graph, and a
-breaking change cargo-semver-checks reports against the previous release tag. The semver rule holds
+A crate repository keeps three architect rules. The first is a dependency new to the crate's graph.
+The second is a breaking change cargo-semver-checks reports against the previous release tag. The
+third is a change to its `.github/repository-settings.toml` that deletes the file, adds a first file
+that does not match its table row, changes the profile, or adds an `actions_allowed` pattern. A
+profile change from `unpublished-crate` to `published-crate` is allowed. The semver rule holds
 only a break the pull request introduces. It checks the merge base against the same tag; a break
 already on the base branch had its own pull request and ruling, so the rule does not hold a later
 one. A diff that touches no `.rs` file (build scripts included) and no `Cargo.toml` does not run

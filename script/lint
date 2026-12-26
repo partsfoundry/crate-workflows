@@ -207,10 +207,10 @@ with tempfile.TemporaryDirectory() as scratch:
     assert len(cut) == 1, 'the comment does not say that the report was cut'
     for line in lines[1:cut[0]]:
         assert not line or line.startswith('    '), f'a report line is not quoted as code: {line!r}'
-    assert 'The two rules' in lines[cut[0]], 'the line that says the cut does not go on with the two rules'
+    assert 'The three rules' in lines[cut[0]], 'the line that says the cut does not go on with the three rules'
     lines = body('dependency: Cargo.toml: log 0.4').decode().split('\n')
     after = [line for line in lines[1:] if line and not line.startswith('    ')]
-    assert after and after[0].startswith('The two rules'), 'the paragraph after a short report is wrong'
+    assert after and after[0].startswith('The three rules'), 'the paragraph after a short report is wrong'
 PY
 echo "ok"
 
