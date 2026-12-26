@@ -53,8 +53,8 @@ the release as latest, with the `## Unreleased` entries of `CHANGELOG.md` as not
 commit since the newest tag it does nothing.
 
 The owner of this repository dispatches `release-weekly.yml` on `main`, with no inputs, when an
-open issue in another repository waits for a change that has merged here and no release holds. The
-owner needs no approval
+open issue in another repository waits for a change that has merged here and that no release holds.
+The owner needs no approval
 ([ruling](https://github.com/partsfoundry/crate-workflows/issues/550#issuecomment-8084277191)).
 The Sunday run and the workflow's own checks stay, and one release serves every issue that waits
 at that moment. Publishing a crate on crates.io is not covered.
@@ -67,8 +67,9 @@ Before the dispatch, the owner checks that a green commit holds the change and t
 release's canary pull request is not red, and fixes a red canary first. The caller census for a
 new or stricter refusing check stays required ([docs/release-path.md](docs/release-path.md)).
 After it, the owner checks the release, the canary and the changelog pull request, and says on
-each waiting issue which release holds its change. Only the repositories whose issues waited move
-to the release at once, each by its own owner; the others take it with their weekly Dependabot
+each waiting issue which release holds its change. Once the canary has adopted the release
+([docs/testing-a-release.md](docs/testing-a-release.md)), only the repositories whose issues waited
+move to it at once, each by its own owner; the others take it with their weekly Dependabot
 run.
 
 ## The release path
