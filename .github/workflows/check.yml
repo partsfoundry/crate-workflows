@@ -308,7 +308,7 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-llvm-cov
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal --component llvm-tools
@@ -586,7 +586,7 @@ jobs:
       # exact version, which checks the release archive against the checksum its manifest holds at
       # the pinned action commit; a bump is a new version here and a new action pin together.
       # helpers/typos_gate.sh refuses a crate without its own _typos.toml or with another locale.
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: typos@1.51.1
       - name: typos (en-us spelling over the tree)
@@ -675,7 +675,7 @@ jobs:
           python3 .crate-workflows/helpers/caller_permissions.py --workflow release.yml \
             --workflows-dir .crate-workflows/.github/workflows \
             --callers .github/workflows
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-deny@0.20.2
       # nife's policy without its exceptions: no rayon skip, no advisory ignore, no vendored tree.
@@ -805,7 +805,7 @@ jobs:
       - if: steps.exemption.outputs.exempt != 'true'
         run: rustup toolchain install "$TOOLCHAIN" --profile minimal
       - if: steps.exemption.outputs.exempt != 'true'
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-mutants@27.1.0
       # A pull request's checkout with one parent cannot say what changed, and fails rather than
@@ -876,11 +876,11 @@ jobs:
           base="$(.crate-workflows/helpers/mutation-diff-base.sh "$GITHUB_EVENT_NAME" "$BASE_SHA" "$HEAD_SHA")"
           echo "rev=$base" >>"$GITHUB_OUTPUT"
       - run: rustup toolchain install "$TOOLCHAIN" --profile minimal
-      - uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+      - uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-mutants@27.1.0
       - if: inputs.mutation-diff-test-tool == 'nextest'
-        uses: taiki-e/install-action@6b1983e84476c97f6b18dcdbcd440e2c7b9cb579 # v2.91.0
+        uses: taiki-e/install-action@17db32337b3715288dea8304bf85edea507ed2df # v2.91.4
         with:
           tool: cargo-nextest@0.9.152
       # Debug information is off (CARGO_PROFILE_*_DEBUG), as in mutation.yml: nothing reads it here,
