@@ -1,6 +1,7 @@
 # The reusable weekly workflow: drift, MSRV, semver, Miri, the checks that need no pull request
-# (settings drift, crates.io badges, stranger cadence), and whether a crate the README compares with
-# has released since it was read (compared crates). The full mutation run is mutation.yml's.
+# (settings drift, crates.io badges, stranger cadence, shared copies), and whether a crate the
+# README compares with has released since it was read (compared crates). The full mutation run is
+# mutation.yml's.
 
 # The caller's thin workflow carries the schedule (a weekly cron and workflow_dispatch); everything
 # here runs the same on a dispatch, so a person can trigger a pass at any time.
@@ -76,6 +77,42 @@ jobs:
         env:
           JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
           GH_TOKEN: ${{ github.token }}
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
+  shared-copies:
+    name: shared copies
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    if: github.repository != job.workflow_repository
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      # This release warns only: a repository that has not adopted the shared copies yet is not
+      # failed by the weekly run. A later release turns each finding into a red job and adds this
+      # job to weekly-issue.needs.
+      - name: check the shared copies
+        run: |
+          set -e
+          status=0
+          findings="$(python3 .crate-workflows/helpers/shared_copies.py check --repo "$GITHUB_WORKSPACE" --template .crate-workflows)" || status=$?
+          if [ "$status" -eq 1 ]; then
+            printf '%s\n' "$findings" | sed '/^$/d; s/^/::warning::/'
+          elif [ "$status" -ne 0 ]; then
+            exit "$status"
+          fi
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

@@ -1,0 +1,26 @@
+# Whole files copied from scaffold/ that a repository is not meant to change. Paths are relative
+# to the crate repository root; the template source is scaffold/<path>.
+files = [
+  ".githooks/commit-msg",
+  ".githooks/lane-owner",
+  ".githooks/pre-commit",
+  ".githooks/pre-merge-commit",
+  ".githooks/pre-push",
+  ".github/ISSUE_TEMPLATE/bug_report.yml",
+  ".github/ISSUE_TEMPLATE/config.yml",
+  ".github/ISSUE_TEMPLATE/escaped-defect.yml",
+  ".github/ISSUE_TEMPLATE/feature_request.yml",
+  ".github/ISSUE_TEMPLATE/work.yml",
+  ".github/dependabot.yml",
+  ".github/pull_request_template.md",
+  "rustfmt.toml",
+]
+
+# Pages where only a part is shared and the rest is the repository's own.
+[parts."docs/stranger-test.md"]
+before = "^Last run:"
+
+[parts."CONTRIBUTING.md"]
+sections = [
+  "## Git hooks",
+]

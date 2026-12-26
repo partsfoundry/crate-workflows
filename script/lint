@@ -225,7 +225,7 @@ echo "==> python selftests"
 # gap in this list rather than an invisible gap in a grep.
 for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names error_names british_spelling stranger_reports service_model contract_names question_shape ordinals organization standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
 	base_token_head_check clippy_record issue_forms memory_fence organization_rename workflow_checkout_retry workflow_parses observed_failing counted_claims stdlib_imports cache_save_scope \
-	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies own_dependency_owners existing_tag newest_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage settings_labels repository_settings scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on selftest_jobs; do
+	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies own_dependency_owners existing_tag newest_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage settings_labels repository_settings scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on selftest_jobs shared_copies; do
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest
@@ -583,6 +583,48 @@ for f in scaffold/_typos.toml sample/_typos.toml _typos.toml; do
 done
 echo "ok"
 
+echo "==> the shared-copies manifest"
+# helpers/shared_copies.py --selftest above proves the helper over temporary trees. This holds the
+# shipped manifest to scaffold/: every whole file and page exists, no path is in both lists, and
+# every section heading is in its template page.
+"$py" - <<'PY' || fail "shared-copies.toml: the manifest and scaffold disagree"
+import re
+import tomllib
+from pathlib import Path
+
+manifest = tomllib.loads(Path('shared-copies.toml').read_text(encoding='utf-8'))
+unknown = sorted(set(manifest) - {'files', 'parts'})
+assert not unknown, f'unknown manifest keys: {unknown}'
+files = manifest.get('files', [])
+parts = manifest.get('parts', {})
+assert isinstance(files, list) and all(isinstance(item, str) for item in files), \
+    'files must be a list of paths'
+assert isinstance(parts, dict), 'parts must be a table'
+assert len(files) == len(set(files)), 'a file is listed twice in files'
+for path in files:
+    assert path not in parts, f'{path} is in both files and parts'
+    assert (Path('scaffold') / path).is_file(), f'scaffold/{path} is missing'
+for path, spec in parts.items():
+    assert path not in files, f'{path} is in both files and parts'
+    page = Path('scaffold') / path
+    assert page.is_file(), f'scaffold/{path} is missing'
+    assert isinstance(spec, dict), f'parts.{path!r} must be a table'
+    unknown_part = sorted(set(spec) - {'before', 'sections'})
+    assert not unknown_part, f'parts.{path!r} has unknown keys: {unknown_part}'
+    if 'before' in spec:
+        before = spec['before']
+        assert isinstance(before, str) and before, f'parts.{path!r}.before must be a regex'
+        text = page.read_text(encoding='utf-8')
+        assert re.search(before, text, re.M), f'scaffold/{path} has no line matching {before}'
+    if 'sections' in spec:
+        sections = spec['sections']
+        assert isinstance(sections, list) and sections, f'parts.{path!r}.sections must be a list'
+        lines = page.read_text(encoding='utf-8').splitlines()
+        for heading in sections:
+            assert heading in lines, f'scaffold/{path} has no heading {heading!r}'
+PY
+echo "ok"
+
 echo "==> the scaffold stands alone"
 # Everything under scaffold/ is copied into a crate repository, which carries no vocabulary from
 # another tree (helpers/scaffold_alone.sh).
@@ -777,6 +819,17 @@ assert template.get("ref") == "${{ steps.release.outputs.sha }}", template
 for i, given in checkouts:
     if i < writer:
         assert given.get("persist-credentials") is False, given
+copy = next(step for step in steps if step.get("id") == "copy")
+run = copy.get("run", "")
+assert "[ -f template/shared-copies.toml ]" in run, "the copy step does not guard the shared-copy sync on the release's manifest"
+assert "tools/helpers/shared_copies.py sync --repo canary --template template" in run, "the copy step does not run the shared-copy sync through tools/helpers"
+assert '--notes "$RUNNER_TEMP/adopt-shared-notes"' in run, "the copy step does not record the shared-copy notes"
+assert run.find("shared_copies.py sync") < run.find("git -C canary diff --quiet"), "the shared-copy sync runs after the change gate"
+assert "template/helpers/" not in run, "the copy step runs code from the release after the writing token is minted"
+assert "$TAG declares no shared copies" in run, "the copy step does not note an older release without shared copies"
+open_step = next(step for step in steps if step.get("name") == "open or update the pull request")
+assert "git add -A" in open_step.get("run", ""), "the adoption pull request commits only .github/workflows"
+assert "adopt-shared-notes" in open_step.get("run", ""), "the adoption pull request body names no shared copies"
 PY
 echo "ok"
 

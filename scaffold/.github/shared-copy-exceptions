@@ -1,0 +1,3 @@
+# Shared copies this repository keeps different from the template release it pins.
+# One entry a line: <key> # <reason>, where <key> is the path or <path>:<heading> for a section.
+# A matching copy not listed here is reported by the weekly shared copies check.
