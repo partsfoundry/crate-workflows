@@ -1,38 +1,51 @@
 #!/usr/bin/env python3
 """List every repository this template judges and report the ones it cannot, with the questions its
-own table raises.
+own profile raises.
 
     script/settings-census [--org OWNER]... [--settings PATH]
     script/settings-census --selftest
 
-`settings/repository-settings.json` names each public repository's profile in its `kinds` table. A
-repository the table lacks is unclassified, and this script fails for it: that is how "forgot to add
-a row" becomes a red run instead of a repository silently inherited as a crate. A private repository
-is counted and never named, because the settings file is public and the census runs in public logs.
+Each public repository declares its profile in its own `.github/repository-settings.toml`, read
+through `helpers/repository_settings.py`. The census fails for every public unarchived repository
+without one (`missing`), for every repository with neither a file nor a row in the `kinds` table
+(`unclassified`), and for a file that is unreadable, invalid or differs from its table row (a
+problem). While the `kinds` table exists it is a fallback that must agree with the file. A private
+repository is counted and never named, because the settings file is public and the census runs in
+public logs. The census prints the count of each profile and each repository that is not a crate.
 
-The table is declared, not derived (ruled 2026-12-19 UTC). Publishing is a state a repository moves
-through, so a `publish` flag in a default branch and the presence of release tags both give the wrong
-answer: every repository says `publish = false` until its release flips it, and `line_editor` carries
-`v0.1.0-pre.2` with no crate on crates.io. This script therefore asks crates.io whether a package
-exists and prints a contradiction as a question beside the row. The same answer names the package's
-`repository` field: a crate-profile row whose package crates.io has from another repository is a
-question too, because the homepage rule leaves that repository's homepage empty and whose crate the
-name is stays unproven until a person settles it. It never changes a row: a person settles it, and
-a first release moves the row in the change that creates the environment.
+`--org OWNER` (repeatable) and `--settings PATH` name the organizations and the settings file; with
+no `--org`, organizations are derived from `kinds` and `owners` while those tables exist.
+
+The profile is declared, not derived (ruled 2026-12-19 UTC). Publishing is a state a repository
+moves through, so a `publish` flag in a default branch and the presence of release tags both give
+the wrong answer: every repository says `publish = false` until its release flips it, and
+`line_editor` carries `v0.1.0-pre.2` with no crate on crates.io. This script therefore asks crates.io
+whether a package exists and prints a contradiction as a question beside the profile. The same
+answer names the package's `repository` field: a crate-profile repository whose package crates.io
+has from another repository is a question too, because the homepage rule leaves that repository's
+homepage empty and whose crate the name is stays unproven until a person settles it. It never
+changes a profile: a question never fails the run, a person settles it, and a first release moves
+the profile in the change that creates the environment.
 
 An archived repository is not listed, so it is neither unclassified nor questioned: GitHub refuses
 every settings change to one, and a profile for it would judge nothing.
 
-Exit 0 when every public repository has a row, 1 when one lacks it, 2 on bad usage.
+Exit 0 only when every public unarchived repository has its own file and no problem was found, 1 on
+any missing file, unclassified repository, problem or unreadable organization list, 2 on bad usage.
 """
 
+import contextlib
+import io
 import json
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
+import repository_settings  # noqa: E402
 import settings_homepage  # noqa: E402
+import settings_profile  # noqa: E402
 
 SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
 
@@ -87,13 +100,31 @@ def on_crates(name):
         return None
 
 
-def unclassified(kinds, org, repos):
-    """Every public repository the `kinds` table does not name, as full names."""
-    return sorted(f'{org}/{name}' for name, private in repos
-                  if not private and f'{org}/{name}' not in kinds)
+def classify(settings, org, repos, fetch_file):
+    """`(profiles, missing, unclassified, problems)` for one organization's public repositories,
+    each read through `repository_settings.load`. A private repository is skipped. The name is
+    provisional."""
+    profiles, missing, unclassified, problems = {}, [], [], []
+    for name, private in repos:
+        if private:
+            continue
+        full = f'{org}/{name}'
+        try:
+            resolution = repository_settings.load(settings, full, fetch_fn=fetch_file)
+        except settings_profile.Unclassified:
+            unclassified.append(full)
+        except (repository_settings.Unreadable, repository_settings.Invalid,
+                repository_settings.Disagreement, ValueError) as error:
+            message = str(error)
+            problems.append(message if full in message else f'{full}: {message}')
+        else:
+            profiles[full] = resolution.profile
+            if resolution.source == 'table':
+                missing.append(full)
+    return profiles, sorted(missing), sorted(unclassified), sorted(problems)
 
 
-def contradictions(kinds, org, repos, package_of, crates_ask):
+def contradictions(profiles, org, repos, package_of, crates_ask):
     """The rows a reading disagrees with, each as a question naming the row and the measurement. It
     never returns a row to change: publishing is a state, and a person settles it. The `repository`
     field is read too, because a package crates.io has from another repository makes this row's
@@ -103,7 +134,7 @@ def contradictions(kinds, org, repos, package_of, crates_ask):
         full = f'{org}/{name}'
         if private:
             continue
-        profile = kinds.get(full)
+        profile = profiles.get(full)
         if profile not in ('published-crate', 'unpublished-crate'):
             continue
         package = package_of(org, name)
@@ -136,6 +167,22 @@ def contradictions(kinds, org, repos, package_of, crates_ask):
     return out
 
 
+def profile_lines(profiles, profile_names):
+    """The count of each profile, then each repository that is not a crate. The name is
+    provisional."""
+    counts = ' '.join(f'{name}={sum(1 for value in profiles.values() if value == name)}'
+                      for name in profile_names)
+    head = 'settings-census: profiles:' + (f' {counts}' if counts else '')
+    lines = [head]
+    others = sorted(full for full, profile in profiles.items()
+                    if profile in ('program', 'not-rust'))
+    if not others:
+        lines.append('settings-census: not a crate: none')
+    else:
+        lines.extend(f'settings-census: not a crate: {full} ({profiles[full]})' for full in others)
+    return lines
+
+
 def selftest():
     ok = True
 
@@ -148,23 +195,184 @@ def selftest():
     expect('an archived repository is not listed', listing('o'),
            ['gh', 'repo', 'list', 'o', '--limit', '200', '--no-archived', '--json',
             'name,isPrivate'])
-    repos = [('a', False), ('b', False), ('secret', True)]
-    kinds = {'o/a': 'published-crate', 'o/b': 'not-rust', 'o/secret': 'unpublished-crate'}
-    expect('a private repository is not judged here', unclassified(kinds, 'o', repos), [])
-    expect('a missing row is named', unclassified({'o/a': 'published-crate'}, 'o',
-                                                  [('a', False), ('b', False)]), ['o/b'])
-    expect('a private repository is never named', unclassified({}, 'o', [('x', True)]), [])
 
-    published = {'o/p': 'published-crate', 'o/u': 'unpublished-crate', 'o/n': 'not-rust',
-                 'o/prog': 'program'}
+    fixture = {
+        '_readme': 'the file',
+        'metadata': {'topics': ['rust']},
+        'actions': {'patterns_allowed': ['shared/.github/workflows/*@*']},
+        'profiles': {
+            '_readme': 'the profiles',
+            'published-crate': {'_readme': 'publishes'},
+            'unpublished-crate': {'_readme': 'no environment', 'environment': None},
+            'program': {'_readme': 'a program', 'environment': None},
+            'not-rust': {'_readme': 'no Rust'},
+        },
+        'kinds': {'_readme': 'the kinds', 'o/a': 'published-crate',
+                  'o/b': 'unpublished-crate', 'o/prog': 'program'},
+    }
+
+    def no_file(repo):
+        raise repository_settings.Missing(repo)
+
+    def published(repo):
+        return 'profile = "published-crate"\n'
+
+    profiles, missing, unclassified, problems = classify(fixture, 'o', [('a', False)], published)
+    expect('a file matching its row gives its profile', profiles, {'o/a': 'published-crate'})
+    expect('a file matching its row is not missing', missing, [])
+    expect('a file matching its row is not unclassified', unclassified, [])
+    expect('a file matching its row has no problem', problems, [])
+
+    profiles, missing, unclassified, problems = classify(fixture, 'o', [('b', False)], no_file)
+    expect('a row without a file resolves from its row', profiles, {'o/b': 'unpublished-crate'})
+    expect('a row without a file is missing', missing, ['o/b'])
+    expect('a row without a file is not unclassified', unclassified, [])
+    expect('a row without a file has no problem', problems, [])
+
+    profiles, missing, unclassified, problems = classify(fixture, 'o', [('c', False)], no_file)
+    expect('a repository with no file and no row resolves to nothing', profiles, {})
+    expect('a repository with no file and no row is not missing', missing, [])
+    expect('a repository with no file and no row is unclassified', unclassified, ['o/c'])
+    expect('a repository with no file and no row has no problem', problems, [])
+
+    other = dict(fixture, kinds={'o/a': 'unpublished-crate'})
+    profiles, missing, unclassified, problems = classify(other, 'o', [('a', False)], published)
+    expect('a file differing from its row resolves to nothing', profiles, {})
+    expect('a file differing from its row is not missing', missing, [])
+    expect('a file differing from its row is not unclassified', unclassified, [])
+    expect('a file differing from its row is one problem', len(problems), 1)
+    expect('a file differing from its row says differ',
+           bool(problems) and 'differ' in problems[0], True)
+
+    def unreadable(repo):
+        raise repository_settings.Unreadable('the API failed')
+
+    profiles, missing, unclassified, problems = classify(fixture, 'o', [('a', False)], unreadable)
+    expect('an unreadable fetch resolves to nothing', profiles, {})
+    expect('an unreadable fetch is not missing', missing, [])
+    expect('an unreadable fetch is not unclassified', unclassified, [])
+    expect('an unreadable fetch is a named problem', problems, ['o/a: the API failed'])
+
+    def never(repo):
+        raise AssertionError('fetch was called for a private repository')
+
+    expect('a private repository is ignored', classify(fixture, 'o', [('secret', True)], never),
+           ({}, [], [], []))
+
+    expect('profile_lines counts each profile and lists the non-crates',
+           profile_lines({'o/a': 'published-crate', 'o/b': 'unpublished-crate',
+                          'o/prog': 'program'},
+                         ['published-crate', 'unpublished-crate', 'program', 'not-rust']),
+           ['settings-census: profiles: published-crate=1 unpublished-crate=1 program=1 not-rust=0',
+            'settings-census: not a crate: o/prog (program)'])
+    expect('profile_lines says none when every repository is a crate',
+           profile_lines({}, ['not-rust']),
+           ['settings-census: profiles: not-rust=0', 'settings-census: not a crate: none'])
+
+    def mixed(repo):
+        if repo == 'o/a':
+            return 'profile = "published-crate"\n'
+        if repo == 'o/prog':
+            return 'profile = "program"\n'
+        raise repository_settings.Missing(repo)
+
+    profiles, missing, unclassified, problems = classify(
+        fixture, 'o', [('a', False), ('b', False), ('c', False), ('prog', False),
+                       ('secret', True)], mixed)
+    expect('a combined census reads the file repositories', profiles.get('o/a'),
+           'published-crate')
+    expect('a combined census resolves the program from its file', profiles.get('o/prog'), 'program')
+    expect('a combined census keeps the row fallback missing', 'o/b' in missing, True)
+    expect('a combined census names the unclassified repository', unclassified, ['o/c'])
+    expect('a combined census has no problem', problems, [])
+    expect('a combined census never names a private repository',
+           any('secret' in str(result) for result in (profiles, missing, unclassified, problems)),
+           False)
+
+    def mystery(repo):
+        return 'profile = "mystery"\n'
+
+    profiles, missing, unclassified, problems = classify(fixture, 'o', [('a', False)], mystery)
+    expect('an invalid file resolves to nothing', profiles, {})
+    expect('an invalid file is not missing', missing, [])
+    expect('an invalid file is not unclassified', unclassified, [])
+    expect('an invalid file is one problem', len(problems), 1)
+    expect('an invalid file problem starts with the repository and path',
+           bool(problems) and problems[0].startswith('o/a: .github/repository-settings.toml: '),
+           True)
+
+    bad_kinds = dict(fixture, kinds={'o/a': 'published_crate'})
+    for label, fetch in (('no file', no_file), ('a valid file', published)):
+        profiles, missing, unclassified, problems = classify(
+            bad_kinds, 'o', [('a', False)], fetch)
+        expect(f'a row that names no profile is one problem ({label})', len(problems), 1)
+        expect(f'that problem names the repository and profile ({label})',
+               bool(problems) and 'o/a' in problems[0] and 'published_crate' in problems[0], True)
+        expect(f'a row that names no profile resolves to nothing ({label})', profiles, {})
+        expect(f'a row that names no profile is not missing ({label})', missing, [])
+        expect(f'a row that names no profile is not unclassified ({label})', unclassified, [])
+
+    def run_census(settings, repos, fetch, package_of=None, crates_ask=None):
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / 'repository-settings.json'
+            path.write_text(json.dumps(settings), encoding='utf-8')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(
+                    ['settings-census', '--org', 'o', '--settings', str(path)],
+                    list_repositories=lambda org: repos,
+                    fetch_file=fetch,
+                    package_of=package_of or (lambda org, name: None),
+                    crates_ask=crates_ask or (lambda name: None))
+        return code, out.getvalue()
+
+    code, out = run_census(fixture, [('a', False), ('secret', True)], published)
+    expect('main exits 0 when the public repository has its file', code, 0)
+    expect('main counts the private repository', '1 private repository(ies)' in out, True)
+    expect('main never names the private repository', 'secret' in out, False)
+    expect('main prints the success line', 'every public repository has a profile' in out, True)
+
+    code, out = run_census(fixture, [('b', False)], no_file)
+    expect('main exits 1 for a missing file', code, 1)
+    expect('main prints no success line for a missing file',
+           'every public repository has a profile' in out, False)
+    expect('main names the missing repository', '  - o/b' in out, True)
+
+    code, out = run_census(fixture, [('c', False)], no_file)
+    expect('main exits 1 for an unclassified repository', code, 1)
+    expect('main prints no success line for an unclassified repository',
+           'every public repository has a profile' in out, False)
+    expect('main names the unclassified repository', '  - o/c' in out, True)
+
+    code, out = run_census(fixture, [('a', False)], unreadable)
+    expect('main exits 1 for a problem', code, 1)
+    expect('main prints no success line for a problem',
+           'every public repository has a profile' in out, False)
+    expect('main names the problem', '  - o/a: the API failed' in out, True)
+
+    code, out = run_census(fixture, None, no_file)
+    expect('main exits 1 for an unreadable organization list', code, 1)
+    expect('main prints no success line for an unreadable organization list',
+           'every public repository has a profile' in out, False)
+    expect('main names the organization', '  - o: could not list the repositories' in out, True)
+
+    code, out = run_census(fixture, [('a', False)], published,
+                           package_of=lambda org, name: 'a_package',
+                           crates_ask=lambda name: (False, None))
+    expect('a question alone exits 0', code, 0)
+    expect('main prints the question line', '  - o/a: question:' in out, True)
+
+    published_profiles = {'o/p': 'published-crate', 'o/u': 'unpublished-crate', 'o/n': 'not-rust',
+                          'o/prog': 'program'}
     packages = {'p': 'has_one', 'u': 'none_yet', 'n': None, 'prog': ''}
     answers = {'has_one': (True, 'https://github.com/o/p'), 'none_yet': (False, None)}
-    found = contradictions(published, 'o', [('p', False), ('u', False), ('n', False), ('prog', False),
-                                            ('x', True)],
+    found = contradictions(published_profiles, 'o',
+                           [('p', False), ('u', False), ('n', False), ('prog', False),
+                            ('x', True)],
                            lambda org, name: packages[name],
                            lambda pkg: answers.get(pkg))
     expect('a matching table raises no question', found, [])
-    flip = dict(published, **{'o/p': 'unpublished-crate', 'o/u': 'published-crate'})
+    flip = dict(published_profiles, **{'o/p': 'unpublished-crate', 'o/u': 'published-crate'})
     found = contradictions(flip, 'o', [('p', False), ('u', False), ('n', False), ('prog', False)],
                            lambda org, name: packages[name], lambda pkg: answers.get(pkg))
     expect('each disagreement is a question', len(found), 2)
@@ -192,16 +400,19 @@ def selftest():
                             lambda org, name: 'has_one', lambda pkg: (False, None))
     expect('a published row with no crate is a question',
            'crates.io has no `has_one`' in absent[0], True)
-    unreachable = contradictions(published, 'o', [('p', False)], lambda org, name: packages[name],
+    unreachable = contradictions(published_profiles, 'o', [('p', False)],
+                                 lambda org, name: packages[name],
                                  lambda pkg: None)
     expect('an unreachable crates.io is not a verdict', 'not a verdict' in unreachable[0], True)
-    expect('a virtual workspace is not asked', contradictions(published, 'o', [('prog', False)],
-                                                              lambda org, name: '', lambda pkg: True), [])
+    expect('a virtual workspace is not asked',
+           contradictions(published_profiles, 'o', [('prog', False)],
+                          lambda org, name: '', lambda pkg: True), [])
     print('settings-census selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
 
-def main(argv):
+def main(argv, list_repositories=repositories, fetch_file=repository_settings.fetch,
+         package_of=package_name, crates_ask=on_crates):
     args = argv[1:]
     if args == ['--selftest']:
         return selftest()
@@ -229,32 +440,52 @@ def main(argv):
     if not orgs:
         orgs = sorted(set(k.split('/')[0] for k in kinds) |
                       {o for o in (raw.get('owners') or {}) if not o.startswith('_')})
-    missing, questions, private_count, unreadable = [], [], 0, []
+    profile_names = sorted(settings_profile.tables(raw)['profiles'])
+    profiles = {}
+    missing, unclassified, problems, questions, unreadable = [], [], [], [], []
+    private_count = 0
     for org in orgs:
-        repos = repositories(org)
+        repos = list_repositories(org)
         if repos is None:
             unreadable.append(f'{org}: could not list the repositories (a token without the scope?)')
             continue
         private_count += sum(1 for _, private in repos if private)
-        missing += unclassified(kinds, org, repos)
-        questions += contradictions(kinds, org, repos, package_name, on_crates)
+        org_profiles, org_missing, org_unclassified, org_problems = classify(
+            raw, org, repos, fetch_file)
+        profiles.update(org_profiles)
+        missing.extend(org_missing)
+        unclassified.extend(org_unclassified)
+        problems.extend(org_problems)
+        questions.extend(contradictions(org_profiles, org, repos, package_of, crates_ask))
 
     print(f'settings-census: {len(orgs)} organization(s), '
           f'{len(kinds)} row(s), {private_count} private repository(ies) not named here')
+    for line in profile_lines(profiles, profile_names):
+        print(line)
     for line in unreadable:
         print(f'  - {line}')
+    if missing:
+        print(f'settings-census: {len(missing)} repository(ies) without '
+              f'{repository_settings.SETTINGS_PATH}; the table row is a fallback:')
+        for name in missing:
+            print(f'  - {name}')
+    if unclassified:
+        print(f'settings-census: {len(unclassified)} unclassified repository(ies), with no '
+              f'{repository_settings.SETTINGS_PATH} and no table row; add the file to each:')
+        for name in unclassified:
+            print(f'  - {name}')
+    if problems:
+        print(f'settings-census: {len(problems)} problem(s) reading '
+              f'{repository_settings.SETTINGS_PATH}:')
+        for line in problems:
+            print(f'  - {line}')
     if questions:
         print(f'{len(questions)} question(s) beside the table, each settled by a person:')
         for line in questions:
             print(f'  - {line}')
-    if missing:
-        print(f'settings-census: {len(missing)} unclassified repository(ies); add a row to `kinds` '
-              f'in {settings}:')
-        for name in missing:
-            print(f'  - {name}')
-        return 1
-    print('settings-census: every public repository has a profile')
-    return 0 if not unreadable else 1
+    if not (unreadable or missing or unclassified or problems):
+        print('settings-census: every public repository has a profile')
+    return 0 if not (unreadable or missing or unclassified or problems) else 1
 
 
 if __name__ == '__main__':

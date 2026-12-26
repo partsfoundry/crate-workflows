@@ -132,8 +132,9 @@ in `helpers/crates-io-owners.txt`. The selftest of `helpers/architect-label-rule
 name or the mark is missing; it does not ask crates.io.
 
 `script/settings-census` lists each organization's repositories that are not archived and fails for
-every public one the table lacks. It never names a private repository, because this file is public; it
-counts them and says how many it skipped. A repository's row leaves when it is archived.
+every public unarchived repository without `.github/repository-settings.toml`. It never names a
+private repository, because this file is public; it counts them and says how many it skipped. A
+repository's row leaves when it is archived.
 
 ### The homepage rule
 
