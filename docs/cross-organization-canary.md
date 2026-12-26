@@ -64,12 +64,12 @@ entry would outlive a throwaway repository.
 
 ### What green looks like
 
-- The merge-queue pull request shows the eleven required checks green:
+- The merge-queue pull request shows the twelve required checks green:
 
   ```text
-  check / fmt, check / clippy, check / tests, check / coverage, check / standalone,
-  check / supply-chain, check / mutation-diff, proofs / kani, proofs / falsify, proofs / loom,
-  hold / architect hold
+  check / fmt, check / clippy, check / tests, check / tests (32-bit), check / coverage,
+  check / standalone, check / supply-chain, check / mutation-diff, proofs / kani,
+  proofs / falsify, proofs / loom, hold / architect hold
   ```
 - The push on `main` shows `check` and `proofs` green.
 - `script/check-settings example/crate-workflows-test` prints

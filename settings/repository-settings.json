@@ -250,6 +250,7 @@
             { "context": "check / fmt" },
             { "context": "check / clippy" },
             { "context": "check / tests" },
+            { "context": "check / tests (32-bit)" },
             { "context": "check / coverage" },
             { "context": "check / standalone" },
             { "context": "check / supply-chain" },

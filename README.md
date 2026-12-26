@@ -123,15 +123,16 @@ Three counters print that format: `passive_voice.py --counts`, `typos_counts.py`
 
 ## Required checks
 
-The ruleset on `main` requires eleven checks through a merge queue: the seven `check /` jobs, the
+The ruleset on `main` requires twelve checks through a merge queue: the eight `check /` jobs, the
 three `proofs /` jobs, and the hold. The queue builds each entry on current `main`, so the entry
 needs no branch update first. Each reporting workflow takes `merge_group`, the check workflows
 with `types: [checks_requested]` and the hold without one; without it an entry waits for checks that
 never start.
 
 ```
-check / fmt, check / clippy, check / tests, check / coverage, check / standalone, check / supply-chain,
-check / mutation-diff, proofs / kani, proofs / falsify, proofs / loom, hold / architect hold
+check / fmt, check / clippy, check / tests, check / tests (32-bit), check / coverage, check / standalone,
+check / supply-chain, check / mutation-diff, proofs / kani, proofs / falsify, proofs / loom,
+hold / architect hold
 ```
 
 ## Arming bot pull requests
@@ -276,7 +277,7 @@ release path is in [docs/release-path.md](docs/release-path.md).
 
 ### The required checks
 
-The merge queue on `main` requires the eleven checks listed under
+The merge queue on `main` requires the twelve checks listed under
 [Required checks](#required-checks). Each caller takes `merge_group`, so a queue entry runs them. A
 workspace repository names each crate's checks `check-<crate> / ...` and `proofs-<crate> / ...`. The
 Each caller fixes its job ids, and that is what makes these names resolve.

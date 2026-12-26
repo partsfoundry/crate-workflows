@@ -50,8 +50,10 @@ earlier release does not declare it, and GitHub refuses a call that passes an un
 A test that states a size in bytes can fail there too, because a pointer and a `u64` are laid out
 differently. Put `#[cfg(target_pointer_width = "64")]` on that test, or state both sizes.
 
-The job is not one of the required checks, so a red one does not stop a merge. It does stop a
-release, because the release gate accepts only a check run in which no job failed.
+`check / tests (32-bit)` is a required check. A caller that sets `test-32-bit: false` reports the
+job skipped, which a required check counts as passed, so it still merges. A red job stops a merge,
+and it also stops a release, because the release gate accepts only a check run in which no job
+failed.
 
 ### The full mutation run
 

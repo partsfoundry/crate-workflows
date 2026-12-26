@@ -2,7 +2,7 @@
 # partsfoundry/crate-workflows-test moves every caller to the release's commit, copied from that
 # release's scaffold/caller-workflows with the pin filled in, so the canary runs exactly what a
 # crate would adopt. The inputs the canary sets itself carry over (helpers/adopt_callers.py). Nothing
-# here merges: once the canary calls arm.yml, that arms the pull request, and the eleven required
+# here merges: once the canary calls arm.yml, that arms the pull request, and the twelve required
 # checks gate the merge.
 #
 # The rule: this workflow runs only from main or a v<N> release, at a commit on main; it adopts only
@@ -217,7 +217,7 @@ jobs:
             "Release notes: $RELEASE_URL" \
             "" \
             "$(if [ -s "$RUNNER_TEMP/adopt-notes" ]; then echo "Inputs the canary sets itself, kept or dropped:"; echo; sed 's/^/- /' "$RUNNER_TEMP/adopt-notes"; echo; fi)" \
-            "Merge when the eleven required checks are green. A release whose notes rename a required check also needs \`script/apply-settings\` from that release before this can merge.")"
+            "Merge when the twelve required checks are green. A release whose notes rename a required check also needs \`script/apply-settings\` from that release before this can merge.")"
           git config user.name 'nife-smelter[bot]'
           git config user.email 'nife-smelter[bot]@users.noreply.github.com'
           git switch -C "$branch"
