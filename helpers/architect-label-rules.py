@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""The architect rules a crate repository keeps: a dependency new to the crate's graph.
+"""The architect rules a crate repository keeps: the dependency rule and the repository settings file rule.
 
-    git diff --text --no-renames --unified=1000000 <base> HEAD -- '*.toml' | python3 architect-label-rules.py --base-rev <base> [--owner OWNER] [--settings PATH]
+    git diff --text --no-renames --unified=1000000 <base> HEAD -- '*.toml' | python3 architect-label-rules.py --base-rev <base> [--owner OWNER] [--repo OWNER/NAME] [--settings PATH]
 
 Exit 0 means a rule fired and the caller adds `needs-architect`; 1 means nothing fired; 2 usage; 3 a
 crash, or a tree this cannot judge, such as one with a submodule. The caller routes 2 and 3 to a
 person. `--ask` reads findings back and prints the question each one asks, for the finding comment.
 
-This is nife's labeler reduced to the one rule a standalone crate keeps. The dropped rules (the
+This file holds two of the three rules a standalone crate keeps: the dependency rule and the
+repository settings file rule. `helpers/semver-rule.sh` holds the other. The dropped rules (the
 ABI surface, the spawn protocol, the syscall errors, the decisions tree) watch files only nife
 has. `unified=1000000` turns each changed file's hunk into that file's whole content, so the diff
 on stdin is enough to say WHICH manifests changed; the graphs themselves are read from the
@@ -61,9 +62,14 @@ is `--owner`, else the owner in `GITHUB_REPOSITORY`, else `template.organization
 judging owner that differs from `template.organization` prints one notice and is still judged as
 itself.
 
-The second rule (a semver break new against the last release) is not here:
-it needs `cargo-semver-checks` run against the crate twice, which helpers/semver-rule.sh does as
-the calling workflow's own step, merged into the same findings list.
+The first rule is the dependency rule above. The second rule (a semver break new against the last
+release) is not here: it needs `cargo-semver-checks` run against the crate twice, which
+helpers/semver-rule.sh does as the calling workflow's own step, merged into the same findings list.
+The third rule is the repository settings file rule: it holds a change to
+`.github/repository-settings.toml` that deletes the file, adds a first file that does not match its
+table row, changes the profile other than `unpublished-crate` to `published-crate`, or adds an
+`actions_allowed` pattern. The base and head texts are read with git. The names `settings_findings`,
+`settings_text` and `--repo` are provisional until calef's naming pass.
 """
 
 import argparse
@@ -76,6 +82,8 @@ import sys
 import tomllib
 
 import organization
+import repository_settings
+import settings_profile
 
 # The keys that name a dependency table, at the top level of a manifest or under one
 # `[target.<...>]`. Cargo still reads the underscore spellings before edition 2024, so they count
@@ -315,15 +323,76 @@ def finding(path, dep):
 
 
 def changed_tomls(diff_text):
-    """The b/ paths of *.toml files in a full-content diff, excluding Cargo.lock."""
+    """The b/ paths of *.toml files in a full-content diff, excluding Cargo.lock and the repository
+    settings file."""
     out = []
     for line in diff_text.splitlines():
         if re.match(r'^\+\+\+ "b/.*\.toml"\t?$', line):
             raise ValueError(f'a manifest path git quotes, which this cannot read: {line!r}')
         m = re.match(r'^\+\+\+ b/(.+?)\t?$', line)
-        if m and m.group(1).endswith('.toml') and not m.group(1).endswith('Cargo.lock'):
+        if (m and m.group(1).endswith('.toml')
+                and m.group(1) != repository_settings.SETTINGS_PATH
+                and not m.group(1).endswith('Cargo.lock')):
             out.append(m.group(1))
     return sorted(set(out))
+
+
+def settings_text(rev):
+    """The text of the repository settings file at `rev`, or None when it is absent. A link or
+    submodule at that path is refused, as the manifest check refuses one."""
+    line = git('ls-tree', rev, '--', repository_settings.SETTINGS_PATH).rstrip('\n')
+    if not line:
+        return None
+    mode, _, path = line.partition('\t')
+    if mode.startswith('120000 '):
+        raise ValueError(f'a settings file that is a link: {path!r}')
+    if mode.startswith('160000 '):
+        raise ValueError(f'a settings file that is a submodule: {path!r}')
+    return git('show', f'{rev}:{repository_settings.SETTINGS_PATH}')
+
+
+def settings_findings(base_text, head_text, settings, repo):
+    """The findings for a change to `.github/repository-settings.toml`, from its base and head
+    texts, the parsed template settings and the repository's full name."""
+    prefix = f'settings: {repository_settings.SETTINGS_PATH}: '
+    if base_text is None and head_text is None:
+        return []
+    if base_text is not None and head_text is None:
+        return [prefix + 'the file is deleted']
+    if base_text is None and head_text is not None:
+        try:
+            head = repository_settings.from_text(settings, repo, head_text)
+        except repository_settings.Invalid as e:
+            return [prefix + str(e)]
+        try:
+            table = repository_settings.from_table(settings, repo)
+        except settings_profile.Unclassified:
+            return [prefix + 'the file is added for the first time']
+        if not repository_settings.diff_fields(table, head):
+            return []
+        return [prefix + 'the file is added and does not match its table row']
+    if base_text == head_text:
+        return []
+    try:
+        base_data = repository_settings.parse(base_text)
+        base = repository_settings.resolve(settings, repo, base_data)
+    except repository_settings.Invalid as e:
+        return [prefix + f'the base file is invalid, so the change cannot be compared: {e}']
+    try:
+        head_data = repository_settings.parse(head_text)
+        head = repository_settings.resolve(settings, repo, head_data)
+    except repository_settings.Invalid as e:
+        return [prefix + str(e)]
+    findings = []
+    base_patterns = {entry['pattern'] for entry in base_data.get('actions_allowed', [])}
+    head_patterns = {entry['pattern'] for entry in head_data.get('actions_allowed', [])}
+    added = sorted(head_patterns - base_patterns)
+    if added:
+        findings.append(prefix + f'actions_allowed adds {", ".join(added)}')
+    if base[0] != head[0] and not (base[0] == 'unpublished-crate'
+                                   and head[0] == 'published-crate'):
+        findings.append(prefix + f'profile changes from {base[0]} to {head[0]}')
+    return findings
 
 
 def git(*args):
@@ -339,7 +408,7 @@ def base_manifests(base_rev):
     return out
 
 
-def run(base_rev, diff_text, judging, template):
+def run(base_rev, diff_text, judging, template, settings, repo):
     notice = organization.mismatch_notice('architect-label-rules', judging, template)
     if notice:
         print(notice, file=sys.stderr)
@@ -353,14 +422,20 @@ def run(base_rev, diff_text, judging, template):
             raise ValueError(f'a path the checkout of the helpers replaces: {path!r}')
         if os.path.basename(path) == 'Cargo.toml' and open(path).read() != git('show', f'HEAD:{path}'):
             raise ValueError(f'a manifest whose working copy is not the committed text: {path!r}')
+    base_text = settings_text(base_rev)
+    head_text = settings_text('HEAD')
+    if (base_text is not None or head_text is not None) and not (
+            isinstance(repo, str) and repo.count('/') == 1 and all(repo.split('/'))):
+        raise ValueError('a repository settings file is present and no repository name is known; '
+                         'pass --repo OWNER/NAME or set GITHUB_REPOSITORY')
+    found = settings_findings(base_text, head_text, settings, repo)
     changed = changed_tomls(diff_text)
     if not changed:
-        return []
+        return found
     own = organization.own_crate_names()
     base = set()
     for path, text in base_manifests(base_rev).items():
         base |= manifest_deps(text, path, only_read=True)
-    found = []
     for path in changed:
         try:
             head = open(path).read()
@@ -385,6 +460,8 @@ QUESTIONS = {
                   'instead?',
     'shape': 'The dependency rule does not read this, so it judges nothing about it. What does it '
              'change about where a package comes from, and should `SHAPES` list it?',
+    'settings': 'A repository settings file change is a decision about how this repository is '
+                'configured. Why does the profile change, and what does the allowlist entry buy?',
 }
 
 
@@ -736,6 +813,86 @@ trybuild = "1"
 
     report = 'dependency: Cargo.toml: log 0.4'
     expect('ask names the rule', asks(report).startswith('- A dependency is a decision'), True)
+    expect('ask names the settings rule',
+           asks('settings: .github/repository-settings.toml: the file is deleted').startswith(
+               '- A repository settings file change'), True)
+
+    expect('changed tomls excludes the repository settings file', changed_tomls(
+        '+++ b/.github/repository-settings.toml\n+++ b/Cargo.toml\n+++ b/other/other.toml\n'),
+        ['Cargo.toml', 'other/other.toml'])
+
+    settings_fixture = {
+        'metadata': {'topics': ['rust']},
+        'actions': {'patterns_allowed': ['shared/.github/workflows/*@*']},
+        'environment': {'name': 'crates-io', 'reviewers': ['someone']},
+        'profiles': {
+            'published-crate': {},
+            'unpublished-crate': {'environment': None},
+            'program': {'environment': None, 'declined': {'rulesets': 'own'}},
+            'not-rust': {'declined': {'rulesets': 'own'}},
+        },
+        'kinds': {'example/crate': 'published-crate',
+                  'example/unpublished': 'unpublished-crate',
+                  'example/program': 'program'},
+        'overrides': {},
+    }
+    prefix = f'settings: {repository_settings.SETTINGS_PATH}: '
+    published_text = 'profile = "published-crate"\n'
+    expect('no settings file is no finding',
+           settings_findings(None, None, settings_fixture, 'example/crate'), [])
+    expect('a deleted settings file is a finding',
+           settings_findings(published_text, None, settings_fixture, 'example/crate'),
+           [prefix + 'the file is deleted'])
+    expect('a first settings file matching its table row is no finding',
+           settings_findings(None, published_text, settings_fixture, 'example/crate'), [])
+    expect('a first settings file differing from its table row is a finding',
+           settings_findings(None, 'profile = "unpublished-crate"\n', settings_fixture,
+                             'example/crate'),
+           [prefix + 'the file is added and does not match its table row'])
+    expect('a first settings file with no table row is a finding',
+           settings_findings(None, published_text, settings_fixture, 'example/unlisted'),
+           [prefix + 'the file is added for the first time'])
+    no_kinds = {k: v for k, v in settings_fixture.items() if k != 'kinds'}
+    expect('a first settings file with no kinds table is a finding',
+           settings_findings(None, published_text, no_kinds, 'example/crate'),
+           [prefix + 'the file is added for the first time'])
+    expect('unpublished-crate to published-crate is no finding',
+           settings_findings('profile = "unpublished-crate"\n', published_text, settings_fixture,
+                             'example/unpublished'), [])
+    for head_profile in ('unpublished-crate', 'not-rust', 'program'):
+        expect(f'published-crate to {head_profile} is a finding',
+               settings_findings(published_text, f'profile = "{head_profile}"\n', settings_fixture,
+                                 'example/crate'),
+               [prefix + f'profile changes from published-crate to {head_profile}'])
+    actions_base = ('profile = "published-crate"\n[[actions_allowed]]\n'
+                    'pattern = "owner/existing@*"\nreason = "existing"\n')
+    actions_head = actions_base + (
+        '[[actions_allowed]]\npattern = "z/action@*"\nreason = "z"\n'
+        '[[actions_allowed]]\npattern = "a/action@*"\nreason = "a"\n')
+    expect('an added actions_allowed pattern is a finding, sorted',
+           settings_findings(actions_base, actions_head, settings_fixture, 'example/crate'),
+           [prefix + 'actions_allowed adds a/action@*, z/action@*'])
+    two_patterns = ('profile = "published-crate"\n[[actions_allowed]]\n'
+                    'pattern = "one/action@*"\nreason = "one"\n[[actions_allowed]]\n'
+                    'pattern = "two/action@*"\nreason = "two"\n')
+    removed_reason = ('profile = "published-crate"\n[[actions_allowed]]\n'
+                      'pattern = "one/action@*"\nreason = "changed"\n')
+    expect('a removed pattern and a changed reason are no finding',
+           settings_findings(two_patterns, removed_reason, settings_fixture, 'example/crate'), [])
+    changed_fields = (published_text + 'description = "A crate with its own words"\n'
+                      'topics = ["embedded", "usb"]\nsite = "https://crate.example"\n')
+    expect('changed description, topics and site are no finding',
+           settings_findings(published_text, changed_fields, settings_fixture, 'example/crate'), [])
+    got = settings_findings(published_text, 'profile = [', settings_fixture, 'example/crate')
+    expect('a malformed head file is a finding',
+           (len(got), got[0].startswith(prefix + 'invalid TOML:') if got else False), (1, True))
+    expect('an unchanged invalid file is no finding',
+           settings_findings('profile = [', 'profile = [', settings_fixture, 'example/crate'), [])
+    got = settings_findings('profile = [', published_text, settings_fixture, 'example/crate')
+    expect('a repaired invalid file is a finding',
+           (len(got), got[0].startswith(prefix + 'the base file is invalid, so the change cannot '
+                                                  'be compared: invalid TOML:') if got else False),
+           (1, True))
 
     # Owner precedence and the mismatch notice through the command line over a scratch repository.
     import tempfile
@@ -916,6 +1073,63 @@ trybuild = "1"
         git('rm', '-q', 'xCargo.toml')
         git('commit', '-qm', 'no such file')
 
+        # The repository settings file rule through the command line.
+        fixture_settings = {
+            'template': {'organization': 'example', 'repository': 'example/crate-workflows'},
+            'metadata': {'topics': ['rust']},
+            'actions': {'patterns_allowed': ['shared/.github/workflows/*@*']},
+            'profiles': {
+                'published-crate': {},
+                'unpublished-crate': {'environment': None},
+                'program': {'environment': None, 'declined': {'rulesets': 'own'}},
+                'not-rust': {'declined': {'rulesets': 'own'}},
+            },
+            'kinds': {'example/crate': 'published-crate'},
+            'overrides': {},
+        }
+        fixture_path = os.path.join(d, 'settings.json')
+        with open(fixture_path, 'w') as f:
+            json.dump(fixture_settings, f)
+        settings_path = '.github/repository-settings.toml'
+        no_settings = head()
+        os.makedirs(os.path.join(d, '.github'), exist_ok=True)
+        with open(os.path.join(d, settings_path), 'w') as f:
+            f.write(published_text)
+        git('add', settings_path)
+        git('commit', '-qm', 'with settings')
+        with_settings = head()
+        git('rm', '-q', settings_path)
+        git('commit', '-qm', 'without settings')
+        r = judge(with_settings, '--settings', fixture_path, '--repo', 'example/crate')
+        expect('a deleted settings file is reported', (r.returncode, r.stdout),
+               (0, prefix + 'the file is deleted\n'))
+        os.makedirs(os.path.join(d, '.github'), exist_ok=True)
+        with open(os.path.join(d, settings_path), 'w') as f:
+            f.write(published_text)
+        git('add', settings_path)
+        git('commit', '-qm', 'with settings again')
+        r = judge(no_settings, '--settings', fixture_path, '--repo', 'example/unlisted')
+        expect('a first settings file with no table row is reported', (r.returncode, r.stdout),
+               (0, prefix + 'the file is added for the first time\n'))
+        r = judge(no_settings, '--settings', fixture_path, '--repo', 'example/crate')
+        expect('a first settings file matching its table row exits 1', (r.returncode, r.stdout),
+               (1, ''))
+        r = judge(no_settings, '--settings', fixture_path,
+                  env_extra={'GITHUB_REPOSITORY': 'example/crate'})
+        expect('--repo defaults to GITHUB_REPOSITORY', (r.returncode, r.stdout), (1, ''))
+        r = judge(no_settings, '--settings', fixture_path)
+        expect('a settings file with no repository name exits 3', (r.returncode, r.stdout),
+               (3, ''))
+        os.remove(os.path.join(d, settings_path))
+        os.makedirs(os.path.join(d, '.github'), exist_ok=True)
+        os.symlink('../Cargo.toml', os.path.join(d, settings_path))
+        git('add', settings_path)
+        git('commit', '-qm', 'the settings file is a link')
+        r = judge(no_settings, '--settings', fixture_path, '--repo', 'example/crate')
+        expect('a settings file that is a link exits 3', (r.returncode, r.stdout), (3, ''))
+        git('rm', '-q', settings_path)
+        git('commit', '-qm', 'no settings file')
+
         # The labeler checks its helpers out over `.crate-workflows`, so nothing there is judged.
         os.mkdir(os.path.join(d, '.crate-workflows'))
         with open(os.path.join(d, '.crate-workflows', 'Cargo.toml'), 'w') as f:
@@ -942,6 +1156,7 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--base-rev')
     ap.add_argument('--owner')
+    ap.add_argument('--repo')
     ap.add_argument('--settings', default=organization.SETTINGS)
     ap.add_argument('--ask', action='store_true')
     args = ap.parse_args(argv[1:])
@@ -966,8 +1181,9 @@ def main(argv):
             owner = template['organization']
             print(f'architect-label-rules: GITHUB_REPOSITORY is not set; judging for '
                   f'template.organization {owner}', file=sys.stderr)
+    repo = args.repo or os.environ.get('GITHUB_REPOSITORY') or None
     try:
-        found = run(args.base_rev, sys.stdin.read(), owner, template)
+        found = run(args.base_rev, sys.stdin.read(), owner, template, settings, repo)
     except subprocess.CalledProcessError as e:
         print(f'architect-label-rules: git failed: {e.stderr}', file=sys.stderr)
         return 3

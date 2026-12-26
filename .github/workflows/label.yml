@@ -1,6 +1,7 @@
 # The reusable label workflow: the architect rules a crate repository keeps.
 
-# Two rules, both from nife's labeler, reduced to what a standalone crate carries:
+# Three rules, the first two from nife's labeler reduced to what a standalone crate carries, and
+# the third guarding the repository's own settings file:
 #   1. a dependency new to the crate's graph (helpers/architect-label-rules.py), less the two a
 #      standing approval covers in an unpublished fuzz crate and less our own crates (a git
 #      dependency on a repository that is ours for this repository's owner, as
@@ -9,6 +10,10 @@
 #      source is new too; that helper's header names them;
 #   2. a major break cargo-semver-checks reports against the last release that the pull request
 #      introduces (helpers/semver-rule.sh); a break already on the base branch does not count.
+#   3. a change to the repository's `.github/repository-settings.toml` that loosens it: the file
+#      is deleted, a first file does not match its table row, the profile changes other than
+#      `unpublished-crate` to `published-crate`, or an `actions_allowed` pattern is added
+#      (helpers/architect-label-rules.py).
 # The labeler adds `needs-architect` when a rule fires. When no rule fires, it removes a
 # `needs-architect` that it added itself (the newest `labeled` event for it is by
 # github-actions[bot]), so a later push or a corrected rule releases a hold the rules no longer
@@ -21,11 +26,12 @@
 # `actions: write`. The job `label` takes the caller's grant as is (helpers/workflow_shape.py,
 # INHERITS_CALLER): a caller that grants no `actions: write` gets the label removed and a logged
 # warning, and its hold turns green on the next push.
-# Each rule has a job of its own that holds read permissions only, and no job that judges
-# dependencies builds the pull request. The job that holds the caller's write grant checks out
-# nothing but this repository's helpers, at the commit of the workflow itself, and treats what it
-# gets from the other jobs as text. A rule that was not judged holds the pull request, and the next
-# run that judges both rules and finds nothing takes the label off, if the pull request still has the
+# The jobs that judge the rules hold read permissions only: dependency judges rules 1 and 3, and
+# semver judges rule 2, and no job that judges dependencies builds the pull request. The job that
+# holds the caller's write grant checks out nothing but this repository's helpers, at the commit of
+# the workflow itself, and treats what it gets from the other jobs as text. A rule that was not
+# judged holds the pull request, and the next run that judges every rule and finds nothing takes the
+# label off, if the pull request still has the
 # head and the base branch that the run judged, and that base is the default branch.
 
 # Each rule step re-resolves the merge base itself, because steps do not share shell state. The
@@ -137,6 +143,7 @@ jobs:
           rc=0
           python3 .crate-workflows/helpers/architect-label-rules.py --base-rev "$base" \
             --owner "${{ github.repository_owner }}" \
+            --repo "${{ github.repository }}" \
             < "$RUNNER_TEMP/rule.diff" > "$RUNNER_TEMP/findings.txt" || rc=$?
           cat "$RUNNER_TEMP/findings.txt"
           echo "::$pause::"
