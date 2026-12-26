@@ -232,8 +232,8 @@ jobs:
 
   # The same tests where `usize` holds 32 bits, so a size or an index that wraps only there fails on
   # the pull request (helpers/tests-32-bit.sh). A caller whose crate supports only 64-bit targets
-  # sets `test-32-bit: false`, and the job is skipped. The job is apart from `tests`, a required
-  # check, so a crate that is not ready for it can still merge the pin bump that brings it.
+  # sets `test-32-bit: false`, and the job is skipped. `check / tests (32-bit)` is a required check,
+  # and GitHub counts a skipped required check as passed, so that caller can still merge.
   tests-32-bit:
     name: tests (32-bit)
     if: inputs.test-32-bit
