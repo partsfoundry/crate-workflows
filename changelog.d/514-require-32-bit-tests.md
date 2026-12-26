@@ -2,5 +2,5 @@
   all. GitHub reports the job skipped when a caller sets `test-32-bit: false`, and a skipped
   required check counts as passed, so that caller still merges. Run `script/apply-settings` from
   this release on a repository only after its pin is at this release and the job is green or
-  skipped there. Before that, the check holds its merges. The weekly settings drift job is red
+  skipped there. Applied earlier, the check can hold its merges. The weekly settings drift job is red
   from the pin bump until the settings are applied (#514).
