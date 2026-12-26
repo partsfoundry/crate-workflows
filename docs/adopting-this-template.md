@@ -172,8 +172,9 @@ takes only a deferrable rule name, so a typo fails rather than deferring nothing
 
 The first push must wait for `apply-settings`, because the Actions allowlist rejects a run that
 arrives before it. Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
-`settings/repository-settings.json` needs a `descriptions` entry for the repository's name;
-`apply-settings` refuses a crate with neither. `--cargo-toml` reads a local manifest, since a new
+`.github/repository-settings.toml` needs one (fallback: a `descriptions` entry in
+`settings/repository-settings.json`); `apply-settings` refuses a crate with none of them.
+`--cargo-toml` reads a local manifest, since a new
 repository has no default branch yet. The check ends with:
 
 ```text

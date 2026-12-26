@@ -13,11 +13,12 @@ homepage alone for that run, because a guess is worse than a skip.
 The topics set are the shared ones, the repository's own entry in the file's `extra_topics` table
 (helpers/settings_topics.py), and each `--topic`. Setting topics replaces the list, so a crate's own
 topics must be in the repository's settings file, or in the `extra_topics` table as the fallback; a
-`--topic` that is not in the table is reported as drift by the next
-check-settings run. `--dry-run` prints the topic list. The description is
+`--topic` that is not in the settings file or the `extra_topics` table is reported as drift by the
+next check-settings run. `--dry-run` prints the topic list. The description is
 the `description` of the repository's Cargo.toml `[package]` on its default branch, read through the
-API, or the repository's own entry in the file's `descriptions` table (helpers/settings_description.py);
-a crate with neither is refused. `--cargo-toml PATH` reads a local Cargo.toml instead, for a new
+API, or the repository's own `description` in `.github/repository-settings.toml` (fallback: its
+entry in the file's `descriptions` table; helpers/settings_description.py); a crate with none of
+them is refused. `--cargo-toml PATH` reads a local Cargo.toml instead, for a new
 repository that has no default branch yet. A repository of several crates passes each crate with `--member`, which
 names the required checks for each (helpers/settings_members.py). A Cargo
 workspace repository of several members must pass every member with `--member`: the script refuses
