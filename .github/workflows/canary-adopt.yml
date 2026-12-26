@@ -68,8 +68,8 @@ jobs:
           esac
       # A pull request opened with github.token triggers no workflows, and github.token cannot
       # write to another repository at all. The nife-smelter app's token does both; it needs
-      # workflows write on the canary because the adoption changes workflow files under
-      # .github/workflows: the callers, and the shared copies that live there.
+      # workflows write on the canary because the adoption changes the callers, which are under
+      # .github/workflows.
       # There is no fallback: a missing secret is a red job that names what to create.
       - name: the app credentials exist
         run: |

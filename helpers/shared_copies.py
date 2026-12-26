@@ -540,8 +540,9 @@ def selftest():
         local_section = '\n## Local review\n\nA local reviewer reads the diff.\n'
         contributing = contributing.rstrip('\n') + '\n' + local_section
         write_text(contributing_path, contributing)
-        saved_contributing_suffix = read_text(contributing_path)[
-            read_text(contributing_path).index('## What the gates will ask of a change'):]
+        contributing_before = read_text(contributing_path)
+        saved_contributing_suffix = contributing_before[
+            contributing_before.index('## What the gates will ask of a change'):]
 
         gitignore_path = repo / '.gitignore'
         gitignore = read_text(gitignore_path)
@@ -612,6 +613,10 @@ def selftest():
                 changed_contributing in synced_contributing, synced_contributing)
         _expect(failures, 'the repository gates section and local section stay byte for byte',
                 synced_contributing.endswith(saved_contributing_suffix), repr(synced_contributing[-300:]))
+        expected_contributing = contributing_before.replace(
+            'The repository keeps optional hooks in `.githooks/`.', changed_contributing, 1)
+        _expect(failures, 'only the changed sentence changes in CONTRIBUTING.md',
+                synced_contributing == expected_contributing, repr(synced_contributing))
         _expect(failures, 'the repository .gitignore stays byte for byte',
                 gitignore_path.read_bytes() == saved_gitignore)
         _expect(failures, 'the repository SECURITY.md stays byte for byte',
@@ -792,6 +797,38 @@ def selftest():
             os.chmod(dependabot, saved_dependabot_mode)
             _expect(failures, 'an unreadable repository whole file keeps its bytes',
                     dependabot.read_bytes() == saved_dependabot_bytes)
+            exceptions_path.write_text('.github/dependabot.yml # keep local\n', encoding='utf-8')
+            os.chmod(dependabot, 0)
+            code, findings = check(repo, template)
+            _expect(failures, 'an unreadable repository whole file with an exception is still a finding',
+                    code == 1 and any('.github/dependabot.yml' in item and 'unreadable' in item
+                                      for item in findings), f'exit {code}: {findings}')
+            _expect(failures, 'an unreadable repository whole file exception is not stale',
+                    not any('stale exception' in item for item in findings), str(findings))
+            os.chmod(dependabot, saved_dependabot_mode)
+            exceptions_path.unlink()
+
+        # An unreadable CONTRIBUTING.md with a path or section exception is still a finding.
+        saved_contributing_bytes = contributing_path.read_bytes()
+        exceptions_path.write_text('CONTRIBUTING.md # keep local\n', encoding='utf-8')
+        contributing_path.write_bytes(b'\xff\xfe')
+        code, findings = check(repo, template)
+        _expect(failures, 'an unreadable CONTRIBUTING.md with a path exception is still a finding',
+                code == 1 and any('CONTRIBUTING.md' in item and 'unreadable' in item
+                                  for item in findings), f'exit {code}: {findings}')
+        _expect(failures, 'an unreadable CONTRIBUTING.md path exception is not stale',
+                not any('stale exception' in item for item in findings), str(findings))
+        contributing_path.write_bytes(saved_contributing_bytes)
+        exceptions_path.write_text('CONTRIBUTING.md:## Git hooks # keep local\n', encoding='utf-8')
+        contributing_path.write_bytes(b'\xff\xfe')
+        code, findings = check(repo, template)
+        _expect(failures, 'an unreadable CONTRIBUTING.md with a section exception is still a finding',
+                code == 1 and any('CONTRIBUTING.md' in item and 'unreadable' in item
+                                  for item in findings), f'exit {code}: {findings}')
+        _expect(failures, 'an unreadable CONTRIBUTING.md section exception is not stale',
+                not any('stale exception' in item for item in findings), str(findings))
+        contributing_path.write_bytes(saved_contributing_bytes)
+        exceptions_path.unlink()
 
         # A whole file whose bytes match but whose executable bit differs is a finding.
         prepush = repo / '.githooks' / 'pre-push'
