@@ -388,7 +388,9 @@ def settings_findings(base_text, head_text, settings, repo):
     head_patterns = {entry['pattern'] for entry in head_data.get('actions_allowed', [])}
     added = sorted(head_patterns - base_patterns)
     if added:
-        findings.append(prefix + f'actions_allowed adds {", ".join(added)}')
+        shown = [json.dumps(p) if any(ord(c) < 32 or ord(c) == 127 for c in p) else p
+                 for p in added]
+        findings.append(prefix + f'actions_allowed adds {", ".join(shown)}')
     if base[0] != head[0] and not (base[0] == 'unpublished-crate'
                                    and head[0] == 'published-crate'):
         findings.append(prefix + f'profile changes from {base[0]} to {head[0]}')
@@ -859,6 +861,14 @@ trybuild = "1"
     expect('unpublished-crate to published-crate is no finding',
            settings_findings('profile = "unpublished-crate"\n', published_text, settings_fixture,
                              'example/unpublished'), [])
+    expect('unpublished-crate to not-rust is a finding',
+           settings_findings('profile = "unpublished-crate"\n', 'profile = "not-rust"\n',
+                             settings_fixture, 'example/unpublished'),
+           [prefix + 'profile changes from unpublished-crate to not-rust'])
+    expect('program to published-crate is a finding',
+           settings_findings('profile = "program"\n', 'profile = "published-crate"\n',
+                             settings_fixture, 'example/program'),
+           [prefix + 'profile changes from program to published-crate'])
     for head_profile in ('unpublished-crate', 'not-rust', 'program'):
         expect(f'published-crate to {head_profile} is a finding',
                settings_findings(published_text, f'profile = "{head_profile}"\n', settings_fixture,
@@ -872,6 +882,11 @@ trybuild = "1"
     expect('an added actions_allowed pattern is a finding, sorted',
            settings_findings(actions_base, actions_head, settings_fixture, 'example/crate'),
            [prefix + 'actions_allowed adds a/action@*, z/action@*'])
+    control_head = (published_text + '[[actions_allowed]]\n'
+                    'pattern = "bad\\n\\nany text"\nreason = "x"\n')
+    expect('an added pattern with a control character is quoted',
+           settings_findings(published_text, control_head, settings_fixture, 'example/crate'),
+           [prefix + 'actions_allowed adds ' + json.dumps('bad\n\nany text')])
     two_patterns = ('profile = "published-crate"\n[[actions_allowed]]\n'
                     'pattern = "one/action@*"\nreason = "one"\n[[actions_allowed]]\n'
                     'pattern = "two/action@*"\nreason = "two"\n')
@@ -885,6 +900,9 @@ trybuild = "1"
            settings_findings(published_text, changed_fields, settings_fixture, 'example/crate'), [])
     got = settings_findings(published_text, 'profile = [', settings_fixture, 'example/crate')
     expect('a malformed head file is a finding',
+           (len(got), got[0].startswith(prefix + 'invalid TOML:') if got else False), (1, True))
+    got = settings_findings(None, 'profile = [', settings_fixture, 'example/crate')
+    expect('a malformed first file is a finding',
            (len(got), got[0].startswith(prefix + 'invalid TOML:') if got else False), (1, True))
     expect('an unchanged invalid file is no finding',
            settings_findings('profile = [', 'profile = [', settings_fixture, 'example/crate'), [])

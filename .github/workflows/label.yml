@@ -103,7 +103,7 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
-      - name: rule 1, a dependency new to the graph
+      - name: rules 1 and 3, a new dependency or a loosened settings file
         id: rule
         if: steps.stand-down.outputs.skip != '1'
         env:
@@ -152,7 +152,7 @@ jobs:
             1) verdict=none; : > "$RUNNER_TEMP/findings.txt" ;;
             *) echo "architect-label-rules.py exited $rc; routing to a person"; exit 1 ;;
           esac
-          echo "dependency rule: $verdict"
+          echo "dependency and settings rules: $verdict"
           delimiter="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
           {
             echo "findings<<$delimiter"
@@ -293,7 +293,7 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
-      - name: hold the pull request unless both rules found nothing
+      - name: hold the pull request unless every rule found nothing
         if: needs.dependency.result != 'success' || needs.semver.result != 'success' || needs.dependency.outputs.verdict != 'none' || needs.semver.outputs.verdict != 'none'
         run: |
           set -e
@@ -329,7 +329,7 @@ jobs:
       - name: fail when a rule was not judged
         if: needs.dependency.result != 'success' || needs.semver.result != 'success'
         run: |
-          echo "::error::a rule was not judged, so needs-architect is on until a run judges both; read the logs of the jobs dependency and semver, then rerun them"
+          echo "::error::a rule was not judged, so needs-architect is on until a run judges every rule; read the logs of the jobs dependency and semver, then rerun them"
           exit 1
       - name: budget
         if: always()
