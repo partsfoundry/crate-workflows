@@ -4,13 +4,17 @@ Run both scripts from a Linux checkout of this repository, with `gh` authenticat
 first push, run:
 
 ```sh
-script/apply-settings <owner/name> [--crate NAME] [--cargo-toml PATH] [--member CRATE]... [--dry-run]
+script/apply-settings <owner/name> [--crate NAME] [--cargo-toml PATH] [--member CRATE]... [--dry-run] [--repository-settings PATH]
 ```
 
 The first push must wait for this: the Actions allowlist rejects a run that arrives before it.
 Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
-`settings/repository-settings.json` needs a `descriptions` entry for its name; `apply-settings`
-refuses a crate with neither.
+`.github/repository-settings.toml` needs one (fallback: a `descriptions` entry in
+`settings/repository-settings.json`); `apply-settings` refuses a crate with none of them.
+Each script reads the repository's own `.github/repository-settings.toml` from its default branch
+and prints `settings source: <label>`; the tables in `settings/repository-settings.json` are the
+fallback until removed. `--repository-settings PATH` (provisional) reads a local file for a
+repository with no default branch yet.
 `apply-settings` merges `settings/repository-settings.json` for the repository's owner, reports
 every API refusal, and exits 1 with the list of what a person still owes. It never skips a setting.
 `script/check-settings <owner/name> [--member CRATE]... [--crate NAME]` reads the live settings

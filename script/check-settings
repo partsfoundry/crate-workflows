@@ -4,13 +4,19 @@
     script/check-settings <owner/name> [--settings PATH] [--member CRATE]... [--crate NAME]
 
 The weekly `settings-drift` job runs this against the pinned template's own settings file, so the
-comparison is always against the version of the template the caller actually runs. The profile comes
-from the file's `kinds` table and merges over the shared values (helpers/settings_profile.py), and
-the values that differ by organization come from the file's `owners` entry for the repository's
-owner (helpers/settings_owner.py). The run prints `profile: <name>` first, and a section the profile
-declines prints the sentence naming who judges it, so a declined section cannot read as a pass. An
-unlisted repository exits 2 as unclassified: this template judges a repository only after a person
-says what it delivers. A setting
+comparison is always against the version of the template the caller actually runs. The profile and
+values come from `.github/repository-settings.toml` on the repository's default branch
+(`helpers/repository_settings.py`, provisional name), with the `kinds` table and the repository's
+row in `settings/repository-settings.json` as the fallback, and merge over the shared values
+(helpers/settings_profile.py); the values that differ by organization come from the file's `owners`
+entry for the repository's owner (helpers/settings_owner.py). The run prints `settings source:
+<label>` then `profile: <name>`, and a section the profile declines prints the sentence naming who
+judges it, so a declined section cannot read as a pass. A repository with no file and no table row
+exits 2 as `unclassified`: this template judges a repository only after a person says what it
+delivers. A file read that is not a 404 (an API failure), an invalid file, or a file that disagrees
+with its row is a distinct error and exits 2, never a pass. The run fails when the profile
+contradicts whether the root `Cargo.toml` exists, and treats an unreadable evidence read as a
+finding. A setting
 changed by hand in the web interface is a red run, not a surprise; the run's output names the
 setting, the value the file rules, and the value the repository now has.
 A Cargo workspace repository of several members passes every member with `--member`. Without a
@@ -63,6 +69,7 @@ import settings_description  # noqa: E402
 import settings_owner  # noqa: E402
 import settings_homepage  # noqa: E402
 import settings_labels  # noqa: E402
+import repository_settings  # noqa: E402
 import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
 
@@ -351,6 +358,32 @@ def security_endpoint_diffs(repo, s):
         out.append(f"security/dependabot_alerts: file says {s['security']['dependabot_alerts']}, "
                    f'repository has {got}')
     return out
+
+
+def cargo_toml_presence(repo, fetch=None):
+    """True when repo's root Cargo.toml exists, False when it is absent (HTTP 404 or Not Found),
+    and None when the read could not judge it. provisional name."""
+    fetcher = fetch or settings_description.fetch_cargo_toml
+    try:
+        fetcher(repo)
+    except (ValueError, OSError) as e:
+        if 'HTTP 404' in str(e) or 'Not Found' in str(e):
+            return False
+        return None
+    return True
+
+
+def profile_evidence(profile, present):
+    """Findings when `profile` contradicts whether the root Cargo.toml exists; [] otherwise.
+    provisional name."""
+    if present is None:
+        return [f'profile {profile}: the root `Cargo.toml` could not be judged']
+    if profile == 'not-rust' and present:
+        return ['profile not-rust: the root `Cargo.toml` exists, but the not-rust profile '
+                'requires no Rust at the root']
+    if profile in ('published-crate', 'unpublished-crate', 'program') and not present:
+        return [f'profile {profile}: the root `Cargo.toml` is missing']
+    return []
 
 
 def selftest():
@@ -659,6 +692,39 @@ def selftest():
                                           ['ext4_server']) is not None:
         ok = False
         print('FAIL a workspace with a member still refuses')
+    for profile, present, want in (
+            ('published-crate', True, 0), ('published-crate', False, 1),
+            ('unpublished-crate', True, 0), ('unpublished-crate', False, 1),
+            ('program', True, 0), ('program', False, 1),
+            ('not-rust', True, 1), ('not-rust', False, 0),
+            ('published-crate', None, 1), ('unpublished-crate', None, 1),
+            ('program', None, 1), ('not-rust', None, 1)):
+        found = profile_evidence(profile, present)
+        if len(found) != want:
+            ok = False
+            print(f'FAIL profile_evidence, {profile}/{present}: expected {want} finding(s), '
+                  f'got {found}')
+        for finding in found:
+            if profile not in finding or 'Cargo.toml' not in finding:
+                ok = False
+                print(f'FAIL profile_evidence, {profile}/{present}: finding names neither the '
+                      f'profile nor Cargo.toml: {finding}')
+        if profile == 'not-rust' and present is True:
+            if not found or 'no Rust' not in found[0]:
+                ok = False
+                print(f'FAIL profile_evidence, not-rust/True: finding does not say no Rust: '
+                      f'{found}')
+    for name, fetch, want in (
+            ('a text read', lambda repo: '[package]\nname = "x"\n', True),
+            ('HTTP 404', lambda repo: (_ for _ in ()).throw(
+                ValueError('gh: Not Found (HTTP 404)')), False),
+            ('HTTP 500', lambda repo: (_ for _ in ()).throw(
+                ValueError('gh: HTTP 500')), None),
+            ('no gh', lambda repo: (_ for _ in ()).throw(OSError('no gh')), None)):
+        got = cargo_toml_presence('o/r', fetch)
+        if got != want:
+            ok = False
+            print(f'FAIL cargo_toml_presence, {name}: expected {want!r}, got {got!r}')
     print('check-settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -698,10 +764,15 @@ def main(argv):
     crate = crate or repo.split('/')[-1]
     raw = json.loads(settings.read_text())
     try:
-        profile, by_profile, declined = settings_profile.for_repository(raw, repo)
+        resolution = repository_settings.load(raw, repo)
     except settings_profile.Unclassified as e:
         print(f'check-settings: {e}', file=sys.stderr)
         return 2
+    except (repository_settings.Unreadable, repository_settings.Invalid,
+            repository_settings.Disagreement) as e:
+        print(f'check-settings: {e}', file=sys.stderr)
+        return 2
+    profile, by_profile, declined = resolution.profile, resolution.settings, resolution.declined
     s = settings_members.expand(
         settings_owner.for_owner(by_profile, repo.split('/')[0]), members)
     # A Cargo workspace needs every member passed with --member, or the required checks name jobs
@@ -717,6 +788,7 @@ def main(argv):
             if refusal:
                 print(refusal, file=sys.stderr)
                 return 2
+    print(f'settings source: {resolution.label}')
     print(f'profile: {profile}')
     for section, sentence in declined.items():
         print(f'{section}: declined; {sentence}')
@@ -730,6 +802,7 @@ def main(argv):
     if live is None:
         print(f'check-settings: could not read {repo}: {err}', file=sys.stderr)
         return 2
+    diffs.extend(profile_evidence(profile, cargo_toml_presence(repo)))
     wanted = {}
     for section in ('features', 'merging'):
         if settings_profile.judged(declined, section):

@@ -7,8 +7,9 @@ reads it back, so a description changed by hand is drift. The text is the `descr
 `[package]` table in the repository's Cargo.toml on its default branch (`fetch_cargo_toml` reads it
 through the GitHub API), the same line crates.io shows, so there is one text and it cannot drift. A
 `description.workspace = true` key reads `[workspace.package]`. A repository whose root is a virtual
-workspace has no root package, so it takes the `descriptions` table entry in
-settings/repository-settings.json under the repository's name (the name without the owner, so an
+workspace has no root package, so it declares its description in
+`.github/repository-settings.toml` (fallback: the `descriptions` table entry in
+settings/repository-settings.json) under the repository's name (the name without the owner, so an
 entry survives a transfer). The table also overrides a root package's own description. A crate with
 no description anywhere is refused; no boilerplate stands in for it.
 
@@ -81,11 +82,13 @@ def description(settings, repo, cargo_toml, standalone=True):
                 raise
             raise ValueError(
                 f'{name} has no entry in `descriptions`: a repository whose profile is not a '
-                f"crate's declares its description there, and its Cargo.toml cannot be read ({e})"
+                f'crate\'s declares its description in `.github/repository-settings.toml` '
+                f'(fallback: the `descriptions` table), and its Cargo.toml cannot be read ({e})'
             ) from e
     if text is None:
         raise ValueError(f'{name} has no description: add `description` to the [package] table of its '
-                         'Cargo.toml (a repository with no root package takes a `descriptions` entry)')
+                         'Cargo.toml (a repository with no root package declares one in '
+                         '`.github/repository-settings.toml`, or in the `descriptions` table as the fallback)')
     why = refusal(text, standalone)
     if why:
         raise ValueError(f'description of {name} {why}: {text!r}')

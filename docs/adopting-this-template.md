@@ -115,10 +115,10 @@ governs, and a fork carries a project it does not. A carried fork lives in the p
 where `nifeos/kani` went when its riscv64 patch series moved to `calef/kani`. A fork that reappears here
 has no row in `kinds`, so the census names it and no profile hides it.
 
-A repository with no row is refused, not judged as a crate: `check-settings` exits 2 as
-`unclassified`, and `script/apply-settings` refuses to apply anything. The refusal names the table,
-because silence reading as "crate" is what put a `crates-io` environment on a repository whose
-packages all say `publish = false`.
+A repository with neither a `.github/repository-settings.toml` nor a row is refused, not judged as
+a crate: `check-settings` exits 2 as `unclassified`, and `script/apply-settings` refuses to apply
+anything. The refusal names the file and the table, because silence reading as "crate" is what put
+a `crates-io` environment on a repository whose packages all say `publish = false`.
 
 The first release that publishes a crate moves its row to `published-crate` in the same change that
 creates the environment, so the first green reading includes it. Nothing else moves a row: the census
@@ -173,8 +173,9 @@ takes only a deferrable rule name, so a typo fails rather than deferring nothing
 
 The first push must wait for `apply-settings`, because the Actions allowlist rejects a run that
 arrives before it. Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
-`settings/repository-settings.json` needs a `descriptions` entry for the repository's name;
-`apply-settings` refuses a crate with neither. `--cargo-toml` reads a local manifest, since a new
+`.github/repository-settings.toml` needs one (fallback: a `descriptions` entry in
+`settings/repository-settings.json`); `apply-settings` refuses a crate with none of them.
+`--cargo-toml` reads a local manifest, since a new
 repository has no default branch yet. The check ends with:
 
 ```text

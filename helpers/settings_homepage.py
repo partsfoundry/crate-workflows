@@ -99,7 +99,7 @@ def expected(settings, repo, crate, lookup=crates_io):
     lookup."""
     site = own_site(settings, repo)
     if site is not None:
-        return Verdict(site, 'declared in own_sites', None)
+        return Verdict(site, 'declared in .github/repository-settings.toml (fallback: declared in own_sites)', None)
     try:
         present, repository = lookup(crate)
     except LookupUnavailable as e:
@@ -156,7 +156,7 @@ def differences(settings, repo, live, crate, lookup=crates_io):
     link = _docs_crate(got)
     if link is None:
         return ([finding], None)
-    if link == crate and verdict.detail != 'declared in own_sites':
+    if link == crate and verdict.detail != 'declared in .github/repository-settings.toml (fallback: declared in own_sites)':
         return ([f'{finding}; {verdict.detail}'], None)
     try:
         detail = _named_crate(link, repo, lookup)

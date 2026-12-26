@@ -3,8 +3,9 @@
 
     python3 settings_profile.py --selftest
 
-script/apply-settings and script/check-settings call `for_repository(settings, repo)` before
-helpers/settings_owner.py. The file's `kinds` table maps a repository's full name to one profile
+script/apply-settings and script/check-settings reach `for_repository` through
+helpers/repository_settings.py before helpers/settings_owner.py. The file's `kinds` table maps a
+repository's full name to one profile
 name, and its `profiles` table holds the values that differ from the shared ones. An unlisted
 repository raises `Unclassified`: the template judges a repository only after a person has said what
 it delivers. Silence is not "crate". That default was measured wrong on 2026-12-19, when
@@ -50,7 +51,8 @@ TABLES = ('kinds', 'profiles', 'overrides')
 
 
 class Unclassified(Exception):
-    """A repository with no row in `kinds`, so no profile says what it should be."""
+    """A repository with no settings file and no row in `kinds`, so no profile says what it should
+    be."""
 
     def __init__(self, repo, kinds=()):
         self.repo = repo
@@ -58,9 +60,9 @@ class Unclassified(Exception):
         names = ', '.join(self.kinds) if self.kinds else 'no profile'
         super().__init__(
             f'{repo} is unclassified: this template does not judge it, and no profile says what it '
-            f'should be. Add a row to `kinds` in settings/repository-settings.json naming one of '
-            f'{names}, with the reason. A repository is judged only after a person says what it '
-            f'delivers.')
+            f'should be. Add `profile` to `.github/repository-settings.toml` (fallback: a row in '
+            f'`kinds` in settings/repository-settings.json) naming one of {names}, with the reason. '
+            f'A repository is judged only after a person says what it delivers.')
 
 
 def tables(settings):
