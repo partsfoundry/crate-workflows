@@ -7,11 +7,11 @@ reads it back, so a description changed by hand is drift. The text is the `descr
 `[package]` table in the repository's Cargo.toml on its default branch (`fetch_cargo_toml` reads it
 through the GitHub API), the same line crates.io shows, so there is one text and it cannot drift. A
 `description.workspace = true` key reads `[workspace.package]`. A repository whose root is a virtual
-workspace has no root package, so it declares its description in
+workspace has no root package, so the repository declares a plain `description` key in
 `.github/repository-settings.toml` (fallback: the `descriptions` table entry in
-settings/repository-settings.json) under the repository's name (the name without the owner, so an
-entry survives a transfer). The table also overrides a root package's own description. A crate with
-no description anywhere is refused; no boilerplate stands in for it.
+settings/repository-settings.json under the repository's name, the name without the owner, so an
+entry survives a transfer). Either one overrides a root package's own description. A crate with no
+description anywhere is refused; no boilerplate stands in for it.
 
 A crate repository stands alone, so a description that names nife (nife, nifeos, nifefs) is
 refused, as is one longer than GitHub's limit of 350 characters. The rule is a crate's rule: a program

@@ -263,9 +263,10 @@ def required_check_diffs(repo, required, jobs_for):
 
 def description_diffs(repo, live, s, cargo_toml=None, standalone=True):
     """The live description against the repository's Cargo.toml `description` (read from the default
-    branch when `cargo_toml` is None), or its entry in the file's `descriptions` table. A repository
-    with no description is a finding, never a fallback. `standalone` is the crate rule that a
-    description may not name nife; a program's description may."""
+    branch when `cargo_toml` is None), or a `description` key in `.github/repository-settings.toml`
+    (fallback: its entry in the `descriptions` table). A repository with no description is a
+    finding, never a fallback. `standalone` is the crate rule that a description may not name nife;
+    a program's description may."""
     try:
         want = settings_description.description(
             s, repo, cargo_toml if cargo_toml is not None

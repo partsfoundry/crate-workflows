@@ -22,11 +22,12 @@ The four profiles, ruled 2026-12-19 (UTC):
   second requires no `crates-io` environment and names one for removal, because a crate that never
   publishes has no use for it. A first release moves a repository's row in the same change that
   creates the environment.
-- `program` judges a Rust repository that delivers a program: description from its `descriptions`
-  entry, its own topics, the actions reading, and the rulesets declined to the repository's own
-  record.
+- `program` judges a Rust repository that delivers a program: its description from a `description`
+  key in `.github/repository-settings.toml` (fallback: its `descriptions` entry), its own topics,
+  the actions reading, and the rulesets declined to the repository's own record.
 - `not-rust` judges the description, the security toggles, the actions reading and the queue's
-  labels, and declines the rest. It requires a `descriptions` entry: with no Cargo.toml to read,
+  labels, and declines the rest. It requires a `description` key in
+  `.github/repository-settings.toml` (fallback: a `descriptions` entry): with no Cargo.toml to read,
   an absent entry would read as a description nobody checked.
 
 The kinds table names public repositories only. A private repository is never named in this public
