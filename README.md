@@ -52,6 +52,25 @@ the release as latest, with the `## Unreleased` entries of `CHANGELOG.md` as not
 `canary-adopt`, and opens a pull request that folds those entries under `## v<N>`. With no green
 commit since the newest tag it does nothing.
 
+The owner of this repository dispatches `release-weekly.yml` on `main`, with no inputs, when an
+open issue in another repository waits for a change that has merged here and no release holds. The
+owner needs no approval
+([ruling](https://github.com/partsfoundry/crate-workflows/issues/550#issuecomment-8084277191)).
+The Sunday run and the workflow's own checks stay, and one release serves every issue that waits
+at that moment. Publishing a crate on crates.io is not covered.
+
+```sh
+gh workflow run release-weekly.yml --ref main
+```
+
+Before the dispatch, the owner checks that a green commit holds the change and that the last
+release's canary pull request is not red, and fixes a red canary first. The caller census for a
+new or stricter refusing check stays required ([docs/release-path.md](docs/release-path.md)).
+After it, the owner checks the release, the canary and the changelog pull request, and says on
+each waiting issue which release holds its change. Only the repositories whose issues waited move
+to the release at once, each by its own owner; the others take it with their weekly Dependabot
+run.
+
 ## The release path
 
 `release.yml` runs on a dispatch naming a version: `gate`, `tag` and `publish`, the
@@ -158,7 +177,8 @@ runbook for a canary outside partsfoundry is
 Every caller pins one reusable workflow by a full 40-hex commit SHA, with the release tag in a
 trailing comment: `uses: partsfoundry/crate-workflows/.github/workflows/check.yml@<SHA> # v<N>`.
 Never pin a branch, `main` or a fork. Releases are lightweight `v<N>` tags. `release-weekly.yml`
-cuts one on Sundays at 22:00 UTC from the newest main commit whose `selftest` push run is green.
+cuts one from the newest main commit whose `selftest` push run is green, on Sundays at 22:00 UTC and
+when the owner dispatches it ([The weekly release](#the-weekly-release)).
 `git rev-parse v<N>^{commit}` prints the SHA of a tag. `helpers/scaffold_fill.py` writes
 `@<SHA> # <tag>` into every caller, and it writes the mutation cron line too. Dependabot's weekly
 `github-actions` run bumps the pin in the copied `dependabot.yml`. The lag check fails closed with
