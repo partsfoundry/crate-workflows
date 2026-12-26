@@ -119,6 +119,10 @@ def selftest():
          True, 1),
         ('an odd number of shorter runs inside a longer fence hides no line after it',
          '````\n```\n````\nBlocked on: waiting for #570\n', True, 0),
+        ('a run of the other mark inside a fence closes nothing',
+         '```\n~~~\nBlocked on: waiting for #123\n```\n', True, 1),
+        ('a run longer than the opener closes the fence',
+         '```\ntext\n````\nBlocked on: waiting for #123\n', True, 0),
     ]
     failed = 0
     for label, body, draft, want in cases:
