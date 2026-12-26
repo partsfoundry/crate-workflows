@@ -26,6 +26,10 @@ table, a key or an entry that it does not list is a finding named `shape`, and s
 does not parse: the rest of the manifest is still judged, and a person looks at what was not read.
 At the base, such an entry counts as absent. To accept one more shape, add it to `SHAPES` with a
 test.
+A `git` source is read with a `rev` or a `tag`, with or without a `version`; a `branch`, an
+entry naming both `rev` and `tag`, or an entry naming neither is a shape finding.
+So is a `tag` that is not a release tag (`v<version>` or `<package>-v<version>`), or one on a
+repository outside nifeos and partsfoundry.
 
 A dependency is new when the base's graph does not take its package from the same source. The
 package is the name cargo resolves: the `package =` of a renamed dependency, else its key. The
@@ -50,7 +54,7 @@ approval covers the organizations' own crates, in any manifest and any table. A 
 own when it is a git dependency on a repository that is ours for the repository being judged: the
 judging organization's own repositories, `template.repository`, and the exact
 `repositories_elsewhere` names in `settings/repository-settings.json` (read by
-helpers/organization.py), whatever `rev`, `branch` or `tag` it names; or when it is a plain
+helpers/organization.py), pinned by `rev` or `tag`; or when it is a plain
 crates.io requirement (only `version`, `features`, `default-features` and `optional` keys) whose
 package `helpers/own-crates.txt` marks `published`. That file is the one list of our crates' names,
 kept beside this file. A git dependency that also has a `version` is approved only when the list
@@ -102,7 +106,7 @@ SHAPES = {
                   'dependencies'},
     'target': {'dependencies', 'dev-dependencies', 'build-dependencies'},
     'source': ({'version'}, {'path'}, {'path', 'version'}, {'git', 'rev'}, {'git', 'rev', 'version'},
-               {'package', 'version'}),
+               {'git', 'tag'}, {'git', 'tag', 'version'}, {'package', 'version'}),
     'option': {'features': list, 'default-features': bool, 'optional': bool},
 }
 
@@ -125,6 +129,11 @@ def workspace_member_dirs(path):
 # A git dependency URL on GitHub. The whole URL must match, and organization.owns judges the two
 # halves exactly, so a look-alike organization or repository is not ours.
 GITHUB_GIT_URL = re.compile(r'https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?')
+# A release tag as the release workflow names it (`tag_prefix` in helpers/crate_info.py),
+# without the package prefix, which `unread_entry` strips.
+RELEASE_TAG = re.compile(r'v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?')
+# The organizations whose repositories a `tag` may pin.
+TAG_ORGANIZATIONS = ('nifeos', 'partsfoundry')
 # The keys that leave a dependency a plain crates.io requirement.
 PLAIN_REQUIREMENT_KEYS = frozenset({'version', 'features', 'default-features', 'default_features',
                                     'optional'})
@@ -208,8 +217,8 @@ def dependency_tables(data, keys=DEPENDENCY_KEYS):
     return [(table, node) for table, node in out if isinstance(node, dict)]
 
 
-def unread_entry(spec):
-    """What `SHAPES` does not list in one dependency entry, in words; '' when the rule reads it."""
+def unread_entry(name, spec):
+    """What `SHAPES` does not list in the dependency entry `name`, in words; '' when the rule reads it."""
     if isinstance(spec, str):
         return ''
     if not isinstance(spec, dict):
@@ -218,7 +227,15 @@ def unread_entry(spec):
     if source not in SHAPES['source']:
         return f'the source keys are {json.dumps(sorted(source))}'
     wrong = [key for key in sorted(spec) if not isinstance(spec[key], SHAPES['option'].get(key, str))]
-    return f'the wrong type is given for {json.dumps(wrong)}' if wrong else ''
+    if wrong:
+        return f'the wrong type is given for {json.dumps(wrong)}'
+    if 'tag' in spec:
+        repository = GITHUB_GIT_URL.fullmatch(spec['git'])
+        if repository is None or repository.group(1).lower() not in TAG_ORGANIZATIONS:
+            return 'a tag on a repository outside our organizations'
+        if not RELEASE_TAG.fullmatch(spec['tag'].removeprefix(f'{name}-')):
+            return f'the tag {json.dumps(spec["tag"])} is not a release tag'
+    return ''
 
 
 def unread_shapes(data, path):
@@ -235,7 +252,7 @@ def unread_shapes(data, path):
 
     def entries(where, node):
         for name, spec in table(where, node, set()).items():
-            unread = unread_entry(spec)
+            unread = unread_entry(name, spec)
             if unread:
                 out.append(f'shape: {path}: {where}, entry {json.dumps(name)}: {unread}')
 
@@ -284,7 +301,7 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
     out = set()
     for table, node in dependency_tables(data, SHAPES['target'] if only_read else DEPENDENCY_KEYS):
         for name, spec in node.items():
-            if only_read and unread_entry(spec):
+            if only_read and unread_entry(name, spec):
                 continue
             package = spec.get('package') if isinstance(spec, dict) else None
             package = package if isinstance(package, str) else name
@@ -653,6 +670,9 @@ trybuild = "1"
 
     for spec in ('"0.4"', '{ version = "0.4" }', '{ path = "a" }', '{ path = "a", version = "0.4" }',
                  '{ git = "u", rev = "a" }', '{ git = "u", rev = "a", version = "0.4" }',
+                 '{ git = "https://github.com/partsfoundry/byte_glob", tag = "v1.0.0" }',
+                 '{ git = "https://github.com/partsfoundry/byte_glob", tag = "log-v1.0.0" }',
+                 '{ git = "https://github.com/partsfoundry/byte_glob", tag = "v0.1.0-pre.4", version = "0.4" }',
                  '{ package = "b", version = "0.4" }',
                  '{ version = "0.4", features = ["x"], default-features = false, optional = true }'):
         for table in ('dependencies', 'dev-dependencies', 'build-dependencies', 'workspace.dependencies',
@@ -666,7 +686,14 @@ trybuild = "1"
             ('{ workspace = true }', 'the source keys are ["workspace"]'),
             ('{ workspace = true, version = "0.4" }', 'the source keys are ["version", "workspace"]'),
             ('{ git = "u" }', 'the source keys are ["git"]'),
-            ('{ git = "u", tag = "a" }', 'the source keys are ["git", "tag"]'),
+            ('{ git = "u", rev = "a", tag = "v1.0.0" }', 'the source keys are ["git", "rev", "tag"]'),
+            ('{ git = "u", rev = "a", tag = "v1.0.0", version = "0.4" }',
+             'the source keys are ["git", "rev", "tag", "version"]'),
+            ('{ git = "https://github.com/partsfoundry/byte_glob", tag = "main" }', 'the tag "main" is not a release tag'),
+            ('{ git = "https://github.com/partsfoundry/byte_glob", tag = "wip-v1.0.0" }',
+             'the tag "wip-v1.0.0" is not a release tag'),
+            ('{ git = "https://github.com/example/log", tag = "v1.0.0" }',
+             'a tag on a repository outside our organizations'),
             ('{ git = "u", branch = "a" }', 'the source keys are ["branch", "git"]'),
             ('{ git = "u", rev = "a", path = "a" }', 'the source keys are ["git", "path", "rev"]'),
             ('{ git = "u", rev = "a", package = "b" }', 'the source keys are ["git", "package", "rev"]'),
@@ -731,6 +758,10 @@ trybuild = "1"
     for label, text in (
             ('a git dependency on a partsfoundry repository', f'byte_glob = {{ git = "{git_own}", rev = "a" }}'),
             ('the same with a .git suffix and a tag', f'byte_glob = {{ git = "{git_own}.git", tag = "v1" }}'),
+            ('a tag pin on a partsfoundry repository',
+             f'byte_glob = {{ git = "{git_own}", tag = "v0.1.0" }}'),
+            ('a tag pin with a version on a partsfoundry repository',
+             f'byte_glob = {{ git = "{git_own}", tag = "v0.1.0", version = "0.1" }}'),
             ('a git dependency under another key', f'b = {{ git = "{git_own}", branch = "main" }}'),
             ('a git dependency on nifeos/moho_abi',
              'moho_abi = { git = "https://github.com/nifeos/moho_abi", version = "0.1.0-pre.1" }'),
@@ -757,6 +788,9 @@ trybuild = "1"
             ('a third-party crate still holds', 'log = "0.4"', {('log', '0.4')}),
             ('a third-party git dependency still holds',
              'log = { git = "https://github.com/example/log", version = "0.4" }', {('log', '0.4')}),
+            ('a third-party git dependency on a tag still holds',
+             'log = { git = "https://github.com/example/log", tag = "v0.4.0", version = "0.4" }',
+             {('log', '0.4')}),
             ('a crates.io crate that only resembles an own name holds', 'moho_abi2 = "0.1"', {('moho_abi2', '0.1')}),
             ('a crate named like an own one with a hyphen holds', 'moho-abi = "0.1"', {('moho-abi', '0.1')}),
             ('a look-alike organization holds',
@@ -976,6 +1010,56 @@ trybuild = "1"
         expect('GITHUB_REPOSITORY partsfoundry fires on an example repository',
                (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
         expect('a matching owner prints no mismatch notice', r.stderr, '')
+        own_git = 'https://github.com/partsfoundry/byte_glob'
+        cli(base_manifest +
+            f'byte_glob = {{ git = "{own_git}", rev = "a", version = "0.1" }}\n',
+            '--owner', 'partsfoundry')
+        rev_pin = head()
+        with open(os.path.join(d, 'Cargo.toml'), 'w') as f:
+            f.write(base_manifest +
+                    f'byte_glob = {{ git = "{own_git}", tag = "v0.1.0", version = "0.1" }}\n')
+        with open(os.path.join(d, 'Cargo.lock'), 'w') as f:
+            f.write('[package]\nname = "byte_glob"\nversion = "0.1.0"\n'
+                    'source = "git+https://github.com/partsfoundry/byte_glob?tag=v0.1.0#'
+                    '0123456789abcdef0123456789abcdef01234567"\n')
+        git('add', 'Cargo.toml', 'Cargo.lock')
+        git('commit', '-q', '-m', 'release-tag pin')
+        r = judge(rev_pin, '--owner', 'partsfoundry')
+        expect('a rev-to-release-tag move with a ?tag= lock source is no finding',
+               (r.returncode, r.stdout), (1, ''))
+        tag_pin = head()
+        cli(base_manifest +
+            f'byte_glob = {{ git = "{own_git}", tag = "v0.2.0", version = "0.2" }}\n',
+            '--owner', 'partsfoundry')
+        r = judge(tag_pin, '--owner', 'partsfoundry')
+        expect('a move to a newer release tag is no finding', (r.returncode, r.stdout),
+               (1, ''))
+        cli(base_manifest + f'byte_glob = {{ git = "{own_git}", rev = "a" }}\n',
+            '--owner', 'partsfoundry')
+        rev_without_version = head()
+        cli(base_manifest + f'byte_glob = {{ git = "{own_git}", tag = "v0.1.0" }}\n',
+            '--owner', 'partsfoundry')
+        r = judge(rev_without_version, '--owner', 'partsfoundry')
+        expect('a rev-to-release-tag move without a version is no finding',
+               (r.returncode, r.stdout), (1, ''))
+        r = cli(base_manifest +
+                f'byte_glob = {{ git = "{own_git}", branch = "main", version = "0.1" }}\n',
+                '--owner', 'partsfoundry')
+        expect('a branch pin is held as a shape', (r.returncode, r.stdout), (
+            0, 'shape: Cargo.toml: [dependencies], entry "byte_glob": the source keys are '
+               '["branch", "git", "version"]\n'))
+        r = cli(base_manifest +
+                f'byte_glob = {{ git = "{own_git}", rev = "a", tag = "v0.1.0", version = "0.1" }}\n',
+                '--owner', 'partsfoundry')
+        expect('a pin naming both rev and tag is held as a shape', (r.returncode, r.stdout), (
+            0, 'shape: Cargo.toml: [dependencies], entry "byte_glob": the source keys are '
+               '["git", "rev", "tag", "version"]\n'))
+        r = cli(base_manifest +
+                'foreign = { git = "https://github.com/example/foreign", tag = "v0.4.0", '
+                'version = "0.4" }\n', '--owner', 'partsfoundry')
+        expect('a foreign release-tag pin is held as a dependency', (r.returncode, r.stdout), (
+            0, 'shape: Cargo.toml: [dependencies], entry "foreign": a tag on a repository outside our '
+               'organizations\ndependency: Cargo.toml: foreign 0.4\n'))
 
         # A manifest the engine cannot parse was not judged, and the finding says so.
         for label, text in (('an inline table over several lines',
