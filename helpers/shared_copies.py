@@ -44,9 +44,41 @@ class ExceptionError(Exception):
         self.messages = messages
 
 
+class Unreadable(Exception):
+    """A repository file that could not be read; its message is the finding or refusal."""
+
+
 def read_text(path):
     with open(path, encoding='utf-8', newline='') as handle:
         return handle.read()
+
+
+def repo_read_bytes(path, target):
+    try:
+        return target.read_bytes()
+    except (OSError, UnicodeDecodeError) as error:
+        raise Unreadable(f'shared-copies: {path}: unreadable: {error}')
+
+
+def repo_read_text(path, target):
+    try:
+        return read_text(target)
+    except (OSError, UnicodeDecodeError) as error:
+        raise Unreadable(f'shared-copies: {path}: unreadable: {error}')
+
+
+def template_read_bytes(path, source):
+    try:
+        return source.read_bytes()
+    except (OSError, UnicodeDecodeError) as error:
+        raise ManifestError(f'shared-copies: scaffold/{path}: {error}')
+
+
+def template_read_text(path, source):
+    try:
+        return read_text(source)
+    except (OSError, UnicodeDecodeError) as error:
+        raise ManifestError(f'shared-copies: scaffold/{path}: {error}')
 
 
 def write_text(path, text):
@@ -78,8 +110,13 @@ def load_manifest(template):
 
     for path in files:
         _check_relative(path, manifest_path)
-        if not (root / 'scaffold' / path).is_file():
+        source = root / 'scaffold' / path
+        if not source.is_file():
             raise ManifestError(f'shared-copies: {manifest_path}: scaffold/{path} is missing')
+        try:
+            source.read_bytes()
+        except (OSError, UnicodeDecodeError) as error:
+            raise ManifestError(f'shared-copies: {manifest_path}: scaffold/{path}: {error}')
 
     parts = data.get('parts', {})
     if not isinstance(parts, dict):
@@ -100,7 +137,10 @@ def load_manifest(template):
             raise ManifestError(f'shared-copies: {manifest_path}: parts.{path!r} has unknown key {unknown_part[0]!r}')
         if ('before' in spec) == ('sections' in spec):
             raise ManifestError(f'shared-copies: {manifest_path}: parts.{path!r} needs exactly one of before or sections')
-        page_text = read_text(page_path)
+        try:
+            page_text = read_text(page_path)
+        except (OSError, UnicodeDecodeError) as error:
+            raise ManifestError(f'shared-copies: {manifest_path}: scaffold/{path}: {error}')
         if 'before' in spec:
             pattern = spec['before']
             if not isinstance(pattern, str) or not pattern:
@@ -215,8 +255,20 @@ def check(repo, template):
 
     for path in manifest['files']:
         source = template_root / 'scaffold' / path
+        try:
+            source_bytes = template_read_bytes(path, source)
+        except ManifestError as error:
+            return 2, [str(error)]
         target = repo_root / path
-        same = target.is_file() and target.read_bytes() == source.read_bytes()
+        if target.is_file():
+            try:
+                repo_bytes = repo_read_bytes(path, target)
+            except Unreadable as error:
+                findings.append(str(error))
+                continue
+            same = repo_bytes == source_bytes
+        else:
+            same = False
         if same:
             continue
         if path in exceptions:
@@ -225,8 +277,12 @@ def check(repo, template):
             findings.append(f'shared-copies: {path}: differs from the release this repository pins')
 
     for path, part in manifest['parts'].items():
+        source = template_root / 'scaffold' / path
         if part[0] == 'before':
-            source_text = read_text(template_root / 'scaffold' / path)
+            try:
+                source_text = template_read_text(path, source)
+            except ManifestError as error:
+                return 2, [str(error)]
             template_split = split_before(source_text, part[1])
             if template_split is None:
                 return 2, [f'shared-copies: {path}: template has no separator line']
@@ -234,11 +290,19 @@ def check(repo, template):
             target = repo_root / path
             if not target.is_file():
                 findings.append(f'shared-copies: {path}: missing')
+                if path in exceptions:
+                    used.add(path)
                 continue
-            repo_text = read_text(target)
+            try:
+                repo_text = repo_read_text(path, target)
+            except Unreadable as error:
+                findings.append(str(error))
+                continue
             repo_split = split_before(repo_text, part[1])
             if repo_split is None:
                 findings.append(f'shared-copies: {path}: no line matching {part[2]}')
+                if path in exceptions:
+                    used.add(path)
                 continue
             if repo_split[0] != template_prefix:
                 if path in exceptions:
@@ -246,10 +310,20 @@ def check(repo, template):
                 else:
                     findings.append(f'shared-copies: {path}: differs from the release this repository pins')
         else:
-            source_text = read_text(template_root / 'scaffold' / path)
+            try:
+                source_text = template_read_text(path, source)
+            except ManifestError as error:
+                return 2, [str(error)]
             template_lines = source_text.splitlines(keepends=True)
             target = repo_root / path
-            repo_text = read_text(target) if target.is_file() else ''
+            if target.is_file():
+                try:
+                    repo_text = repo_read_text(path, target)
+                except Unreadable as error:
+                    findings.append(str(error))
+                    continue
+            else:
+                repo_text = ''
             repo_lines = repo_text.splitlines(keepends=True)
             page_differs = False
             for heading in part[1]:
@@ -284,9 +358,9 @@ def _whole_file_plan(path, source, target, exceptions, notes):
     if path in exceptions:
         notes.append(f'kept {path}')
         return None
-    source_bytes = source.read_bytes()
+    source_bytes = template_read_bytes(path, source)
     exists = target.is_file()
-    old_bytes = target.read_bytes() if exists else None
+    old_bytes = repo_read_bytes(path, target) if exists else None
     source_exec = os.stat(source).st_mode & 0o111
     old_exec = (os.stat(target).st_mode & 0o111) if exists else None
     changed = (not exists) or old_bytes != source_bytes or source_exec != old_exec
@@ -306,7 +380,7 @@ def _sync_parts(repo_root, template_root, manifest, exceptions, notes):
             notes.append(f'kept {path}')
             continue
         if part[0] == 'before':
-            source_text = read_text(source)
+            source_text = template_read_text(path, source)
             template_split = split_before(source_text, part[1])
             if template_split is None:
                 errors.append(f'shared-copies: {path}: template has no separator line')
@@ -316,7 +390,7 @@ def _sync_parts(repo_root, template_root, manifest, exceptions, notes):
                 notes.append(f'synced {path}')
                 operations.append(('copy', target, source))
                 continue
-            repo_text = read_text(target)
+            repo_text = repo_read_text(path, target)
             repo_split = split_before(repo_text, part[1])
             if repo_split is None:
                 errors.append(f'shared-copies: {path}: no line matching {part[2]}')
@@ -326,9 +400,9 @@ def _sync_parts(repo_root, template_root, manifest, exceptions, notes):
                 notes.append(f'synced {path}')
                 operations.append(('text', target, updated))
         else:
-            source_text = read_text(source)
+            source_text = template_read_text(path, source)
             template_lines = source_text.splitlines(keepends=True)
-            repo_text = read_text(target) if target.is_file() else ''
+            repo_text = repo_read_text(path, target) if target.is_file() else ''
             original = repo_text
             for heading in part[1]:
                 key = f'{path}:{heading}'
@@ -351,7 +425,7 @@ def _sync_parts(repo_root, template_root, manifest, exceptions, notes):
                 if repo_text != original:
                     notes.append(f'synced {key}')
                     original = repo_text
-            if repo_text != (read_text(target) if target.is_file() else ''):
+            if repo_text != (repo_read_text(path, target) if target.is_file() else ''):
                 operations.append(('text', target, repo_text))
     return operations, errors
 
@@ -376,10 +450,16 @@ def sync(repo, template, notes_path=None):
     for path in manifest['files']:
         source = template_root / 'scaffold' / path
         target = repo_root / path
-        plan = _whole_file_plan(path, source, target, exceptions, notes)
+        try:
+            plan = _whole_file_plan(path, source, target, exceptions, notes)
+        except (ManifestError, Unreadable) as error:
+            return 2, [str(error)]
         if plan is not None:
             operations.append(plan)
-    part_ops, part_errors = _sync_parts(repo_root, template_root, manifest, exceptions, notes)
+    try:
+        part_ops, part_errors = _sync_parts(repo_root, template_root, manifest, exceptions, notes)
+    except (ManifestError, Unreadable) as error:
+        return 2, [str(error)]
     if part_errors:
         return 2, part_errors
     operations.extend(part_ops)
@@ -413,6 +493,10 @@ def selftest():
     root = Path(__file__).resolve().parent.parent
     manifest_source = root / 'shared-copies.toml'
     scaffold_source = root / 'scaffold'
+
+    def snapshot(directory):
+        return {str(path.relative_to(directory)): (path.read_bytes(), os.stat(path).st_mode & 0o777)
+                for path in sorted(directory.rglob('*')) if path.is_file()}
 
     with tempfile.TemporaryDirectory() as temporary:
         scratch = Path(temporary)
@@ -613,6 +697,104 @@ def selftest():
                 any('docs/stranger-test.md' in item for item in errors), str(errors))
         _expect(failures, 'a missing separator leaves the file unchanged',
                 missing_separator_path.read_bytes() == saved_missing_separator)
+        write_text(missing_separator_path, synced_stranger)
+
+        # An unreadable template page is a manifest error, and sync writes nothing.
+        saved_template_stranger = template_stranger_path.read_bytes()
+        template_stranger_path.write_bytes(b'\xff\xfe')
+        before_template_page_sync = snapshot(repo)
+        code, findings = check(repo, template)
+        _expect(failures, 'an unreadable template page makes check exit 2',
+                code == 2 and any('docs/stranger-test.md' in item for item in findings),
+                f'exit {code}: {findings}')
+        code, errors = sync(repo, template)
+        _expect(failures, 'an unreadable template page makes sync exit 2',
+                code == 2 and any('docs/stranger-test.md' in item for item in errors),
+                f'exit {code}: {errors}')
+        _expect(failures, 'an unreadable template page makes sync write nothing',
+                snapshot(repo) == before_template_page_sync)
+        template_stranger_path.write_bytes(saved_template_stranger)
+
+        # An unreadable template whole file is a manifest error.
+        template_rustfmt = template / 'scaffold' / 'rustfmt.toml'
+        if os.geteuid() != 0:
+            rustfmt_mode = os.stat(template_rustfmt).st_mode & 0o777
+            os.chmod(template_rustfmt, 0)
+            code, findings = check(repo, template)
+            _expect(failures, 'an unreadable template whole file makes check exit 2',
+                    code == 2 and any('rustfmt.toml' in item for item in findings),
+                    f'exit {code}: {findings}')
+            code, errors = sync(repo, template)
+            _expect(failures, 'an unreadable template whole file makes sync exit 2',
+                    code == 2 and any('rustfmt.toml' in item for item in errors),
+                    f'exit {code}: {errors}')
+            os.chmod(template_rustfmt, rustfmt_mode)
+
+        # An unreadable repository page is a check finding and a sync refusal.
+        repo_stranger = repo / 'docs' / 'stranger-test.md'
+        saved_repo_stranger = repo_stranger.read_bytes()
+        repo_stranger.write_bytes(b'\xff\xfe')
+        code, findings = check(repo, template)
+        _expect(failures, 'an unreadable repository page makes check exit 1 naming it',
+                code == 1 and any('docs/stranger-test.md' in item and 'unreadable' in item
+                                  for item in findings), f'exit {code}: {findings}')
+        code, errors = sync(repo, template)
+        _expect(failures, 'an unreadable repository page makes sync exit 2 naming it',
+                code == 2 and any('docs/stranger-test.md' in item for item in errors),
+                f'exit {code}: {errors}')
+        _expect(failures, 'an unreadable repository page stays unchanged',
+                repo_stranger.read_bytes() == b'\xff\xfe')
+        repo_stranger.write_bytes(saved_repo_stranger)
+
+        # An unreadable repository whole file is a check finding and a sync refusal.
+        if os.geteuid() != 0:
+            saved_dependabot_bytes = dependabot.read_bytes()
+            saved_dependabot_mode = os.stat(dependabot).st_mode & 0o777
+            os.chmod(dependabot, 0)
+            code, findings = check(repo, template)
+            _expect(failures, 'an unreadable repository whole file makes check exit 1 naming it',
+                    code == 1 and any('.github/dependabot.yml' in item for item in findings),
+                    f'exit {code}: {findings}')
+            code, errors = sync(repo, template)
+            _expect(failures, 'an unreadable repository whole file makes sync exit 2',
+                    code == 2 and any('.github/dependabot.yml' in item for item in errors),
+                    f'exit {code}: {errors}')
+            _expect(failures, 'an unreadable repository whole file keeps its mode',
+                    (os.stat(dependabot).st_mode & 0o777) == 0)
+            os.chmod(dependabot, saved_dependabot_mode)
+            _expect(failures, 'an unreadable repository whole file keeps its bytes',
+                    dependabot.read_bytes() == saved_dependabot_bytes)
+
+        # A missing or separator-less before page keeps its exception live.
+        template3 = scratch / 'template3'
+        shutil.copytree(scaffold_source, template3 / 'scaffold')
+        shutil.copy2(manifest_source, template3 / 'shared-copies.toml')
+        repo3 = scratch / 'repo3'
+        shutil.copytree(template3 / 'scaffold', repo3)
+        (repo3 / '.github' / 'shared-copy-exceptions').write_text(
+            'docs/stranger-test.md # keep local\n', encoding='utf-8')
+        page3 = repo3 / 'docs' / 'stranger-test.md'
+        saved_page3 = page3.read_bytes()
+        lines3 = read_text(page3).splitlines(keepends=True)
+        write_text(page3, ''.join(line for line in lines3 if not line.startswith('Last run:')))
+        code, findings = check(repo3, template3)
+        _expect(failures, 'a separator-less page with an exception exits 1 naming it',
+                code == 1 and any('docs/stranger-test.md' in item for item in findings),
+                f'exit {code}: {findings}')
+        _expect(failures, 'a separator-less page exception is not stale',
+                not any('stale exception' in item for item in findings), str(findings))
+        page3.unlink()
+        code, findings = check(repo3, template3)
+        _expect(failures, 'a missing page with an exception exits 1 naming it missing',
+                code == 1 and any('docs/stranger-test.md' in item and 'missing' in item
+                                  for item in findings), f'exit {code}: {findings}')
+        _expect(failures, 'a missing page exception is not stale',
+                not any('stale exception' in item for item in findings), str(findings))
+        page3.write_bytes(saved_page3)
+        code, findings = check(repo3, template3)
+        _expect(failures, 'a matching page still makes its exception stale',
+                code == 1 and any('docs/stranger-test.md: stale exception' in item
+                                  for item in findings), f'exit {code}: {findings}')
 
     if failures:
         for failure in failures:
