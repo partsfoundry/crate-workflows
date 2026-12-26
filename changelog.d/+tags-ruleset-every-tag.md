@@ -1,1 +1,0 @@
-- The tags ruleset in `settings/repository-settings.json` covers every tag, so only the release app makes, moves or deletes one. Run `script/apply-settings` on a repository when its pin moves to this release; `script/check-settings` reports the old pattern as drift until then. A repository whose pin is older reports the new pattern as drift instead.

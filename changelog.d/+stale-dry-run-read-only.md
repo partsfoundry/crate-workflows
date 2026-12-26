@@ -1,1 +1,0 @@
-- `stale-pull-requests.yml` takes its caller's grant (`contents: read`, `issues: write`, `pull-requests: write`), and `helpers/caller_permissions.py` checks the scaffold's caller of it. A caller that grants the three changes nothing; one that grants less no longer fails at startup, and its writes are refused. The selftest's dry run grants read only.
