@@ -1,1 +1,0 @@
-- `release.yml` stops a real publish before its tag when a dependency of ours has no package on crates.io, or one with an owner that `helpers/crates-io-owners.txt` does not name (`helpers/own_dependency_owners.py`). A dependency is ours when it comes by path with a version, or when `helpers/own-crates.txt` names it. A rehearsal warns of the same.
