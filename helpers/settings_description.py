@@ -81,7 +81,8 @@ def description(settings, repo, cargo_toml, standalone=True):
                 raise
             raise ValueError(
                 f'{name} has no entry in `descriptions`: a repository whose profile is not a '
-                f"crate's declares its description there, and its Cargo.toml cannot be read ({e})"
+                f'crate\'s declares its description in `.github/repository-settings.toml` '
+                f'(fallback: the `descriptions` table), and its Cargo.toml cannot be read ({e})'
             ) from e
     if text is None:
         raise ValueError(f'{name} has no description: add `description` to the [package] table of its '
