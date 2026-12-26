@@ -194,6 +194,13 @@ def section_span(lines, heading):
     return None
 
 
+def _drop_trailing_blank_lines(lines):
+    end = len(lines)
+    while end > 0 and not lines[end - 1].strip():
+        end -= 1
+    return lines[:end]
+
+
 def parse_exceptions(repo, manifest):
     path = Path(repo) / '.github' / 'shared-copy-exceptions'
     if not path.is_file():
@@ -265,8 +272,11 @@ def check(repo, template):
                 repo_bytes = repo_read_bytes(path, target)
             except Unreadable as error:
                 findings.append(str(error))
+                if path in exceptions:
+                    used.add(path)
                 continue
-            same = repo_bytes == source_bytes
+            same = repo_bytes == source_bytes and (
+                os.stat(target).st_mode & 0o111) == (os.stat(source).st_mode & 0o111)
         else:
             same = False
         if same:
@@ -297,6 +307,8 @@ def check(repo, template):
                 repo_text = repo_read_text(path, target)
             except Unreadable as error:
                 findings.append(str(error))
+                if path in exceptions:
+                    used.add(path)
                 continue
             repo_split = split_before(repo_text, part[1])
             if repo_split is None:
@@ -321,6 +333,8 @@ def check(repo, template):
                     repo_text = repo_read_text(path, target)
                 except Unreadable as error:
                     findings.append(str(error))
+                    used.update(key for key in exceptions
+                                if key == path or key.startswith(path + ':'))
                     continue
             else:
                 repo_text = ''
@@ -328,7 +342,7 @@ def check(repo, template):
             page_differs = False
             for heading in part[1]:
                 start, end = section_span(template_lines, heading)
-                template_section = ''.join(template_lines[start:end])
+                template_section = ''.join(_drop_trailing_blank_lines(template_lines[start:end]))
                 span = section_span(repo_lines, heading)
                 key = f'{path}:{heading}'
                 if span is None:
@@ -338,7 +352,7 @@ def check(repo, template):
                     elif path not in exceptions:
                         findings.append(f'shared-copies: {key}: missing')
                 else:
-                    repo_section = ''.join(repo_lines[span[0]:span[1]])
+                    repo_section = ''.join(_drop_trailing_blank_lines(repo_lines[span[0]:span[1]]))
                     if repo_section != template_section:
                         page_differs = True
                         if key in exceptions:
@@ -410,7 +424,7 @@ def _sync_parts(repo_root, template_root, manifest, exceptions, notes):
                     notes.append(f'kept {key}')
                     continue
                 start, end = section_span(template_lines, heading)
-                template_section = ''.join(template_lines[start:end])
+                template_section = ''.join(_drop_trailing_blank_lines(template_lines[start:end]))
                 lines = repo_text.splitlines(keepends=True)
                 span = section_span(lines, heading)
                 if span is None:
@@ -421,7 +435,11 @@ def _sync_parts(repo_root, template_root, manifest, exceptions, notes):
                     else:
                         repo_text = template_section
                 else:
-                    repo_text = ''.join(lines[:span[0]]) + template_section + ''.join(lines[span[1]:])
+                    section_lines = lines[span[0]:span[1]]
+                    trimmed = _drop_trailing_blank_lines(section_lines)
+                    trailing = section_lines[len(trimmed):]
+                    repo_text = (''.join(lines[:span[0]]) + template_section
+                                 + ''.join(trailing) + ''.join(lines[span[1]:]))
                 if repo_text != original:
                     notes.append(f'synced {key}')
                     original = repo_text
@@ -676,7 +694,7 @@ def selftest():
         hooks = template / 'scaffold' / 'CONTRIBUTING.md'
         template_lines = read_text(hooks).splitlines(keepends=True)
         hooks_start, hooks_end = section_span(template_lines, '## Git hooks')
-        template_hooks_section = ''.join(template_lines[hooks_start:hooks_end])
+        template_hooks_section = ''.join(_drop_trailing_blank_lines(template_lines[hooks_start:hooks_end]))
         repo_contributing_path = repo / 'CONTRIBUTING.md'
         without_hooks = re.sub(r'(?ms)^## Git hooks\n.*?(?=^## )', '', read_text(repo_contributing_path))
         write_text(repo_contributing_path, without_hooks)
@@ -745,6 +763,16 @@ def selftest():
         _expect(failures, 'an unreadable repository page stays unchanged',
                 repo_stranger.read_bytes() == b'\xff\xfe')
         repo_stranger.write_bytes(saved_repo_stranger)
+        exceptions_path.write_text('docs/stranger-test.md # keep local\n', encoding='utf-8')
+        repo_stranger.write_bytes(b'\xff\xfe')
+        code, findings = check(repo, template)
+        _expect(failures, 'an unreadable repository page with an exception is still a finding',
+                code == 1 and any('docs/stranger-test.md' in item and 'unreadable' in item
+                                  for item in findings), f'exit {code}: {findings}')
+        _expect(failures, 'an unreadable repository page exception is not stale',
+                not any('stale exception' in item for item in findings), str(findings))
+        repo_stranger.write_bytes(saved_repo_stranger)
+        exceptions_path.unlink()
 
         # An unreadable repository whole file is a check finding and a sync refusal.
         if os.geteuid() != 0:
@@ -764,6 +792,33 @@ def selftest():
             os.chmod(dependabot, saved_dependabot_mode)
             _expect(failures, 'an unreadable repository whole file keeps its bytes',
                     dependabot.read_bytes() == saved_dependabot_bytes)
+
+        # A whole file whose bytes match but whose executable bit differs is a finding.
+        prepush = repo / '.githooks' / 'pre-push'
+        prepush_mode = os.stat(prepush).st_mode & 0o777
+        os.chmod(prepush, 0o644)
+        code, findings = check(repo, template)
+        _expect(failures, 'a mode-only whole-file difference makes check exit 1 naming it',
+                code == 1 and any('.githooks/pre-push' in item for item in findings),
+                f'exit {code}: {findings}')
+        exceptions_path.write_text('.githooks/pre-push # keep mode\n', encoding='utf-8')
+        code, findings = check(repo, template)
+        _expect(failures, 'an exception suppresses a mode-only difference',
+                code == 0 and findings == [], f'exit {code}: {findings}')
+        exceptions_path.unlink()
+        mode_notes_path = scratch / 'mode-notes'
+        code, errors = sync(repo, template, mode_notes_path)
+        _expect(failures, 'sync restores a whole-file executable bit', code == 0, str(errors))
+        mode_notes = mode_notes_path.read_text(encoding='utf-8').splitlines()
+        _expect(failures, 'sync notes the restored whole file',
+                'wrote .githooks/pre-push' in mode_notes, str(mode_notes))
+        _expect(failures, 'the restored mode matches the template executable bits',
+                (os.stat(prepush).st_mode & 0o111) ==
+                (os.stat(template / 'scaffold' / '.githooks' / 'pre-push').st_mode & 0o111),
+                f'{os.stat(prepush).st_mode & 0o777:o} vs {prepush_mode:o}')
+        code, findings = check(repo, template)
+        _expect(failures, 'check after restoring the mode exits 0',
+                code == 0 and findings == [], f'exit {code}: {findings}')
 
         # A missing or separator-less before page keeps its exception live.
         template3 = scratch / 'template3'
@@ -795,6 +850,47 @@ def selftest():
         _expect(failures, 'a matching page still makes its exception stale',
                 code == 1 and any('docs/stranger-test.md: stale exception' in item
                                   for item in findings), f'exit {code}: {findings}')
+
+        # A section last on the page ignores trailing blank lines.
+        template4 = scratch / 'template4'
+        shutil.copytree(scaffold_source, template4 / 'scaffold')
+        shutil.copy2(manifest_source, template4 / 'shared-copies.toml')
+        repo4 = scratch / 'repo4'
+        shutil.copytree(template4 / 'scaffold', repo4)
+        page4 = repo4 / 'CONTRIBUTING.md'
+        lines4 = read_text(page4).splitlines(keepends=True)
+        start4, end4 = section_span(lines4, '## Git hooks')
+        hooks4 = _drop_trailing_blank_lines(lines4[start4:end4])
+        write_text(page4, ''.join(lines4[:start4]) + ''.join(hooks4))
+        truncated_page4 = page4.read_bytes()
+        code, findings = check(repo4, template4)
+        _expect(failures, 'a last section with one trailing newline is not a finding',
+                code == 0 and findings == [], f'exit {code}: {findings}')
+        code, errors = sync(repo4, template4)
+        _expect(failures, 'sync of a last section exits 0', code == 0, str(errors))
+        _expect(failures, 'sync leaves a matching last section byte for byte',
+                page4.read_bytes() == truncated_page4)
+        changed_hooks = 'The repository keeps its optional hooks in `.githooks/`.'
+        template4_contributing = template4 / 'scaffold' / 'CONTRIBUTING.md'
+        write_text(template4_contributing, read_text(template4_contributing).replace(
+            'The repository keeps optional hooks in `.githooks/`.', changed_hooks, 1))
+        code, findings = check(repo4, template4)
+        _expect(failures, 'a changed last section makes check exit 1 naming it',
+                code == 1 and any('CONTRIBUTING.md:## Git hooks' in item for item in findings),
+                f'exit {code}: {findings}')
+        code, errors = sync(repo4, template4)
+        _expect(failures, 'sync of a changed last section exits 0', code == 0, str(errors))
+        page4_text = read_text(page4)
+        _expect(failures, 'the changed sentence reaches the last section',
+                changed_hooks in page4_text, page4_text)
+        _expect(failures, 'the last section ends with one newline',
+                page4_text.endswith('\n') and not page4_text.endswith('\n\n'),
+                repr(page4_text[-80:]))
+        _expect(failures, 'the last section keeps no later heading',
+                '## Running the checks locally' not in page4_text)
+        code, findings = check(repo4, template4)
+        _expect(failures, 'check after syncing the last section exits 0',
+                code == 0 and findings == [], f'exit {code}: {findings}')
 
     if failures:
         for failure in failures:
