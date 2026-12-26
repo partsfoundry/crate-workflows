@@ -249,9 +249,12 @@ def readme_section(text):
     """
     lines, fence, out, heading = text.split('\n'), None, None, None
     for line in lines:
-        mark = re.match(r'\s*(```|~~~)', line)
+        mark = re.match(r'\s*(`{3,}|~{3,})', line)
         if mark:
-            fence = None if fence == mark.group(1) else (fence or mark.group(1))
+            if fence is None:
+                fence = mark.group(1)
+            elif mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+                fence = None
         if not fence and re.match(r'#{1,2} ', line):
             if out is not None:
                 break
@@ -882,6 +885,14 @@ def selftest():
     english = load_english()
     for token in ('pre-release', 'pre-releases', 'fixed-capacity'):
         expect(f'is_word {token}', is_word(token, english), True)
+    fenced = '````\n```\n````\n## How it differs from fatfs\n\nfatfs 0.3.6 is compared.\n'
+    expect('a four-backtick fence keeps a shorter run inside and reads the section after it',
+           readme_section(fenced), ('How it differs from fatfs', ['', 'fatfs 0.3.6 is compared.', '']))
+    fenced_long = '````\n```\n`````\n## How it differs from fatfs\n\nfatfs 0.3.6 is compared.\n'
+    expect('a longer run of the same mark closes a four-backtick fence',
+           readme_section(fenced_long), ('How it differs from fatfs', ['', 'fatfs 0.3.6 is compared.', '']))
+    expect('a run of the other mark does not close a fence',
+           readme_section('```\n~~~\n## How it differs from fatfs\n```\n'), None)
 
     good_readme = '''# demo
 
