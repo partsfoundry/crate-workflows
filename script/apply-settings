@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply settings/repository-settings.json to a crate repository, with gh api.
 
-    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--defer RULE]... [--dry-run] [--labels-only]
+    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--defer RULE]... [--dry-run] [--labels-only] [--repository-settings PATH]
 
 `--crate` names the package whose crates.io entry decides the homepage (default: the repository
 name); `--topic` appends one more topic. The homepage follows the rule in
@@ -12,7 +12,8 @@ a wrong docs.rs link. When crates.io cannot be asked, the script prints a notice
 homepage alone for that run, because a guess is worse than a skip.
 The topics set are the shared ones, the repository's own entry in the file's `extra_topics` table
 (helpers/settings_topics.py), and each `--topic`. Setting topics replaces the list, so a crate's own
-topics must be in the table; a `--topic` that is not in the table is reported as drift by the next
+topics must be in the repository's settings file, or in the `extra_topics` table as the fallback; a
+`--topic` that is not in the table is reported as drift by the next
 check-settings run. `--dry-run` prints the topic list. The description is
 the `description` of the repository's Cargo.toml `[package]` on its default branch, read through the
 API, or the repository's own entry in the file's `descriptions` table (helpers/settings_description.py);
@@ -23,6 +24,12 @@ workspace repository of several members must pass every member with `--member`: 
 such a workspace without it, naming the members it reads from the root `Cargo.toml`. The values
 that differ by organization come from the file's `owners` entry for the repository's owner
 (helpers/settings_owner.py).
+The repository's own `.github/repository-settings.toml` on its default branch is read
+(`helpers/repository_settings.py`, provisional name), with the repository's row in
+`settings/repository-settings.json` as the fallback. When both exist they must agree, and a file
+that differs fails, as do an invalid or unreadable file. The run prints `settings source: <label>`
+before `profile: <name>`. `--repository-settings PATH` (provisional until calef's naming pass)
+reads a local file instead, for a repository that has no default branch yet.
 Every step reports what it did and what the API refused. A refusal is a
 finding, never a silent skip: some settings (organization teams, app installation permissions, the
 org Actions allowlist) need scopes a repository-scoped token does not carry, and the honest output
@@ -39,7 +46,8 @@ typo fails instead of quietly deferring nothing.
 `--labels-only` (provisional until calef's naming pass) sends only label requests: it reads the live
 labels, creates the missing required labels from `labels`, and recolors the required labels and
 any palette label the repository already has. It changes no other setting and skips every other
-read and write. `--dry-run` previews the same plan without writing.
+read and write; it makes one read of the repository's settings file before it starts. `--dry-run`
+previews the same plan without writing.
 """
 
 import argparse
@@ -61,6 +69,7 @@ import settings_description  # noqa: E402
 import settings_homepage  # noqa: E402
 import settings_labels  # noqa: E402
 import settings_owner  # noqa: E402
+import repository_settings  # noqa: E402
 import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
 
@@ -343,15 +352,22 @@ def main(argv):
                     help='leave a rule out of the ruleset payload, when what it needs is a code '
                          'change in the repository rather than a setting')
     ap.add_argument('--settings', default=str(SETTINGS))
+    ap.add_argument('--repository-settings',
+                    help='provisional: read a local repository settings file instead of the '
+                         'default branch')
     ap.add_argument('--labels-only', action='store_true',
-                    help='provisional: apply or recolor labels only, sending only label requests')
+                    help='provisional: apply or recolor labels only, after one read of the '
+                         'repository\'s settings file')
     args = ap.parse_args(argv[1:])
     raw = json.loads(open(args.settings).read())
     try:
-        profile, by_profile, declined = settings_profile.for_repository(raw, args.repo)
-    except settings_profile.Unclassified as e:
+        resolution = repository_settings.load(raw, args.repo, local=args.repository_settings)
+    except (settings_profile.Unclassified, repository_settings.Unreadable,
+            repository_settings.Invalid, repository_settings.Disagreement) as e:
         print(f'apply-settings: {e}', file=sys.stderr)
         return 1
+    profile, by_profile, declined = resolution.profile, resolution.settings, resolution.declined
+    print(f'settings source: {resolution.label}')
     print(f'profile: {profile}')
     for section, sentence in declined.items():
         print(f'{section}: not applied; {sentence}')
