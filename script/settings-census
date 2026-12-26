@@ -362,6 +362,25 @@ def selftest():
     expect('a question alone exits 0', code, 0)
     expect('main prints the question line', '  - o/a: question:' in out, True)
 
+    two = dict(fixture, kinds={'o/b': 'unpublished-crate', 'o/z': 'mystery', 'q/prog': 'program'})
+    listed = {'o': [('b', False), ('new', False), ('z', False)], 'q': [('prog', False)]}
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / 'repository-settings.json'
+        path.write_text(json.dumps(two), encoding='utf-8')
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            main(['settings-census', '--settings', str(path)], list_repositories=listed.get,
+                 fetch_file=no_file, package_of=lambda org, name: 'a_package',
+                 crates_ask=lambda name: (True, None))
+    lines = shown.getvalue().splitlines()
+    expect('main prints the profiles of every organization', lines[1:3],
+           ['settings-census: profiles: not-rust=0 program=1 published-crate=0 unpublished-crate=1',
+            'settings-census: not a crate: q/prog (program)'])
+    for start in ('  - o/b', '  - q/prog', '  - o/new', '  - kinds: o/z names', '  - o/b: question:'):
+        expect(f'main keeps {start.strip()} of two organizations',
+               any(line == start or (start.count(':') and line.startswith(start))
+                   for line in lines), True)
+
     published_profiles = {'o/p': 'published-crate', 'o/u': 'unpublished-crate', 'o/n': 'not-rust',
                           'o/prog': 'program'}
     packages = {'p': 'has_one', 'u': 'none_yet', 'n': None, 'prog': ''}
