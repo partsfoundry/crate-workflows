@@ -106,25 +106,17 @@
 
 ## The template's own settings
 
-`settings/repository-settings.json` is the description of a crate repository. This repository is the
-template: it publishes nothing and manages its own rulesets by hand, so `script/check-settings
-partsfoundry/crate-workflows` reports eight differences that are differences of kind, not drift:
+`settings/repository-settings.json` gives this repository the profile `not-rust`. The profile leaves
+features, merging, topics, the environment and rulesets to this repository, and `script/check-settings
+partsfoundry/crate-workflows` prints each as declined. It then reports three differences, and each is
+a choice this repository made:
 
-- `metadata.description`: the template has no `Cargo.toml`, because it publishes nothing, so there
-  is no description to read.
-- `metadata.topics`: topics belong to crates, and a crate's own topics go in `extra_topics`.
 - `actions`: every action and workflow is allowed, because the selftests call the actions they need.
 - `actions approval_policy`: `first_time_contributors` is this repository's own policy, not the
   crate policy.
-- `actions allowlist`: with every action allowed there is no allowlist to read, and the selftests
-  call the actions they need.
-- `environment crates-io`: the template has no `crates-io` environment, because it publishes
-  nothing.
-- ruleset `main: pull requests and the shared checks`: this repository's ruleset is `main: pull
-  requests and the selftest`.
-- ruleset `tags: only the release workflow makes one`: this repository's ruleset is `branches: no
-  delete or force-push (except bot-managed prefixes)`.
+- `actions allowlist`: with every action allowed there is no allowlist to read.
 
-Applying the file here is refused because it would replace the selftest ruleset and the no-delete
-ruleset, and the selftest is what proves the file works. A reader who runs `script/check-settings
-partsfoundry/crate-workflows` should expect these eight and read nothing else into them.
+Do not run `script/apply-settings` on this repository. It leaves the rulesets alone, but it would
+replace these three settings with the crate policy, and give the team `crate-maintainers` maintain
+access, which `script/check-settings` does not read. A reader who runs `script/check-settings
+partsfoundry/crate-workflows` should expect these three differences, and its exit code 1.

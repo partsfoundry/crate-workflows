@@ -31,8 +31,8 @@ pull request gets it when any of these holds:
   state `BLOCKED` when a required check fails or a required review is missing, and the sweep counts
   only the case where a failed check dates the wait. A failed check under any other merge state is
   not required and does not count.
-- it is a draft whose body carries no `Blocked on:` line: it is invisible to auto-merge until
-  someone names the blocker.
+- it is a draft whose body carries no visible `Blocked on:` line with words after the colon: it is
+  invisible to auto-merge until someone names the blocker.
 
 The label comes off at the next run when none of the four holds, and a pull request may carry both
 labels. The second label ignores `needs-architect` and `exempt-labels`: a conflict is a fact

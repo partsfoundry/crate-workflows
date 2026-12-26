@@ -34,6 +34,7 @@ crates or owners, or a crates.io that does not answer. `report` prints that as a
 """
 
 import contextlib
+import http.client
 import io
 import os
 import sys
@@ -91,7 +92,7 @@ def main(argv, lookup=look_up):
             raise RuntimeError('helpers/own-crates.txt names no crate, or cannot be read')
         names = judged(publishable_dependencies.metadata(manifest), own)
         found = findings(names, crates_io_owners.read_owners(crates_io_owners.OWNERS_FILE), lookup)
-    except (RuntimeError, OSError, ValueError, KeyError) as e:
+    except (RuntimeError, OSError, ValueError, KeyError, http.client.HTTPException) as e:
         text = publishable_dependencies.one_line(f'{manifest}: {e}')
         if mode == 'report':
             print(f'::warning::own_dependency_owners could not judge {text}')
@@ -119,6 +120,9 @@ def selftest():
 
     def broken(name):
         raise OSError(f'no answer for {name}')
+
+    def dropped(name):
+        raise http.client.IncompleteRead(b'')
 
     with tempfile.TemporaryDirectory() as d:
         def write(rel, text):
@@ -159,11 +163,13 @@ def selftest():
                 check(f'{case}, a stranger beside us', got[0] == 1 and 'not ours: someone' in got[2], got)
                 got = run(deps, [], table=table)
                 check(f'{case}, no such package', got[0] == 1 and f'Publish {name} first' in got[2], got)
-        for case, owners in (('a stranger', ['someone']), ('no package', []), ('no answer', broken)):
+        for case, owners in (('a stranger', ['someone']), ('no package', []), ('no answer', broken),
+                             ('a dropped response', dropped)):
             got = run(plain, owners, mode='report')
             check(f'report, {case}', got[0] == 0 and got[2].startswith('::warning::'), got)
-        got = run(plain, broken)
-        check('refuse, no answer', got[0] == 2 and got[2].startswith('::error::'), got)
+        for case, owners in (('no answer', broken), ('a dropped response', dropped)):
+            got = run(plain, owners)
+            check(f'refuse, {case}', got[0] == 2 and got[2].startswith('::error::'), got)
         for deps in ('serde = "1"', f'byte_glob = {{ {git} }}', 'member = { path = "../member" }'):
             got = run(deps, broken)
             check(f'{deps} is not looked up', got[0] == 0 and got[1] == [], got)

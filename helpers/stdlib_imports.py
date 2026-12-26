@@ -17,11 +17,16 @@ Name: provisional, minted 2026-11-28 (UTC) in nife by lane fix/lint-python-modul
 Every Python source under the scanned directories imports only modules in the running python3's
 `sys.stdlib_module_names`, or a module that is a file or package beside it, in one of the local
 directories. A source is a tracked `.py` file, a file whose shebang names python, or the body of a
-`python3 - <<'TAG'` heredoc in a shell script. Python is parsed, not grepped, so an import named in
-a docstring is not one.
+`python3 - <<'TAG'` or `"$py" - <<'TAG'` heredoc in a shell script. Python is parsed, not grepped, so
+an import named in a docstring is not one.
 
-The reason is that no package is installed by anything here. CI's runner image happens to carry
-PyYAML and a Mac's python3 often does not, so a third-party import passes CI and fails on a
+`$py` is the interpreter `script/lint` picks, and lint installs PyYAML for it from
+`helpers/lint-requirements.txt`. A heredoc that runs under it may therefore import `yaml` too, and
+nothing else from outside. The variable is read by its name: `$py`, `$python` or `$python3`, with or
+without braces and double quotes.
+
+The reason is that nothing installs a package for a plain `python3`. CI's runner image happens to
+carry PyYAML and a Mac's python3 often does not, so a third-party import passes CI and fails on a
 contributor's machine, as a traceback inside whichever section reached it first. A preflight can
 require Python 3.11 for `tomllib`; with this rule that is the whole of what the tooling's Python
 needs. YAML is read with `ruby -ryaml`, as the template's workflow parser does.
@@ -46,21 +51,25 @@ import tempfile
 DEFAULT_SCAN = ("helpers", "script", ".githooks")
 DEFAULT_LOCAL = ("helpers",)
 HEREDOC = re.compile(
-    r"python3?\b[^\n]*?\s-(?:\s[^\n]*)?<<-?\s*(['\"]?)(\w+)\1[^\n]*\n(.*?)\n[ \t]*\2[ \t]*$",
+    r"(?:(?P<picked>\$\{?py(?:thon3?)?\b\}?\"?)|python3?\b)[^\n]*?\s-(?:\s[^\n]*)?"
+    r"<<-?\s*(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)[^\n]*\n(?P<body>.*?)\n[ \t]*(?P=tag)[ \t]*$",
     re.S | re.M)
+# What lint installs for the interpreter it picks, by import name.
+PICKED_ALLOWS = frozenset({"yaml"})
 
 
 def sources(path, text):
-    """(label, first line, python source) for each Python source in one file."""
+    """(label, first line, python source, extra modules allowed) for each Python source in a file."""
     first = text.split("\n", 1)[0]
     if path.endswith(".py") or (first.startswith("#!") and "python" in first):
-        return [(path, 1, text)]
+        return [(path, 1, text, frozenset())]
     if not first.startswith("#!"):
         return []
     found = []
     for m in HEREDOC.finditer(text):
-        line = text.count("\n", 0, m.start(3)) + 1
-        found.append(("%s (heredoc %s)" % (path, m.group(2)), line, m.group(3)))
+        line = text.count("\n", 0, m.start("body")) + 1
+        allowed = PICKED_ALLOWS if m.group("picked") else frozenset()
+        found.append(("%s (heredoc %s)" % (path, m.group("tag")), line, m.group("body"), allowed))
     return found
 
 
@@ -83,14 +92,14 @@ def problems(root, paths, local):
         with open(full, encoding="utf-8", errors="replace") as f:
             text = f.read()
         dirs = [os.path.dirname(full)] + [os.path.join(root, d) for d in local]
-        for label, base, src in sources(path, text):
+        for label, base, src, allowed in sources(path, text):
             try:
                 tree = ast.parse(src)
             except SyntaxError as e:
                 out.append("%s:%s: does not parse as Python (%s)" % (path, base + (e.lineno or 1) - 1, e.msg))
                 continue
             for name, line in imported(tree):
-                if name in sys.stdlib_module_names:
+                if name in sys.stdlib_module_names or name in allowed:
                     continue
                 if any(os.path.exists(os.path.join(d, name + ".py")) or os.path.isdir(os.path.join(d, name))
                        for d in dirs):
@@ -130,6 +139,14 @@ def selftest():
         want = ["helpers/bad.py, line 2: imports yaml",
                 "helpers/bad.sh (heredoc PY), line 5: imports yaml"]
         assert len(got) == 2 and all(g.startswith(w) for g, w in zip(got, want)), got
+        # A heredoc run by the interpreter lint picks may import yaml, and no other package.
+        for word in ('"$py"', '$py', '"${py}"', '"$python3"', '${python}'):
+            picked = put("picked.sh", "#!/bin/sh\n%s - \"$1\" <<'PY'\nimport yaml\nPY\n" % word)
+            assert problems(root, [picked], local) == [], (word, problems(root, [picked], local))
+            picked = put("picked.sh", "#!/bin/sh\n%s - <<'PY'\nimport yaml\nimport requests\nPY\n" % word)
+            got = problems(root, [picked], local)
+            assert len(got) == 1 and got[0].startswith(
+                "helpers/picked.sh (heredoc PY), line 4: imports requests"), (word, got)
         # A tree's own module resolves only from a directory the caller names as local, or from
         # the importing file's own directory.
         assert problems(root, [put("sub.py", "import sibling\n")], local) == [], "a named local resolved"

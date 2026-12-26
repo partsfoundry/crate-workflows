@@ -182,7 +182,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # The bounded wait for the mutation run this commit lacks: the gate dispatches it, polls
-          # it, and judges the run it started as it judges one that was already there.
+          # it, and judges it by the reading it uses on one that was already there, repeated for a
+          # green run (helpers/mutation_dispatch.py, THE JUDGMENT).
           MUTATION_WAIT_MINUTES: 80
       - name: budget
         if: always()
