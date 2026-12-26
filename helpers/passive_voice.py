@@ -131,7 +131,7 @@ def count(text):
 
 # --- reading a document, as nife's prose ratchet reads it -------------------------------------------
 
-FENCE = re.compile(r'^\s*(```|~~~)')
+FENCE = re.compile(r'^\s*(`{3,}|~{3,})')
 COMMENT = re.compile(r'<!--.*?-->', re.S)
 FRONTMATTER = re.compile(r'\A---\n.*?\n---\n', re.S)
 HEADING = re.compile(r'^\s{0,3}#{1,6}(\s|$)')
@@ -152,7 +152,7 @@ def prose_lines(text):
     for n, line in enumerate(text.split('\n'), 1):
         m = FENCE.match(line)
         if fence:
-            if m and m.group(1) == fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
                 fence = None
             continue
         if m:
@@ -214,7 +214,7 @@ def unreleased_headings(text):
     for n, line in enumerate(_bare(text).split('\n'), 1):
         m = FENCE.match(line)
         if fence:
-            if m and m.group(1) == fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
                 fence = None
         elif m:
             fence = m.group(1)
@@ -234,7 +234,7 @@ def unreleased_only(text):
     for line in _bare(text).split('\n'):
         m = FENCE.match(line)
         if fence:
-            if m and m.group(1) == fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
                 fence = None
         elif m:
             fence = m.group(1)
@@ -313,6 +313,12 @@ def selftest():
     # What counts as prose.
     expect('inline code is one word', measure('Run `it is checked` now.')[1], [])
     expect('a fence is not prose', measure('Short.\n```\nit is checked\n```\n')[1], [])
+    expect('a four-backtick fence keeps a shorter run inside and reads prose after it',
+           measure('````\n```\n````\nThe row is checked.\n')[1], [(4, 'is checked')])
+    expect('a longer run of the same mark closes a four-backtick fence',
+           measure('````\n```\n`````\nThe row is checked.\n')[1], [(4, 'is checked')])
+    expect('a run of the other mark does not close a fence',
+           measure('```\n~~~\nThe row is checked.\n```\n')[1], [])
     expect('a comment is not prose', measure('Short.\n<!-- it is checked -->\n')[1], [])
     expect('a quote is removed', measure('He said "it is checked" twice.')[1], [])
     expect('a heading is not a sentence', measure('# It is checked\n\nText.')[1], [])
@@ -348,6 +354,14 @@ def selftest():
     expect('a subheading stays inside', cut('## Unreleased\n\n### Fixed\n\nIt is checked.\n')[1],
            [(5, 'is checked')])
     expect('the next level-2 heading ends it', cut('## Unreleased\n\n## BUGS\n\nIt is checked.\n')[1], [])
+    expect('a four-backtick fence keeps a shorter run inside and reads the heading after it',
+           unreleased_headings('````\n```\n````\n## Unreleased\n')[0], [4])
+    expect('a four-backtick fence keeps a shorter run inside and reads the Unreleased section',
+           cut('````\n```\n````\n## Unreleased\n\nIt is checked.\n')[1], [(6, 'is checked')])
+    expect('a run of the other mark does not close a fence before the heading',
+           unreleased_headings('```\n~~~\n## Unreleased\n```\n')[0], [])
+    expect('a run of the other mark does not close a fence before the Unreleased section',
+           unreleased_only('```\n~~~\n## Unreleased\n```\nIt is checked.\n').strip(), '')
     expect('a comment holding a heading does not end it',
            cut('## Unreleased\n\n<!--\n## 0.1.0\n-->\nIt is checked.\n')[1], [(6, 'is checked')])
     expect('a link-reference footer adds no words',
