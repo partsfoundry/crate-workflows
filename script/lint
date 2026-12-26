@@ -652,8 +652,24 @@ echo "==> workflow shape and budgets"
 # mutation.yml and waits for it, so a release caller without actions: write fails at the first
 # release it cuts, in every caller at once; the check reads the workflow, so a new permission
 # there needs no second list. The issue jobs of weekly.yml and mutation.yml inherit the caller's
-# token, so what they need is stated in the helper.
+# token, so what they need is stated in the helper. check / supply-chain runs the same helper for
+# release.yml in a caller repository at its pinned commit.
 "$py" helpers/caller_permissions.py
+# The fixture proves this gate refuses a caller without the permission and names it, that the
+# template's release caller passes, and that check.yml still holds the step.
+mkdir -p "$fixtures/caller-permissions"
+sed '/^      actions: write$/d' scaffold/caller-workflows/release.yml >"$fixtures/caller-permissions/release.yml"
+if "$py" helpers/caller_permissions.py --workflow release.yml --workflows-dir .github/workflows \
+	--callers "$fixtures/caller-permissions" 2>"$fixtures/caller-permissions.stderr"; then
+	fail "caller_permissions accepted a release caller without actions: write"
+fi
+grep -q 'actions: write' "$fixtures/caller-permissions.stderr" ||
+	fail "caller_permissions refusal did not name actions: write"
+"$py" helpers/caller_permissions.py --workflow release.yml --workflows-dir .github/workflows \
+	--callers scaffold/caller-workflows ||
+	fail "caller_permissions refused the template's release caller"
+grep -qF 'helpers/caller_permissions.py' .github/workflows/check.yml ||
+	fail "check.yml does not check a caller's permissions"
 grep -qF 'helpers/stale_pull_requests.py stalled' .github/workflows/stale-pull-requests.yml ||
 	fail "stale-pull-requests.yml does not ask helpers/stale_pull_requests.py which pull requests gain or lose stalled"
 grep -qF 'helpers/stale_pull_requests.py blocked' .github/workflows/stale-pull-requests.yml ||
