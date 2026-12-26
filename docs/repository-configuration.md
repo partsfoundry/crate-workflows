@@ -6,6 +6,14 @@ behavior. It also covers the two
 rulesets, the `crates-io` environment with a person as required reviewer, security features, Actions
 permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`. When the API refuses a setting, the script reports it and fails, never skipping it. `script/check-settings` reads the live settings
 back and fails on any difference. A repository's description is its Cargo.toml `description`; a crate without one fails. Its homepage follows one rule: an entry in the file's `own_sites` table is used as it stands; otherwise a package on crates.io whose `repository` field names this repository takes `https://docs.rs/<package>`; every other repository has the empty homepage. A first publish does not set it yet; [docs/known-limitations.md](known-limitations.md) says what to run. The weekly `settings-drift` job runs the check, so a hand edit is a red run.
+
+A repository's own settings live in `.github/repository-settings.toml` (provisional path), read
+from the default branch by `helpers/repository_settings.py` (provisional name). The tables in
+`settings/repository-settings.json` are the fallback, and they must agree with the file while both
+exist. `script/apply-settings` reads a local file with `--repository-settings PATH` (provisional)
+when the repository has no default branch yet. `script/check-settings` reports the source it read,
+refuses an unclassified repository and fails when the profile contradicts the root `Cargo.toml`.
+
 Its `template` block names the organization this template serves, the repository whose workflows
 callers pin, and the exact repositories elsewhere that count as ours. The `app` slugs name the
 trusted release Apps. `helpers/organization.py` (provisional name) reads both at run time, so a

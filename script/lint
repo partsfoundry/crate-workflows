@@ -691,6 +691,7 @@ for name in ('dry-run', 'blocked-dry-run'):
 PY
 # The second label is stuck by default, so the sweep never adds or removes blocked, which is a hold.
 "$py" - <<'PY' || fail "stale-pull-requests.yml does not label the second sweep with stuck by default, or names blocked as a label"
+import re
 import yaml
 
 sweep = yaml.safe_load(open('.github/workflows/stale-pull-requests.yml'))
@@ -698,9 +699,10 @@ default = sweep[True]['workflow_call']['inputs']['blocked-label'].get('default')
 assert default == 'stuck', f'blocked-label default is {default!r}, and must be stuck'
 for step in sweep['jobs']['stale']['steps']:
     run = step.get('run', '')
-    for literal in ('labels/blocked', 'labels[]=blocked', 'gh label create blocked',
-                    '--add-label blocked', '--remove-label blocked'):
+    for literal in ('labels/blocked', 'labels[]=blocked', 'gh label create blocked'):
         assert literal not in run, f'a step names the blocked label literally: {literal}'
+    matched = re.search(r"--(add|remove)-label[= ][\"']?blocked\b", run)
+    assert matched is None, f'a step names the blocked label literally: {matched.group(0)}'
 PY
 "$py" helpers/job_budget.py lint
 echo "ok"
@@ -908,6 +910,10 @@ echo "ok"
 
 echo "==> changelog sections (Unreleased and the newest two releases)"
 "$py" helpers/changelog_sections.py CHANGELOG.md
+echo "ok"
+
+echo "==> changelog fragments (one entry each)"
+"$py" helpers/changelog_fragments.py text changelog.d >/dev/null
 echo "ok"
 
 echo "==> actionlint (the workflow YAML's own linter)"

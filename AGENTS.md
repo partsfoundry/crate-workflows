@@ -24,6 +24,14 @@ from nife's own CI.
   `script/lint` refuses anything else.
 - A workflow that swallows a failure says where the failure goes.
 
+## Releases
+
+The owner of this repository cuts a release between two Sunday runs, with no approval asked, when an
+open issue in another repository waits for a change that has merged here and that no release holds
+([the ruling](https://github.com/partsfoundry/crate-workflows/issues/550#issuecomment-8084277191)).
+The dispatch, the checks before and after it, and what the rule does not cover are in
+[README.md, "The weekly release"](README.md#the-weekly-release).
+
 ## What gates this repository itself
 
 `script/lint` runs in `.github/workflows/selftest.yml` beside a live call of every reusable

@@ -20,9 +20,9 @@ directories. A source is a tracked `.py` file, a file whose shebang names python
 `python3 - <<'TAG'` or `"$py" - <<'TAG'` heredoc in a shell script. Python is parsed, not grepped, so
 an import named in a docstring is not one.
 
-`$py` is the interpreter `script/lint` picks, and lint installs PyYAML for it from
-`helpers/lint-requirements.txt`. A heredoc that runs under it may therefore import `yaml` too, and
-nothing else from outside. The variable is read by its name: `$py`, `$python` or `$python3`, with or
+`$py` is the interpreter `script/lint` picks, and lint refuses to run when it lacks the PyYAML
+of `helpers/lint-requirements.txt`. A heredoc that runs under it may therefore import `yaml`
+too, and nothing else from outside. The variable is read by its name: `$py`, `$python` or `$python3`, with or
 without braces and double quotes.
 
 The reason is that nothing installs a package for a plain `python3`. CI's runner image happens to
@@ -54,7 +54,7 @@ HEREDOC = re.compile(
     r"(?:(?P<picked>\$\{?py(?:thon3?)?\b\}?\"?)|python3?\b)[^\n]*?\s-(?:\s[^\n]*)?"
     r"<<-?\s*(?P<quote>['\"]?)(?P<tag>\w+)(?P=quote)[^\n]*\n(?P<body>.*?)\n[ \t]*(?P=tag)[ \t]*$",
     re.S | re.M)
-# What lint installs for the interpreter it picks, by import name.
+# What lint requires of the interpreter it picks, by import name.
 PICKED_ALLOWS = frozenset({"yaml"})
 
 

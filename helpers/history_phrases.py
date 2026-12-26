@@ -114,9 +114,12 @@ def file_hits(text, path=''):
     fence = None
     for n in range(start, len(lines)):
         line = lines[n]
-        mark = re.match(r'\s*(```|~~~)', line)
+        mark = re.match(r'\s*(`{3,}|~{3,})', line)
         if mark:
-            fence = None if fence == mark.group(1) else (fence or mark.group(1))
+            if fence is None:
+                fence = mark.group(1)
+            elif mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+                fence = None
             continue
         if fence:
             continue
@@ -143,6 +146,9 @@ def selftest():
         ('The tool is used to build the image. It was slow until warmed.', []),
         ('`PHYS_START` moved from 1 MiB to 32 MiB; the choice moved from the wait site.', []),
         ('```\nThis supersedes the 2026-09-19 ruling.\n```', []),
+        ('````\n```\n````\nThis supersedes the 2026-09-19 ruling.', ['supersede']),
+        ('````\n```\n`````\nThis supersedes the 2026-09-19 ruling.', ['supersede']),
+        ('```\n~~~\nThis supersedes the 2026-09-19 ruling.\n```', []),
         ('<!-- This supersedes it. -->', []),
         ('---\nstatus: DECIDED\nnote: superseded\n---\nBody.', []),
         ('<!-- history: exception. Reason: a dated run. -->\nThis supersedes it.', []),

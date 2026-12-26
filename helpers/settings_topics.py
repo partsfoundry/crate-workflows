@@ -45,7 +45,8 @@ def differences(settings, repo, live):
     if want == got:
         return []
     return [f'metadata.topics: missing {sorted(want - got)}, extra {sorted(got - want)}; '
-            'a crate\'s own topics belong in `extra_topics`']
+            'a crate\'s own topics belong in `.github/repository-settings.toml` under `topics`, '
+            'or in the `extra_topics` table as the fallback']
 
 
 def list_findings(topics, shared, where):

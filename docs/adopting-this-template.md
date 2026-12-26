@@ -100,25 +100,26 @@ the copy and the placeholders.
 
 ### The kinds row
 
-`settings/repository-settings.json` judges a repository by what it delivers. Before anything else,
-add the repository's full name to its `kinds` table and name one of four profiles:
+A repository's `.github/repository-settings.toml` (fallback: its row in the `kinds` table in
+`settings/repository-settings.json`) judges it by what it delivers. Before anything else, add a
+`profile` key there, naming one of four profiles:
 
 | profile | what the repository delivers |
 |---|---|
 | `published-crate` | Rust libraries that reach crates.io, so the `crates-io` environment with its reviewers is required |
 | `unpublished-crate` | Rust libraries that have not reached crates.io: every crate value except that environment, which is named for removal if it exists |
-| `program` | a Rust program: the description comes from a `descriptions` entry, the topics from `extra_topics`, `actions` states which actions may run, and the merge and tag rules belong to the repository |
-| `not-rust` | no Rust at the root: the description comes from a `descriptions` entry, which is required rather than optional, and the security toggles, the actions reading and the queue's labels are judged; the topics stay the repository's own, since the shared ones name Rust crates |
+| `program` | a Rust program: the description comes from a `description` key in `.github/repository-settings.toml` (fallback: a `descriptions` entry), the topics from a `topics` key in that file (fallback: `extra_topics`), `actions` states which actions may run, and the merge and tag rules belong to the repository |
+| `not-rust` | no Rust at the root: the description comes from a `description` key in `.github/repository-settings.toml` (fallback: a `descriptions` entry) and is required rather than optional, and the security toggles, the actions reading and the queue's labels are judged; the topics stay the repository's own, since the shared ones name Rust crates |
 
 A fork is not one of these repositories at all (ruled 2026-12-19 UTC): the organization holds what it
 governs, and a fork carries a project it does not. A carried fork lives in the personal account, which is
 where `nifeos/kani` went when its riscv64 patch series moved to `calef/kani`. A fork that reappears here
 has no row in `kinds`, so the census names it and no profile hides it.
 
-A repository with no row is refused, not judged as a crate: `check-settings` exits 2 as
-`unclassified`, and `script/apply-settings` refuses to apply anything. The refusal names the table,
-because silence reading as "crate" is what put a `crates-io` environment on a repository whose
-packages all say `publish = false`.
+A repository with neither a `.github/repository-settings.toml` nor a row is refused, not judged as
+a crate: `check-settings` exits 2 as `unclassified`, and `script/apply-settings` refuses to apply
+anything. The refusal names the file and the table, because silence reading as "crate" is what put
+a `crates-io` environment on a repository whose packages all say `publish = false`.
 
 The first release that publishes a crate moves its row to `published-crate` in the same change that
 creates the environment, so the first green reading includes it. Nothing else moves a row: the census
@@ -132,8 +133,9 @@ in `helpers/crates-io-owners.txt`. The selftest of `helpers/architect-label-rule
 name or the mark is missing; it does not ask crates.io.
 
 `script/settings-census` lists each organization's repositories that are not archived and fails for
-every public one the table lacks. It never names a private repository, because this file is public; it
-counts them and says how many it skipped. A repository's row leaves when it is archived.
+every public unarchived repository without `.github/repository-settings.toml`. It never names a
+private repository, because this file is public; it counts them and says how many it skipped. A
+repository's row leaves when it is archived.
 
 ### The homepage rule
 
@@ -172,8 +174,9 @@ takes only a deferrable rule name, so a typo fails rather than deferring nothing
 
 The first push must wait for `apply-settings`, because the Actions allowlist rejects a run that
 arrives before it. Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
-`settings/repository-settings.json` needs a `descriptions` entry for the repository's name;
-`apply-settings` refuses a crate with neither. `--cargo-toml` reads a local manifest, since a new
+`.github/repository-settings.toml` needs one (fallback: a `descriptions` entry in
+`settings/repository-settings.json`); `apply-settings` refuses a crate with none of them.
+`--cargo-toml` reads a local manifest, since a new
 repository has no default branch yet. The check ends with:
 
 ```text

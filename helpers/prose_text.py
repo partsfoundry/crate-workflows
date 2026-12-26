@@ -9,7 +9,7 @@ import sys
 CODE = re.compile(r'`[^`\n]*`')
 COMMENT = re.compile(r'<!--.*?-->', re.S)
 URL = re.compile(r'<https?://[^>\s]*>|\]\([^)\s]*\)|https?://\S+')
-FENCE = re.compile(r'\s*(```|~~~)')
+FENCE = re.compile(r'\s*(`{3,}|~{3,})')
 # A line of nothing but `[![alt](image)](link)` badges is the README's badge row: images, not prose.
 BADGE_LINE = re.compile(r'^\s*(?:\[!\[[^\]]*\]\([^)\s]+\)\]\([^)\s]+\)\s*)+$')
 
@@ -34,7 +34,10 @@ def markdown_lines(text):
         line = lines[n]
         mark = FENCE.match(line)
         if mark:
-            fence = None if fence == mark.group(1) else (fence or mark.group(1))
+            if fence is None:
+                fence = mark.group(1)
+            elif mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+                fence = None
             continue
         if fence or not line.strip() or BADGE_LINE.match(line):
             continue
@@ -53,7 +56,10 @@ def rust_lines(text):
         body = m.group(1)
         mark = FENCE.match(body)
         if mark:
-            fence = None if fence == mark.group(1) else (fence or mark.group(1))
+            if fence is None:
+                fence = mark.group(1)
+            elif mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+                fence = None
             continue
         if fence or not body.strip():
             continue
@@ -85,6 +91,14 @@ def selftest():
          [(1, 'See  and [text]().', False)]),
         ('a.rs', 'let EFI = 1; // EFI\n/// Doc line.\n//! Inner doc.\n', [(2, 'Doc line.', False), (3, 'Inner doc.', False)]),
         ('a.rs', '/// ```\n/// EFI\n/// ```\n/// after\n', [(4, 'after', False)]),
+        ('a.md', '````\n```\n````\nafter\n', [(4, 'after', False)]),
+        ('a.md', '````\n```\ncode\n```\n````\nafter\n', [(6, 'after', False)]),
+        ('a.md', '~~~~\n~~~\n~~~~\nafter\n', [(4, 'after', False)]),
+        ('a.md', '```\n~~~\n```\nafter\n', [(4, 'after', False)]),
+        ('a.md', '```\nEFI\n````\nafter\n', [(4, 'after', False)]),
+        ('a.rs', '/// ````\n/// ```\n/// ````\n/// after\n', [(4, 'after', False)]),
+        ('a.rs', '/// ```\n/// ~~~\n/// ```\n/// after\n', [(4, 'after', False)]),
+        ('a.rs', '/// ```\n/// EFI\n/// ````\n/// after\n', [(4, 'after', False)]),
         ('a.txt', 'EFI\n', []),
     ]
     failed = 0

@@ -3,8 +3,9 @@
 
     python3 settings_profile.py --selftest
 
-script/apply-settings and script/check-settings call `for_repository(settings, repo)` before
-helpers/settings_owner.py. The file's `kinds` table maps a repository's full name to one profile
+script/apply-settings and script/check-settings reach `for_repository` through
+helpers/repository_settings.py before helpers/settings_owner.py. The file's `kinds` table maps a
+repository's full name to one profile
 name, and its `profiles` table holds the values that differ from the shared ones. An unlisted
 repository raises `Unclassified`: the template judges a repository only after a person has said what
 it delivers. Silence is not "crate". That default was measured wrong on 2026-12-19, when
@@ -21,11 +22,12 @@ The four profiles, ruled 2026-12-19 (UTC):
   second requires no `crates-io` environment and names one for removal, because a crate that never
   publishes has no use for it. A first release moves a repository's row in the same change that
   creates the environment.
-- `program` judges a Rust repository that delivers a program: description from its `descriptions`
-  entry, its own topics, the actions reading, and the rulesets declined to the repository's own
-  record.
+- `program` judges a Rust repository that delivers a program: its description from a `description`
+  key in `.github/repository-settings.toml` (fallback: its `descriptions` entry), its own topics,
+  the actions reading, and the rulesets declined to the repository's own record.
 - `not-rust` judges the description, the security toggles, the actions reading and the queue's
-  labels, and declines the rest. It requires a `descriptions` entry: with no Cargo.toml to read,
+  labels, and declines the rest. It requires a `description` key in
+  `.github/repository-settings.toml` (fallback: a `descriptions` entry): with no Cargo.toml to read,
   an absent entry would read as a description nobody checked.
 
 The kinds table names public repositories only. A private repository is never named in this public
@@ -50,7 +52,8 @@ TABLES = ('kinds', 'profiles', 'overrides')
 
 
 class Unclassified(Exception):
-    """A repository with no row in `kinds`, so no profile says what it should be."""
+    """A repository with no settings file and no row in `kinds`, so no profile says what it should
+    be."""
 
     def __init__(self, repo, kinds=()):
         self.repo = repo
@@ -58,9 +61,9 @@ class Unclassified(Exception):
         names = ', '.join(self.kinds) if self.kinds else 'no profile'
         super().__init__(
             f'{repo} is unclassified: this template does not judge it, and no profile says what it '
-            f'should be. Add a row to `kinds` in settings/repository-settings.json naming one of '
-            f'{names}, with the reason. A repository is judged only after a person says what it '
-            f'delivers.')
+            f'should be. Add `profile` to `.github/repository-settings.toml` (fallback: a row in '
+            f'`kinds` in settings/repository-settings.json) naming one of {names}, with the reason. '
+            f'A repository is judged only after a person says what it delivers.')
 
 
 def tables(settings):

@@ -70,7 +70,7 @@ import readme_documents  # noqa: E402
 LABEL = 'readme_badges'
 BADGE = re.compile(r'\[!\[([^\]]*)\]\(([^)\s]+)\)\]\(([^)\s]+)\)')
 BADGE_LINE = re.compile(r'^\s*(?:\[!\[[^\]]*\]\([^)\s]+\)\]\([^)\s]+\)\s*)+$')
-FENCE = re.compile(r'\s*(```|~~~)')
+FENCE = re.compile(r'\s*(`{3,}|~{3,})')
 PUBLISHED = ('crates.io', 'docs.rs')
 ORDER = PUBLISHED + ('check', 'proofs', 'license', 'minimum Rust version')
 ALLOWED_IMAGE = re.compile(r'^https://(img\.shields\.io/|github\.com/[^/]+/[^/]+/actions/workflows/)')
@@ -133,7 +133,10 @@ def row_of(text):
     for k in range(n, len(lines)):
         mark = FENCE.match(lines[k])
         if mark:
-            fence = None if fence == mark.group(1) else (fence or mark.group(1))
+            if fence is None:
+                fence = mark.group(1)
+            elif mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+                fence = None
         elif not fence and BADGE_LINE.match(lines[k]):
             outside.append(k + 1)
     return title, row, outside
@@ -348,6 +351,14 @@ def selftest():
             failed.append(f'{label}: gave {got}, wanted {want}')
 
     expect('the row', GOOD, [])
+    fenced = GOOD + '\n````\n```\n````\n[![coverage](https://codecov.io/x.svg)](https://codecov.io/x)\n'
+    expect('a four-backtick fence keeps a shorter run inside and reads the badge line after it',
+           fenced, ['a badge line outside the row under the title'])
+    fenced_long = GOOD + '\n````\n```\n`````\n[![coverage](https://codecov.io/x.svg)](https://codecov.io/x)\n'
+    expect('a longer run of the same mark closes a four-backtick fence',
+           fenced_long, ['a badge line outside the row under the title'])
+    expect('a run of the other mark does not close a fence',
+           GOOD + '\n```\n~~~\n[![coverage](https://codecov.io/x.svg)](https://codecov.io/x)\n```\n', [])
     dual = '(MIT OR Apache-2.0) AND BSD-3-Clause'
     expect('a license with parentheses', GOOD.replace('MIT%20OR%20Apache--2.0',
                                                       shields(dual)), [],

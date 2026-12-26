@@ -74,6 +74,17 @@ fi
 case "$base" in
 repos/partsfoundry/rsext4) cat "$STUB_DIR/live.json" ;;
 repos/partsfoundry/rsext4/contents/Cargo.toml) cat "$STUB_DIR/cargo.toml" ;;
+repos/partsfoundry/rsext4/contents/.github/repository-settings.toml)
+	if [ -n "${STUB_REPOSITORY_SETTINGS_ERROR:-}" ]; then
+		printf 'gh: repository settings read failed (HTTP 500)\n' >&2
+		exit 1
+	fi
+	if [ -n "${STUB_REPOSITORY_SETTINGS:-}" ]; then
+		cat "$STUB_REPOSITORY_SETTINGS"
+		exit 0
+	fi
+	printf 'gh: Not Found (HTTP 404)\n' >&2
+	exit 1 ;;
 repos/partsfoundry/rsext4/labels)
 	if [ -n "${STUB_LABELS:-}" ]; then cat "$STUB_LABELS"; else echo '[]'; fi ;;
 repos/partsfoundry/rsext4/labels/*) echo '{}' ;;
@@ -538,8 +549,8 @@ if [ "$got" != 2 ]; then
 	fail=1
 fi
 
-# (e) a real labels-only run sends only label requests: the GET, a color-only PATCH for help wanted
-# and a POST for triaged.
+# (e) a real labels-only run sends only label requests beside one read of the settings file: the
+# GET, a color-only PATCH for help wanted and a POST for triaged.
 : >"$work/log"
 rc=0
 out="$(STUB_DIR="$work" STUB_LABELS="$work/labels-apply.json" STUB_LOG="$work/log" \
@@ -565,6 +576,11 @@ with open(sys.argv[1]) as f:
         if len(parts) < 4:
             sys.exit(f'bad log line: {line!r}')
         rows.append((parts[0], parts[1], parts[2], '\t'.join(parts[3:])))
+settings_path = 'repos/partsfoundry/rsext4/contents/.github/repository-settings.toml'
+settings_rows = [r for r in rows if r[1] == settings_path]
+if len(settings_rows) != 1 or settings_rows[0][0] != 'GET':
+    sys.exit(f'wanted one settings-file GET, got {settings_rows}')
+rows = [r for r in rows if r[1] != settings_path]
 if len(rows) != 3:
     sys.exit(f'wanted 3 requests, got {rows}')
 if any(not row[1].startswith('repos/partsfoundry/rsext4/labels') for row in rows):
@@ -591,7 +607,8 @@ then
 	fail=1
 fi
 
-# (f) apply-settings --labels-only on the declined-labels settings makes no request.
+# (f) apply-settings --labels-only on the declined-labels settings makes no request except one read
+# of the settings file.
 : >"$work/log"
 rc=0
 out="$(STUB_DIR="$work" STUB_LOG="$work/log" PATH="$work/bin:$PATH" \
@@ -607,13 +624,15 @@ if ! printf '%s\n' "$out" | grep -qxF 'apply-settings: nothing to apply; profile
 	printf '%s\n' "$out" >&2
 	fail=1
 fi
-if [ -s "$work/log" ]; then
-	echo "settings-main selftest: apply-settings labels-only, declined labels: made a request:" >&2
+if [ "$(wc -l <"$work/log")" -ne 1 ] ||
+	! grep -q '^GET.*repos/partsfoundry/rsext4/contents/\.github/repository-settings.toml' "$work/log"; then
+	echo "settings-main selftest: apply-settings labels-only, declined labels: wanted one settings-file GET alone:" >&2
 	cat "$work/log" >&2
 	fail=1
 fi
 
-# (h) a failed labels read refuses in both a real and a dry labels-only run, with no other request.
+# (h) a failed labels read refuses in both a real and a dry labels-only run, with no other request
+# beside one read of the settings file.
 for dry in "" "--dry-run"; do
 	: >"$work/log"
 	rc=0
@@ -630,13 +649,165 @@ for dry in "" "--dry-run"; do
 		printf '%s\n' "$out" >&2
 		fail=1
 	fi
-	if [ "$(wc -l <"$work/log")" -ne 1 ] ||
+	if [ "$(wc -l <"$work/log")" -ne 2 ] ||
+		! grep -qF 'repos/partsfoundry/rsext4/contents/.github/repository-settings.toml' "$work/log" ||
 		! grep -qF 'repos/partsfoundry/rsext4/labels?per_page=100' "$work/log"; then
-		echo "settings-main selftest: apply-settings labels-only, failed read '$dry': wanted the GET alone:" >&2
+		echo "settings-main selftest: apply-settings labels-only, failed read '$dry': wanted the settings-file GET and the labels GET alone:" >&2
 		cat "$work/log" >&2
 		fail=1
 	fi
 done
+
+# The repository's own settings file end to end: script/check-settings and script/apply-settings
+# read .github/repository-settings.toml, fall back to the table row, name the source they used,
+# refuse an invalid or disagreeing file, and check the profile against the root Cargo.toml.
+printf '{"topics": [%s, "filesystem"], "description": "A stand-in description", "homepage": ""}\n' \
+	"$shared" >"$work/live.json"
+settings_file="$work/repository-settings.toml"
+printf 'profile = "published-crate"\ntopics = ["filesystem"]\n' >"$settings_file"
+settings_other="$work/repository-settings-other.toml"
+printf 'profile = "published-crate"\ntopics = ["other"]\n' >"$settings_other"
+settings_not_rust="$work/repository-settings-not-rust.toml"
+printf 'profile = "not-rust"\ndescription = "A stand-in description"\n' >"$settings_not_rust"
+settings_bad="$work/repository-settings-invalid.toml"
+printf 'profile = 3\n' >"$settings_bad"
+no_row="$work/no-rsext4-settings.json"
+python3 - settings/repository-settings.json "$no_row" <<'PY'
+import json, sys
+
+settings = json.load(open(sys.argv[1]))
+settings['kinds'] = {k: v for k, v in settings['kinds'].items() if k != 'partsfoundry/rsext4'}
+with open(sys.argv[2], 'w') as f:
+    json.dump(settings, f)
+PY
+
+# 1. no file (HTTP 404) and the table row: the source line names the table row.
+rc=0
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, table row fallback: exit $rc, wanted 0 or 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if ! printf '%s\n' "$out" | grep -qxF 'settings source: settings/repository-settings.json (table row)'; then
+	echo "settings-main selftest: check-settings, table row fallback: no table-row source line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# 2. a repository settings file matching the row is read and reports no metadata finding.
+rc=0
+out="$(STUB_DIR="$work" STUB_REPOSITORY_SETTINGS="$settings_file" PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, repository settings file: exit $rc, wanted 0 or 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if ! printf '%s\n' "$out" | grep -qxF 'settings source: .github/repository-settings.toml'; then
+	echo "settings-main selftest: check-settings, repository settings file: no file source line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for key in metadata.topics metadata.description metadata.homepage; do
+	if printf '%s\n' "$out" | grep -q "$key"; then
+		echo "settings-main selftest: check-settings, repository settings file: reported $key:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
+
+# 3. a remote file that differs from the table row exits 2 and names the disagreement.
+rc=0
+out="$(STUB_DIR="$work" STUB_REPOSITORY_SETTINGS="$settings_other" PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 2 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	! printf '%s\n' "$out" | grep -q 'differ'; then
+	echo "settings-main selftest: check-settings, disagreeing file: exit $rc, wanted 2 and differ:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# 4. a failed settings-file read: check-settings exits 2, apply-settings exits 1, both naming the
+# file and neither calling the repository unclassified.
+rc=0
+out="$(STUB_DIR="$work" STUB_REPOSITORY_SETTINGS_ERROR=1 PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 2 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	! printf '%s\n' "$out" | grep -q '.github/repository-settings.toml' ||
+	printf '%s\n' "$out" | grep -q 'unclassified'; then
+	echo "settings-main selftest: check-settings, unreadable file: exit $rc, wanted 2 naming the file:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+rc=0
+out="$(STUB_DIR="$work" STUB_REPOSITORY_SETTINGS_ERROR=1 PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/apply-settings "$repo" --dry-run \
+	--cargo-toml "$work/cargo.toml" 2>&1)" || rc=$?
+if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	! printf '%s\n' "$out" | grep -q '.github/repository-settings.toml' ||
+	printf '%s\n' "$out" | grep -q 'unclassified'; then
+	echo "settings-main selftest: apply-settings, unreadable file: exit $rc, wanted 1 naming the file:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# 5. no file and a settings table with the row removed exits 2 as unclassified.
+rc=0
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/check-settings "$repo" --settings "$no_row" 2>&1)" || rc=$?
+if [ "$rc" != 2 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	! printf '%s\n' "$out" | grep -q 'unclassified'; then
+	echo "settings-main selftest: check-settings, no file and no row: exit $rc, wanted 2 and unclassified:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# 6. --repository-settings reads a local file; a matching file applies, a differing one names differ.
+rc=0
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" \
+	--repository-settings "$settings_file" 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	! printf '%s\n' "$out" | grep -qxF "settings source: .github/repository-settings.toml (local $settings_file)" ||
+	! printf '%s\n' "$out" | grep -qxF "apply-settings: (dry run) topics will be ['rust', 'no-std', 'formal-verification', 'kani', 'filesystem']"; then
+	echo "settings-main selftest: apply-settings, local repository settings file: exit $rc, wanted a clean dry run:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+rc=0
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" \
+	--repository-settings "$settings_other" 2>&1)" || rc=$?
+if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	! printf '%s\n' "$out" | grep -q 'differ'; then
+	echo "settings-main selftest: apply-settings, differing local repository settings file: exit $rc, wanted 1 and differ:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# 7. a not-rust profile with a root Cargo.toml is a finding.
+rc=0
+out="$(STUB_DIR="$work" STUB_REPOSITORY_SETTINGS="$settings_not_rust" PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" --settings "$no_row" 2>&1)" || rc=$?
+if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	! printf '%s\n' "$out" | grep -q 'profile not-rust: the root'; then
+	echo "settings-main selftest: check-settings, profile evidence: exit $rc, wanted 1 and the not-rust finding:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# 8. an invalid remote settings file exits 2, names the file and prints no traceback.
+rc=0
+out="$(STUB_DIR="$work" STUB_REPOSITORY_SETTINGS="$settings_bad" PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 2 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	! printf '%s\n' "$out" | grep -q '.github/repository-settings.toml'; then
+	echo "settings-main selftest: check-settings, invalid remote settings file: exit $rc, wanted 2 naming the file:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
 
 # (i) script/sync-labels sends each required label with its palette color.
 : >"$work/log"

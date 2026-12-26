@@ -52,6 +52,26 @@ the release as latest, with the `## Unreleased` entries of `CHANGELOG.md` as not
 `canary-adopt`, and opens a pull request that folds those entries under `## v<N>`. With no green
 commit since the newest tag it does nothing.
 
+The owner of this repository dispatches `release-weekly.yml` on `main`, with no inputs, when an
+open issue in another repository waits for a change that has merged here and that no release holds.
+The owner needs no approval
+([ruling](https://github.com/partsfoundry/crate-workflows/issues/550#issuecomment-8084277191)).
+The Sunday run and the workflow's own checks stay, and one release serves every issue that waits
+at that moment. Publishing a crate on crates.io is not covered.
+
+```sh
+gh workflow run release-weekly.yml --ref main
+```
+
+Before the dispatch, the owner checks that a green commit holds the change and that the last
+release's canary pull request is not red, and fixes a red canary first. The caller census for a
+new or stricter refusing check stays required ([docs/release-path.md](docs/release-path.md)).
+After it, the owner checks the release, the canary and the changelog pull request, and says on
+each waiting issue which release holds its change. Once the canary has adopted the release
+([docs/testing-a-release.md](docs/testing-a-release.md)), only the repositories whose issues waited
+move to it at once, each by its own owner; the others take it with their weekly Dependabot
+run.
+
 ## The release path
 
 `release.yml` runs on a dispatch naming a version: `gate`, `tag` and `publish`, the
@@ -158,7 +178,8 @@ runbook for a canary outside partsfoundry is
 Every caller pins one reusable workflow by a full 40-hex commit SHA, with the release tag in a
 trailing comment: `uses: partsfoundry/crate-workflows/.github/workflows/check.yml@<SHA> # v<N>`.
 Never pin a branch, `main` or a fork. Releases are lightweight `v<N>` tags. `release-weekly.yml`
-cuts one on Sundays at 22:00 UTC from the newest main commit whose `selftest` push run is green.
+cuts one from the newest main commit whose `selftest` push run is green, on Sundays at 22:00 UTC and
+when the owner dispatches it ([The weekly release](#the-weekly-release)).
 `git rev-parse v<N>^{commit}` prints the SHA of a tag. `helpers/scaffold_fill.py` writes
 `@<SHA> # <tag>` into every caller, and it writes the mutation cron line too. Dependabot's weekly
 `github-actions` run bumps the pin in the copied `dependabot.yml`. The lag check fails closed with
@@ -195,41 +216,9 @@ from [nifeos/agent_workflow](https://github.com/nifeos/agent_workflow), and reco
 
 ### Applying and checking settings
 
-Run both scripts from a Linux checkout of this repository, with `gh` authenticated. Before the
-first push, run:
-
-```sh
-script/apply-settings <owner/name> [--crate NAME] [--cargo-toml PATH] [--member CRATE]... [--dry-run]
-```
-
-The first push must wait for this: the Actions allowlist rejects a run that arrives before it.
-Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
-`settings/repository-settings.json` needs a `descriptions` entry for its name; `apply-settings`
-refuses a crate with neither.
-`apply-settings` merges `settings/repository-settings.json` for the repository's owner, reports
-every API refusal, and exits 1 with the list of what a person still owes. It never skips a setting.
-`script/check-settings <owner/name> [--member CRATE]... [--crate NAME]` reads the live settings
-back and fails on any difference. The weekly `settings-drift` job runs the same check with
-`SETTINGS_TOKEN`.
-A Cargo workspace repository of several members passes each crate with `--member`: both scripts
-refuse such a workspace without it, naming the members they read from the root `Cargo.toml`.
-The homepage rule applies to every profile that judges metadata, which is all four. `--crate NAME`
-names the package whose crates.io entry decides it, defaulting to the repository name.
-`apply-settings` sets the homepage, including the empty string that clears a wrong docs.rs link,
-and `check-settings` reports any difference. When crates.io cannot be asked, both print a notice
-and skip the homepage for that run rather than guess.
-[docs/known-limitations.md](docs/known-limitations.md) records that a first publish does not set
-the homepage yet. Neither script reads team membership, App installation or the organization fork
-approval policy.
-`check-settings` also compares each required check with the job names in the newest completed run
-of its workflow and reports any required check no job reports. On a public repository the three
-Actions reads answered 200 to a GitHub App installation token without Actions read (measured
-2026-12-20); a `SETTINGS_TOKEN` without Actions read and the weekly `github.token` fallback
-(contents: read) were not measured. On a private repository an installation token of the same App
-and grant, minted for that repository, answered 403 `Resource not accessible by integration` to the
-workflows, runs and jobs endpoints. Measured 2026-12-21; no completed run exists. With that token no
-required check is compared: the workflows read is refused. When a read is refused, the run prints a
-notice and skips the comparison for that workflow's required checks.
+`script/apply-settings` applies `settings/repository-settings.json` and `script/check-settings` reads
+the live settings back. The commands, the workspace handling, the homepage rule and the measured
+Actions reads are in [docs/applying-and-checking-settings.md](docs/applying-and-checking-settings.md).
 
 ### The template block and the owners entry
 
