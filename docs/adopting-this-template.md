@@ -115,10 +115,10 @@ governs, and a fork carries a project it does not. A carried fork lives in the p
 where `nifeos/kani` went when its riscv64 patch series moved to `calef/kani`. A fork that reappears here
 has no row in `kinds`, so the census names it and no profile hides it.
 
-A repository with no row is refused, not judged as a crate: `check-settings` exits 2 as
-`unclassified`, and `script/apply-settings` refuses to apply anything. The refusal names the table,
-because silence reading as "crate" is what put a `crates-io` environment on a repository whose
-packages all say `publish = false`.
+A repository with neither a `.github/repository-settings.toml` nor a row is refused, not judged as
+a crate: `check-settings` exits 2 as `unclassified`, and `script/apply-settings` refuses to apply
+anything. The refusal names the file and the table, because silence reading as "crate" is what put
+a `crates-io` environment on a repository whose packages all say `publish = false`.
 
 The first release that publishes a crate moves its row to `published-crate` in the same change that
 creates the environment, so the first green reading includes it. Nothing else moves a row: the census
