@@ -16,8 +16,9 @@ question. So `Blocked on: nothing at all` passes.
 **Where it is read.** In the body, on a visible line outside a fenced code block and outside an
 HTML comment. One inside a fenced code block is a quoted example and not a statement, and one
 inside an HTML comment is hidden; the check reads each as absent. A fenced block opens on a run of
-three or more backticks or tildes and closes only on a run of the same mark at least as long as
-the run that opened it. A body with no line at all is absent.
+three or more backticks or tildes, unless another backtick follows a backtick run on its line. It
+closes only on a run of the same mark at least as long as the run that opened it, with nothing but
+spaces or tabs after it. A body with no line at all is absent.
 
 The helper reads the body it is given, on standard input or from `--body-file`, and never calls
 the API, so its selftest needs no token.
@@ -27,7 +28,7 @@ Name: provisional, from the draft pull request lane (2026-12-15).
 import re
 import sys
 
-FENCE = re.compile(r'\s*(`{3,}|~{3,})')
+FENCE = re.compile(r'\s*(`{3,}(?!.*`)|~{3,})')
 LINE = re.compile(r'^\s*(?:[>*-]+\s*)*Blocked[ \t]+on[ \t]*:[ \t]*(.*)$', re.IGNORECASE)
 CONTENT = re.compile(r'[A-Za-z0-9]')
 CODE_OR_COMMENT = re.compile(r'`[^`]*`|<!--')
@@ -62,7 +63,8 @@ def blocked_on(body):
         if mark:
             if fence is None:
                 fence = mark.group(1)
-            elif mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence):
+            elif (mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence)
+                  and not line[mark.end():].strip(' \t')):
                 fence = None
             continue
         if fence:
@@ -123,6 +125,14 @@ def selftest():
          '```\n~~~\nBlocked on: waiting for #123\n```\n', True, 1),
         ('a run longer than the opener closes the fence',
          '```\ntext\n````\nBlocked on: waiting for #123\n', True, 0),
+        ('a fence that opens with a language name closes no open fence',
+         '```text\n```sh\n```\nBlocked on: waiting for #123\n', True, 0),
+        ('a closing fence followed only by spaces closes the fence',
+         '```\nBlocked on: inside the fence\n```   \nBlocked on: waiting for #123\n', True, 0),
+        ('a closing fence followed only by a tab closes the fence',
+         '```\nBlocked on: inside the fence\n```\t\nBlocked on: waiting for #123\n', True, 0),
+        ('a code span of three backticks on its own line opens no fence',
+         '```make```\n\n```make test```\n\nBlocked on: waiting for #123\n', True, 0),
     ]
     failed = 0
     for label, body, draft, want in cases:
