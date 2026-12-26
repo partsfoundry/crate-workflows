@@ -59,8 +59,8 @@ that label when any of these holds:
   least M minutes ago. GitHub reports `BLOCKED` when a required check fails or a required review is
   missing, and the failing check is what dates the wait. A failing check under any other merge
   state is not required and does not count;
-- it is a draft whose body carries no `Blocked on:` line, and no window: it is invisible to
-  auto-merge until someone states the blocker.
+- it is a draft whose body carries no visible `Blocked on:` line with words after the colon, and no
+  window: it is invisible to auto-merge until someone states the blocker.
 
 The label comes off a pull request that carries it when none of the four holds.
 
@@ -313,7 +313,7 @@ def blocked_shapes(pull_request, minutes, now):
         if failed is not None and (now - moment(failed)).total_seconds() >= minutes * 60:
             shapes.append(f'armed with a failing required check since {failed}')
     if pull_request['isDraft'] and not blocked_on(pull_request['body'] or ''):
-        shapes.append('draft with no Blocked on: line')
+        shapes.append('draft with no visible Blocked on: line that names a blocker')
     return shapes
 
 
