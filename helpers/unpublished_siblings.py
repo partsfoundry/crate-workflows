@@ -5,7 +5,8 @@
     python3 helpers/unpublished_siblings.py --selftest
 
 A crate may depend on a crate of nifeos or partsfoundry that has no release yet, written as
-`name = { version = "0.1.0", git = "https://github.com/partsfoundry/name", rev = "..." }`.
+`name = { version = "0.1.0", git = "https://github.com/partsfoundry/name", rev = "..." }` or
+the same entry pinned by a `tag` or a `branch`, or with no reference at all.
 `cargo package` keeps only the version in the packaged manifest and then resolves that manifest
 against crates.io, so the rehearsal of such a crate fails on `no matching package named ...` before
 it can check anything of its own.
@@ -30,8 +31,11 @@ Names here (`SIBLING_OWNERS`, `REPOSITORY`, `owner_of`) are provisional.
 `cargo publish --dry-run`, unpatched, and fails on an unpublished dependency as its real publish
 would.
 
-Each entry points at the git repository and the exact commit `cargo metadata` resolved, so the
-rehearsal builds what the manifest already builds. The step passes OUT.toml to `cargo package
+Each entry names the git repository and the reference the manifest uses (`rev`, `tag`, `branch`, or
+none when the manifest names none). Cargo then reads the patch as the dependency's own source and
+takes the commit `Cargo.lock` holds, so the rehearsal builds what the manifest already builds. A
+different reference to the same commit is another source to Cargo: it leaves the patch unused and
+changes `Cargo.lock`, which `cargo package` refuses. The step passes OUT.toml to `cargo package
 --config`; with no entry it writes no file and the rehearsal runs unchanged. A dependency crates.io
 has is never patched, even at a version the git source is ahead of: the rehearsal resolves it from
 crates.io as the real publish will, and fails if crates.io cannot satisfy it.
@@ -117,10 +121,13 @@ def owner_of(url):
 
 
 def plan(meta, manifest, owners=SIBLING_OWNERS, lookup=crate_exists, skipped=None):
-    """{package name: (url, commit)} for each direct git dependency of `owners` that is absent.
+    """{package name: (url, commit, key, value)} for each direct git dependency of `owners` that is
+    absent.
 
-    The commit is the one this crate's own dependency resolved to (its node in cargo's resolve), so
-    a sibling that another dependency pins at a different commit does not confuse it. A dependency
+    `key` and `value` are the `rev`, `tag` or `branch` its manifest entry names, or two empty
+    strings when it names none. The commit is the one this crate's own dependency resolved to (its
+    node in cargo's resolve), so a sibling that another dependency pins at a different commit does
+    not confuse it. A dependency
     with no version requirement is left alone: `cargo package` drops it (a dev-dependency) or refuses
     it. A versioned git dependency from another owner is named in `skipped`, when given, and left
     for cargo to resolve against crates.io as before.
@@ -161,6 +168,12 @@ def plan(meta, manifest, owners=SIBLING_OWNERS, lookup=crate_exists, skipped=Non
         if answers[name]:
             continue
         entry = found.pop()
+        commit = entry[1]
+        query = source[len('git+'):].partition('#')[0].partition('?')[2]
+        key, sep, value = query.partition('=')
+        if key not in ('rev', 'tag', 'branch') or not sep or not value:
+            key, value = '', ''
+        entry = (url, commit, key, value)
         if out.get(name, entry) != entry:
             raise RuntimeError(f'{name}: two git sources, {out[name]} and {entry}')
         out[name] = entry
@@ -170,8 +183,9 @@ def plan(meta, manifest, owners=SIBLING_OWNERS, lookup=crate_exists, skipped=Non
 def render(patches):
     lines = ['[patch.crates-io]']
     for name in sorted(patches):
-        url, commit = patches[name]
-        lines.append(f'{name} = {{ git = "{url}", rev = "{commit}" }}')
+        url, _, key, value = patches[name]
+        reference = f', {key} = "{value}"' if key else ''
+        lines.append(f'{name} = {{ git = "{url}"{reference} }}')
     return '\n'.join(lines) + '\n'
 
 
@@ -326,11 +340,12 @@ def selftest():
                                     check=True, capture_output=True, text=True).stdout.strip()
         check('the absent siblings are patched, each at the commit the crate itself resolved '
               '(not the one another dependency pins), a renamed dev-dependency by its package, and '
-              'an optional one', patches, {'sibling': (f'{owner}/sibling', sibling_rev),
-                        'optional_sibling': (f'{owner}/optional_sibling', optional_rev),
-                        'middle': (f'{owner}/middle', middle_rev),
-                        'second_sibling': (f'file://{second}/second_sibling', second_rev),
-                        'tester': (f'{owner}/tester', tester_rev)})
+              'an optional one', patches, {'sibling': (f'{owner}/sibling', sibling_rev, 'rev',
+                                                       sibling_rev),
+                        'optional_sibling': (f'{owner}/optional_sibling', optional_rev, '', ''),
+                        'middle': (f'{owner}/middle', middle_rev, '', ''),
+                        'second_sibling': (f'file://{second}/second_sibling', second_rev, '', ''),
+                        'tester': (f'{owner}/tester', tester_rev, '', '')})
         check('crates.io is asked once per versioned crate of the two organizations', sorted(asked),
               ['middle', 'optional_sibling', 'published_sibling', 'second_sibling', 'sibling', 'tester'])
         check('a versioned git dependency of another owner is named', skipped,
@@ -376,8 +391,8 @@ def selftest():
         with open(out) as f:
             written = f.read()
         check('an absent sibling writes the file and names it', (code, written, 'sibling is not on '
-              'crates.io' in printed), (0, render({'sibling': (f'{owner}/sibling', sibling_rev)}),
-                                        True))
+              'crates.io' in printed), (0, render({'sibling': (f'{owner}/sibling', sibling_rev, 'rev',
+                                                               sibling_rev)}), True))
         code, printed = command(owners, lambda n: True)
         check('with nothing to patch the stale file is removed and none is written',
               (code, os.path.exists(out)), (0, False))
@@ -426,6 +441,50 @@ def selftest():
             table = text.partition('[dependencies.sibling]\n')[2].partition('\n[')[0].strip()
             check('the packaged manifest names the sibling by version only', table,
                   'version = "0.2.0"')
+
+        # A sibling pinned by a tag, by a branch or by nothing: the patch must name the reference the
+        # manifest does, or cargo reads it as a different source and changes Cargo.lock.
+        for kind, key, value in [('tag', 'tag', 'v0.2.0'), ('branch', 'branch', 'feature'),
+                                 ('no', '', '')]:
+            name = f'{kind}_sibling'
+            pinned = os.path.join(org, name)
+            pinned_rev = git_crate(pinned, name, '0.2.0')
+            if key:
+                sh(pinned, 'git', key, value)
+            reference = f', {key} = "{value}"' if key else ''
+            fixture = os.path.join(d, f'{kind}_crate')
+            os.makedirs(os.path.join(fixture, 'src'))
+            fixture_manifest = os.path.join(fixture, 'Cargo.toml')
+            with open(fixture_manifest, 'w') as f:
+                f.write('[package]\nname = "crate_under_test"\nversion = "0.1.0"\nedition = "2021"\n'
+                        'license = "MIT"\ndescription = "fixture"\npublish = false\n\n[dependencies]\n'
+                        f'{name} = {{ version = "0.2.0", git = "{owner}/{name}"{reference} }}\n')
+            with open(os.path.join(fixture, 'src', 'lib.rs'), 'w') as f:
+                f.write(f'pub fn seven() -> u8 {{ {name}::sibling() }}\n')
+            patches = plan(metadata(fixture_manifest), fixture_manifest, owners, lookup=lambda n: False)
+            check(f'a sibling with {kind} reference keeps what its manifest names', patches,
+                  {name: (f'{owner}/{name}', pinned_rev, key, value)})
+            rendered = render(patches)
+            check(f'the rendered file, {kind} reference', rendered,
+                  f'[patch.crates-io]\n{name} = {{ git = "{owner}/{name}"{reference} }}\n')
+            config = os.path.join(d, f'{kind}-patch.toml')
+            with open(config, 'w') as f:
+                f.write(rendered)
+            sh(fixture, 'git', 'init', '-q')
+            commit(fixture, 'crate')
+            lock = os.path.join(fixture, 'Cargo.lock')
+            with open(lock, 'rb') as f:
+                lock_before = f.read()
+            run = subprocess.run(['cargo', 'package', '--offline', '--config', config,
+                                  '--manifest-path', fixture_manifest,
+                                  '--target-dir', os.path.join(d, f'{kind}-target')],
+                                 capture_output=True, text=True, check=False)
+            with open(lock, 'rb') as f:
+                lock_after = f.read()
+            check(f'the rehearsal packages and leaves Cargo.lock unchanged, {kind} reference',
+                  (run.returncode, lock_after == lock_before), (0, True))
+            if run.returncode:
+                print(run.stderr)
     print('unpublished_siblings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -459,7 +518,7 @@ def main(argv, lookup=crate_exists, owners=SIBLING_OWNERS):
     with open(out, 'w') as f:
         f.write(render(patches))
     for name in sorted(patches):
-        url, commit = patches[name]
+        url, commit, _, _ = patches[name]
         print(f'::notice::{name} is not on crates.io; the rehearsal builds it from {url} at {commit}. '
               f'A real publish needs {name} published first.')
     return 0
