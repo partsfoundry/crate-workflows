@@ -698,7 +698,8 @@ default = sweep[True]['workflow_call']['inputs']['blocked-label'].get('default')
 assert default == 'stuck', f'blocked-label default is {default!r}, and must be stuck'
 for step in sweep['jobs']['stale']['steps']:
     run = step.get('run', '')
-    for literal in ('labels/blocked', 'labels[]=blocked', 'gh label create blocked'):
+    for literal in ('labels/blocked', 'labels[]=blocked', 'gh label create blocked',
+                    '--add-label blocked', '--remove-label blocked'):
         assert literal not in run, f'a step names the blocked label literally: {literal}'
 PY
 "$py" helpers/job_budget.py lint
