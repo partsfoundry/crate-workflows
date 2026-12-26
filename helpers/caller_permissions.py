@@ -23,6 +23,13 @@ stale-pull-requests.yml that labels and comments.
 
 The scaffold callers are the source a crate repository copies, so they are checked here by
 default. A crate repository can run the same command against its own `.github/workflows`.
+
+`check / supply-chain` in `.github/workflows/check.yml` runs this helper for `release.yml` against
+the caller's `.github/workflows`, with the called workflow at the caller's pinned commit in
+`.crate-workflows/.github/workflows`, and a missing permission fails the caller's pull request,
+naming the caller file, job and permission. This caller step judges `release.yml` only, and the
+permissions a job inherits stay out of it. `script/lint` runs the helper over the template's
+`scaffold/` callers.
 """
 
 import re
@@ -55,6 +62,20 @@ def indent_of(line):
     return len(line) - len(line.lstrip(' '))
 
 
+def strip_comment(line):
+    """The line before a `#` comment that starts the line or follows a space outside quotes."""
+    quote = None
+    for i, ch in enumerate(line):
+        if quote is not None:
+            if ch == quote:
+                quote = None
+        elif ch in ('\'', '"'):
+            quote = ch
+        elif ch == '#' and (i == 0 or line[i - 1] == ' '):
+            return line[:i].rstrip()
+    return line
+
+
 def mapping(lines, start, indent):
     """The `key: value` pairs of the mapping that follows lines[start], at indent + 2."""
     out = {}
@@ -83,6 +104,18 @@ def normalize(value):
             return {'*': 'read'}
         if value in ('{}', ''):
             return {}
+        stripped = value.strip()
+        if stripped.startswith('{') and stripped.endswith('}'):
+            out = {}
+            for entry in stripped[1:-1].split(','):
+                name, sep, level = entry.partition(':')
+                if not sep:
+                    continue
+                name = name.strip().strip('"\'')
+                level = level.strip().strip('"\'')
+                if level in LEVEL:
+                    out[name] = level
+            return out
         return {}
     return {k: v for k, v in value.items() if v in LEVEL}
 
@@ -104,7 +137,7 @@ def block_after(lines, key, indent):
 
 def jobs(text):
     """[{'name', 'uses', 'permissions'}] in file order, from the top-level `jobs:` block."""
-    lines = text.splitlines()
+    lines = [strip_comment(line) for line in text.splitlines()]
     out, inside, current = [], False, None
     for i, line in enumerate(lines):
         if re.match(r'^jobs:\s*$', line):
@@ -135,7 +168,7 @@ def jobs(text):
 
 
 def parse(text):
-    lines = text.splitlines()
+    lines = [strip_comment(line) for line in text.splitlines()]
     found, value = block_after(lines, 'permissions', 0)
     return {'top': normalize(value) if found else None, 'jobs': jobs(text)}
 
@@ -177,7 +210,8 @@ def check(callers, workflows_dir, checked=CHECKED):
 
     findings = []
     for directory in callers:
-        for path in sorted(Path(directory).glob('*.yml')):
+        for path in sorted(list(Path(directory).glob('*.yml'))
+                           + list(Path(directory).glob('*.yaml'))):
             text = path.read_text()
             caller = parse(text)
             for job in caller['jobs']:
@@ -200,6 +234,8 @@ def check(callers, workflows_dir, checked=CHECKED):
 
 
 def selftest():
+    import contextlib
+    import io
     import tempfile
 
     ok = True
@@ -311,6 +347,89 @@ def selftest():
         expect('a stale caller that omits issues: write fails', len(got), 1)
         expect('the stale finding names the job and the permission',
                bool(got) and "the 'stale' job grants issues: nothing" in got[0], True)
+
+        # The real template files: the template's release caller passes, and a copy without
+        # actions: write fails naming the permission, the caller file and the release job.
+        template = Path(__file__).resolve().parent.parent
+        good_callers = template / 'scaffold' / 'caller-workflows'
+        template_workflows = template / '.github' / 'workflows'
+        expect('the template release caller passes',
+               check((str(good_callers),), template_workflows, ('release.yml',)), [])
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['caller_permissions.py', '--workflow', 'release.yml',
+                         '--workflows-dir', str(template_workflows),
+                         '--callers', str(good_callers)])
+        expect('the template release caller passes on the command line', code, 0)
+        expect('the template release caller prints nothing on standard output', out.getvalue(), '')
+        expect('the template release caller prints nothing on standard error', err.getvalue(), '')
+
+        good_text = (good_callers / 'release.yml').read_text()
+        bad_text = good_text.replace('      actions: write\n', '')
+        expect('the template release caller names actions: write', bad_text != good_text, True)
+        bad_callers = root / 'bad-release-callers'
+        bad_callers.mkdir()
+        write(bad_callers, 'release.yml', bad_text)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = main(['caller_permissions.py', '--workflow', 'release.yml',
+                         '--workflows-dir', str(template_workflows),
+                         '--callers', str(bad_callers)])
+        expect('a release caller without actions: write fails', code, 1)
+        expect('the refusal names actions: write', 'actions: write' in err.getvalue(), True)
+        expect('the refusal names the caller file',
+               str(bad_callers / 'release.yml') in err.getvalue(), True)
+        expect('the refusal names the release job', "'release'" in err.getvalue(), True)
+
+        # YAML spellings a hand-written caller may use: a trailing comment on a grant or the job
+        # key, an inline permissions mapping, and a .yaml caller file.
+        grant_comment = good_text.replace(
+            '      actions: write\n',
+            '      actions: write # the gate job starts mutation.yml\n')
+        expect('the grant comment changed the text', grant_comment != good_text, True)
+        grant_comment_callers = root / 'grant-comment-callers'
+        grant_comment_callers.mkdir()
+        write(grant_comment_callers, 'release.yml', grant_comment)
+        expect('a trailing comment on a grant passes',
+               check((str(grant_comment_callers),), template_workflows, ('release.yml',)), [])
+
+        mapping_block = (
+            '    permissions:\n'
+            '      contents: read\n'
+            '      # The release gate dispatches mutation.yml when the tagged commit has no run of '
+            'it, and waits\n'
+            '      # for that run; the dispatch is an Actions write on this repository.\n'
+            '      actions: write\n'
+            '      id-token: write\n')
+        inline = good_text.replace(
+            mapping_block,
+            '    permissions: { contents: read, actions: write, id-token: write }\n')
+        expect('the inline mapping changed the text', inline != good_text, True)
+        inline_callers = root / 'inline-callers'
+        inline_callers.mkdir()
+        write(inline_callers, 'release.yml', inline)
+        expect('an inline permissions mapping passes',
+               check((str(inline_callers),), template_workflows, ('release.yml',)), [])
+
+        job_comment = bad_text.replace('  release:\n', '  release: # cuts the tag\n')
+        expect('the job comment changed the text', job_comment != bad_text, True)
+        job_comment_callers = root / 'job-comment-callers'
+        job_comment_callers.mkdir()
+        write(job_comment_callers, 'release.yml', job_comment)
+        found = check((str(job_comment_callers),), template_workflows, ('release.yml',))
+        expect('a caller whose job key has a trailing comment is refused', len(found), 1)
+        expect('the job-comment refusal names the file, job and permission',
+               bool(found) and str(job_comment_callers / 'release.yml') in found[0]
+               and "'release'" in found[0] and 'actions: write' in found[0], True)
+
+        yaml_callers = root / 'yaml-callers'
+        yaml_callers.mkdir()
+        write(yaml_callers, 'release.yaml', bad_text)
+        found = check((str(yaml_callers),), template_workflows, ('release.yml',))
+        expect('a .yaml caller file is refused', len(found), 1)
+        expect('the .yaml refusal names the file, job and permission',
+               bool(found) and str(yaml_callers / 'release.yaml') in found[0]
+               and "'release'" in found[0] and 'actions: write' in found[0], True)
 
     print('caller_permissions selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1

@@ -82,7 +82,7 @@ gh workflow run release-weekly.yml --ref main -f refold=v36 -f fragments-commit=
 
 A release that adds or tightens a check that can refuse a caller's code censuses every caller's
 main before it publishes. The census runs the new or tightened check over each caller and files
-one issue per caller it refuses, listing the refused names. Each pin bump then waits on an issue
+one issue per caller it refuses, listing what it refuses. Each pin bump then waits on an issue
 that already exists, not on a red check nobody owns.
 
 From a checkout of this repository with `gh` authenticated, run:
@@ -96,15 +96,20 @@ python3 helpers/check_census.py census --check ordinals --version v<N> --file-is
 every repository of the served organizations whose workflows call the template workflow that runs
 the check, `check.yml` by default and `--workflow` for another. It skips the template repository
 and any private or archived repository. It clones each caller's default branch into a temporary
-directory. For each crate manifest the workflow names (`manifest-path`, default `Cargo.toml`), it
-runs the check over the crate's tracked `.rs` files after `helpers/naming_exempt_paths.py`. For
+directory. For a naming check, for each crate manifest the workflow names (`manifest-path`, default
+`Cargo.toml`), it runs the check over the crate's tracked `.rs` files after
+`helpers/naming_exempt_paths.py`. For
 `service_model` it also runs the prose check over every non-exempt tracked file. That check skips a
 stranger run report, as it does in `check / standalone`. `--repo <owner>/<name>` limits the run to
-named callers. `--check` names one refusing naming check:
-`ordinals`, `spelled_out`, `unit_symbols`, `access_widths`, `british_spelling`, `service_model`,
-`contract_names`, `question_shape`, `register_names` or `error_names`. A refusing check outside
-these ten joins `CHECKS` in the same pull request that adds it. Until it does, the release cannot
-claim a census.
+named callers. `--check` names one refusing check: the ten naming checks `ordinals`, `spelled_out`,
+`unit_symbols`, `access_widths`, `british_spelling`, `service_model`, `contract_names`,
+`question_shape`, `register_names` or `error_names`, or `caller_permissions`. `caller_permissions`
+runs `helpers/caller_permissions.py` once per caller repository, not per manifest, with the
+arguments `check / supply-chain` uses: `--workflow release.yml`, `--workflows-dir` naming this
+checkout's `.github/workflows` and `--callers` naming the clone's `.github/workflows`. Each line on
+standard error is one finding. The issue asks for the missing permission in the named file and job,
+not for a rename. A refusing check outside this list joins `CHECKS` in the same pull request that
+adds it. Until it does, the release cannot claim a census.
 
 `check / tests (32-bit)` is the exception, because the helper runs no crate's code. Its census is
 `helpers/tests-32-bit.sh` run by hand over each caller's default branch, for each manifest the
@@ -113,8 +118,9 @@ caller's workflow names. A person files one issue for each repository with a red
 
 Without `--file-issue` the run reports and exits 1 when any caller is refused. With it, the run
 opens or updates one `triaged` issue per refused caller, marked `<!-- check-census: <check> -->`.
-The issue lists every refused name with its file and line. A rerun rewrites that list only when
-the refused names change, and a run that refuses no name closes the issue. When the caller's main
+The issue lists every refused name with its file and line, or for `caller_permissions` asks for the
+missing permission in the named file and job. A rerun rewrites that list only when the refused names
+change, and a run that refuses no name closes the issue. When the caller's main
 moves but the list is unchanged, the census refreshes the commit and title without a comment.
 Filing needs write access to each caller's issues. A caller the census cannot judge exits 2, and
 no issue is touched on that run.
