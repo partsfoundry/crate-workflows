@@ -65,7 +65,7 @@ jobs:
             exit 0
           fi
           if grep -qx needs-architect <<< "$labels"; then
-            echo "needs-architect is on: an architect's ruling is owed (script/record-ruling $pr)"
+            echo "needs-architect is on: an architect's ruling is owed (script/record-ruling $pr is for the architect's own ruling on the pull request; a ruling already given releases the hold only through agents/repo-owner/scripts/ruling.py release after a final review, nifeos/agent_workflow skills/writing/SKILL.md)"
             exit 1
           fi
           echo "no hold label is on"

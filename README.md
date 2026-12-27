@@ -361,11 +361,13 @@ Run the settings drift check by hand:
 script/check-settings partsfoundry/example_thing
 ```
 
-Record an architect ruling on a pull request:
+Record the architect's own ruling on a pull request:
 
 ```sh
 script/record-ruling 12 --text "The new dependency is fine: it is no_std and proven."
 ```
+
+A ruling that is already given releases a labeler hold only through `ruling.py release` in a checkout of [nifeos/agent_workflow](https://github.com/nifeos/agent_workflow), after a final review, as ["Release a hold under a ruling"](https://github.com/nifeos/agent_workflow/blob/main/skills/writing/SKILL.md#release-a-hold-under-a-ruling) in its writing skill says. `script/record-ruling` records only the architect's own ruling on the pull request.
 
 ## Testing a release
 
