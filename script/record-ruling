@@ -9,6 +9,9 @@
 #     script/record-ruling 12 --link https://github.com/partsfoundry/example/pull/12#issuecomment-1
 #     script/record-ruling 12 --partial --text 'Fork 1: "Yes."'
 #
+# This records the architect's own ruling on the pull request. A ruling given elsewhere releases a
+# labeler hold only through agents/repo-owner/scripts/ruling.py release in nifeos/agent_workflow.
+#
 # # What it does
 #
 # Posts the ruling as a comment carrying `## Ruling (calef, <UTC time>)`, then removes
@@ -28,7 +31,7 @@ usage: script/record-ruling <number> (--text <ruling> | --file <path> | --link <
   <number>          the pull request or issue the ruling answers
   --text <ruling>   the ruling, in the architect's words where there are any (markdown)
   --file <path>     the same, read from a file
-  --link <url>      the ruling is recorded elsewhere; link it
+  --link <url>      where the architect's own ruling on this pull request is written; link it
   --held-by-lane    the ruling sends work back: also add held-by-lane
   --partial         rules on some of the asks only: post it, change no label, leave the question open
   --lane <name>     who is relaying, for the comment's first line (default: $CRATE_LANE, else
