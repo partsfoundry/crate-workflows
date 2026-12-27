@@ -17,6 +17,7 @@ Name: provisional, from partsfoundry/crate-workflows#534. The module, its public
 
 import collections
 import copy
+import json
 import subprocess
 import sys
 import tempfile
@@ -557,6 +558,13 @@ def selftest():
     resolution = load(fixture(), 'o/new', fetch_fn=lambda repo: good_text)
     expect('a file needs no table row', (resolution.source, resolution.profile),
            ('file', 'published-crate'))
+
+    real = json.loads((Path(__file__).resolve().parent.parent / 'settings' /
+                       'repository-settings.json').read_text(encoding='utf-8'))
+    resolution = load(real, 'nifeos/nife', fetch_fn=missing)
+    expect('nifeos/nife resolves from its table row', resolution.source, 'table')
+    expect('nifeos/nife admits Swatinem/rust-cache',
+           'Swatinem/rust-cache@*' in resolution.settings['actions']['patterns_allowed'], True)
 
     print('repository_settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
