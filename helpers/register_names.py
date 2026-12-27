@@ -42,7 +42,9 @@ Five rules, each judged on the names the crate defines (helpers/rust_names.py sa
 `.github/register-name-exemptions`, one entry per line, `<path> <name> <reason>`: the path from the
 repository root, the exact item name, and why the name stays. `#` starts a comment line and a
 blank line is skipped. An entry with no reason exits 2; an entry that matches no refused name in
-the files judged fails, so it cannot outlive the code it was written for. It exempts this check's
+the files judged here stays live while the repository file it names holds a refused name it
+accepts, and one that matches no refused name in the repository either fails, so it cannot outlive
+the code it was written for. It exempts this check's
 findings for that one item, and every other naming check still reads the file. `--exemptions PATH`
 reads another file; a missing file exempts nothing, and the verdict line says which it was:
 `exemptions none at <path>` or `exemptions <N> entries from <path>`.
@@ -66,6 +68,8 @@ BUGS:
   (`0xFF00`) is not read; a reviewer reads those.
 - Whether a name spells out what a register is stays a reader's judgment: this check refuses the
   spec's own abbreviation only where the doc comment states it as the source.
+- An entry whose file no run judges (an exempt path, or a file in no crate) is not reported
+  while that file holds the refused name.
 """
 
 import os
@@ -208,6 +212,13 @@ def findings(definition, words, path=''):
     return out
 
 
+def refused_findings(definition, words, path):
+    """`[(message, keepable)]` of `findings` that `definition` does not keep for itself."""
+    kept = rust_names.kept(definition)[0]
+    return [(message, keepable) for message, keepable in findings(definition, words, path)
+            if not (keepable and kept)]
+
+
 def judge(path, found, words, exemptions=None, used=None):
     """`[message]` for each refused finding, skipping one exempted by `(path, name)`."""
     bad = []
@@ -215,11 +226,7 @@ def judge(path, found, words, exemptions=None, used=None):
     used = used if used is not None else set()
     where = exemptions_file.normal_path(path)
     for d in found:
-        refused = []
-        for message, keepable in findings(d, words, path):
-            if keepable and rust_names.kept(d)[0]:
-                continue
-            refused.append((message, keepable))
+        refused = refused_findings(d, words, path)
         if not refused:
             continue
         key = (where, d.name)
@@ -237,15 +244,31 @@ def judge(path, found, words, exemptions=None, used=None):
     return bad
 
 
-def stale_entries(entries, used, path):
-    """`[message]` for each exemptions entry no refused name matched in this run."""
+def stale_entries(entries, used, path, words=None):
+    """`[message]` for each exemptions entry no refused name matched in this run or, with `words`,
+    in the repository file the entry names."""
     name = os.path.basename(path) if path else 'register-name-exemptions'
     out = []
     for key, entry in entries.items():
-        if key not in used:
-            out.append(f'{name}:{entry["line"]}: {key[0]} {key[1]} matches no refused name in the '
-                       'files judged here; remove the entry')
+        if key in used:
+            continue
+        if words is not None and holds_refused(key[0], key[1], words):
+            continue
+        out.append(f'{name}:{entry["line"]}: {key[0]} {key[1]} matches no refused name in the '
+                   'files judged here; remove the entry')
     return out
+
+
+def holds_refused(path, name, words):
+    """Whether the repository file `path` defines an item named `name` that the rules refuse."""
+    if not path.endswith('.rs'):
+        return False
+    try:
+        text = Path(path).read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        return False
+    return any(d.name == name and refused_findings(d, words, path)
+               for d in rust_names.file_definitions(path, text))
 
 
 def exemptions_state(path, entries):
@@ -288,7 +311,7 @@ def run(argv):
                                                                        errors='replace'))
         judged += len(found)
         bad += judge(path, found, words, entries, used)
-    stale = stale_entries(entries, used, args.exemptions)
+    stale = stale_entries(entries, used, args.exemptions, words)
     for line in stale:
         print(f'register_names: {line}', file=sys.stderr)
     for line in bad:
@@ -335,6 +358,9 @@ pub const CONTROLLER_CAPABILITIES_MASK: u32 = 0xFF;
 /// **Page size** (PAGE_SIZE, a datasheet).
 #[doc(alias = "page size")]
 pub const PAGE_SIZE: usize = 4096;
+/// **Region address** (region_address, the Example Device Specification, section 2).
+#[doc(alias = "region physical address")]
+pub fn region_address() -> u64 { 0 }
 pub fn count(len: usize) -> usize { let size = len; size }
 '''
     found = rust_names.definitions(src)
@@ -358,6 +384,7 @@ pub fn count(len: usize) -> usize { let size = len; size }
     failed += selftest_size_named_opcode(words)
     failed += selftest_vocabulary(words)
     failed += selftest_exemptions(words)
+    failed += selftest_exemptions_workspace(words)
     failed += selftest_exemptions_state(words)
     if failed:
         return 1
@@ -564,6 +591,66 @@ pub const OTHER_OFFSET: usize = 0x1004;
         if not exemptions_file.load(str(path), ('path', 'name'))[1]:
             failed += 1
             print('register_names selftest: an entry with no reason must fail', file=sys.stderr)
+    return failed
+
+
+def selftest_exemptions_workspace(words):
+    """An entry another crate of the same repository uses is live; an entry matching no refused
+    name in the repository is stale."""
+    import contextlib
+    import io
+    import tempfile
+    failed = 0
+
+    def expect(label, got, want):
+        nonlocal failed
+        if got != want:
+            failed += 1
+            print(f'register_names selftest: {label}: got {got!r}, wanted {want!r}',
+                  file=sys.stderr)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        def write(rel, text):
+            path = Path(tmp, rel)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding='utf-8')
+
+        write('Cargo.toml', '[package]\nname = "a"\n')
+        write('member/Cargo.toml', '[package]\nname = "member"\n')
+        write('src/lib.rs', 'pub const ROOT_PORT_CONFIGURATION_OFFSET: usize = 0x1000;\n')
+        write('member/src/lib.rs', 'pub const CONTROL_REGISTER: u64 = 0x00;\n')
+        write('.github/register-name-exemptions',
+              'src/lib.rs ROOT_PORT_CONFIGURATION_OFFSET PCE-11 ruled it a location\n')
+
+        def go(argv):
+            out, err = io.StringIO(), io.StringIO()
+            here = os.getcwd()
+            os.chdir(tmp)
+            try:
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    code = run(argv)
+            finally:
+                os.chdir(here)
+            return code, out.getvalue(), err.getvalue()
+
+        code, _, err = go(['--manifest', 'member/Cargo.toml', 'member/src/lib.rs'])
+        expect('member run keeps an entry the root crate uses live',
+               (code, 'matches no refused name' in err), (0, False))
+        code, _, err = go(['--manifest', 'Cargo.toml', 'src/lib.rs'])
+        expect('the entry still passes for the crate it names',
+               (code, 'matches no refused name' in err), (0, False))
+        write('.github/register-name-exemptions', 'src/lib.rs GONE_CONFIGURATION reason\n')
+        code, _, err = go(['--manifest', 'member/Cargo.toml', 'member/src/lib.rs'])
+        expect('an entry matching no refused name in the repository is stale',
+               (code, 'matches no refused name' in err), (1, True))
+        write('.github/register-name-exemptions', 'src/gone.rs GONE_CONFIGURATION reason\n')
+        code, _, err = go(['--manifest', 'member/Cargo.toml', 'member/src/lib.rs'])
+        expect('an entry naming a file that is gone is stale',
+               (code, 'matches no refused name' in err), (1, True))
+        write('.github/register-name-exemptions', 'member/src/lib.rs CONTROL_REGISTER reason\n')
+        code, _, err = go(['--manifest', 'Cargo.toml', 'src/lib.rs'])
+        expect('an entry naming a name another crate holds and the rules accept is stale',
+               ('matches no refused name' in err), True)
     return failed
 
 
