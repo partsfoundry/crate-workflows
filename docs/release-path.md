@@ -81,9 +81,11 @@ gh workflow run release-weekly.yml --ref main -f refold=v36 -f fragments-commit=
 ## Censusing callers before a refusing check
 
 A release that adds or tightens a check that can refuse a caller's code censuses every caller's
-main before it publishes. The census runs the new or tightened check over each caller and files
-one issue per caller it refuses, listing what it refuses. Each pin bump then waits on an issue
-that already exists, not on a red check nobody owns.
+main before the pull request that adds or tightens the check merges. The census runs the new or
+tightened check over each caller and opens or updates one checklist issue in
+partsfoundry/crate-workflows, with one line for each refused caller naming the file and the change.
+Each pin bump then waits on a line that already exists, not on a red check nobody owns. A caller
+whose fix needs a design, a decision or more than the pin move still gets its own issue.
 
 From a checkout of this repository with `gh` authenticated, run:
 
@@ -107,25 +109,36 @@ named callers. `--check` names one refusing check: the ten naming checks `ordina
 runs `helpers/caller_permissions.py` once per caller repository, not per manifest, with the
 arguments `check / supply-chain` uses: `--workflow release.yml`, `--workflows-dir` naming this
 checkout's `.github/workflows` and `--callers` naming the clone's `.github/workflows`. Each line on
-standard error is one finding. The issue asks for the missing permission in the named file and job,
-not for a rename. A refusing check outside this list joins `CHECKS` in the same pull request that
+standard error is one finding. The checklist line asks for the missing permission in the named file
+and job, not for a rename. A refusing check outside this list joins `CHECKS` in the same pull request that
 adds it. Until it does, the release cannot claim a census.
 
 `check / tests (32-bit)` is the exception, because the helper runs no crate's code. Its census is
 `helpers/tests-32-bit.sh` run by hand over each caller's default branch, for each manifest the
-caller's workflow names. A person files one issue for each repository with a red manifest, and the
-`changelog.d/` fragment links every one.
+caller's workflow names. A person files one checklist issue in partsfoundry/crate-workflows, before
+the pull request that adds or tightens the check merges, with one line for each repository with a
+red manifest, naming the manifest and the change, and the `changelog.d/` fragment links it. A
+repository whose fix needs a design, a decision or more than the pin move, such as whether the
+crate supports 32-bit targets, still gets its own issue. The checklist issue carries the label
+`blocked` while a line is unticked, and its owner closes it when every line is ticked.
 
 Without `--file-issue` the run reports and exits 1 when any caller is refused. With it, the run
-opens or updates one `triaged` issue per refused caller, marked `<!-- check-census: <check> -->`.
-The issue lists every refused name with its file and line, or for `caller_permissions` asks for the
-missing permission in the named file and job. A rerun rewrites that list only when the refused names
-change, and a run that refuses no name closes the issue. When the caller's main
-moves but the list is unchanged, the census refreshes the commit and title without a comment.
-Filing needs write access to each caller's issues. A caller the census cannot judge exits 2, and
-no issue is touched on that run.
+opens or updates one `blocked` checklist issue in partsfoundry/crate-workflows, marked
+`<!-- check-census: <check> -->`, with one line for each refused caller naming the file and
+change, or for `caller_permissions` the missing permission in the named file and job. A caller
+whose fix needs a design, a decision or more than the pin move gets its own `triaged` issue in
+its repository instead when `--own-issue <owner>/<name>` names it. A caller with an open issue
+of its own for the check keeps that issue and gets no line. A caller whose own issue cannot be
+read or filed stays on the checklist, and the run exits 1. A full census that refuses no
+caller closes the checklist issue; a run narrowed with `--repo` changes only the named callers'
+lines and leaves the others. A rerun rewrites the lines only when the refused findings change and
+adds a comment; when a caller's main moves but the lines are unchanged, the census refreshes the
+commit and title without a comment. Filing the checklist needs write access to the issues of
+partsfoundry/crate-workflows, and `--own-issue` needs write access to each named caller's
+issues. A caller the census cannot judge exits 2, and no issue is touched on that run.
 
-Put the per-caller issue links in the release notes. The `--notes-file` output is the sentence for
-the `changelog.d/` fragment or the `## Unreleased` section that ships with the check. The weekly
-release publishes those entries as its notes. Link every issue the census files, and the closed
-rename issues of callers whose renames already landed.
+Put the checklist issue link, and any caller's own issue link, in the release notes. The
+`--notes-file` output is the sentence for the `changelog.d/` fragment or the `## Unreleased`
+section that ships with the check. The weekly release publishes those entries as its notes. Link
+the checklist issue the census files, and the closed rename issues of callers whose renames
+already landed.

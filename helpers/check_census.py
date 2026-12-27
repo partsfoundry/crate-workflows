@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Census a refusing check over every caller's main, and file one issue per refusal.
+"""Census a refusing check over every caller's main, and file one checklist issue for the callers it refuses.
 
     python3 helpers/check_census.py census --check CHECK [--workflow check.yml]
-        [--repo OWNER/NAME ...] [--version V] [--work DIR] [--file-issue]
-        [--notes-file FILE] [--settings PATH]
+        [--repo OWNER/NAME ...] [--own-issue OWNER/NAME ...] [--version V] [--work DIR]
+        [--file-issue] [--notes-file FILE] [--settings PATH]
     python3 helpers/check_census.py --selftest
 
-A release that adds or tightens a check which can refuse a caller's code publishes only after it
-runs that check over every caller's main and files one issue per caller it refuses. Otherwise every
-caller turns red on its next pin bump, and no issue is assigned for the renames.
+A release that adds or tightens a check which can refuse a caller's code runs that check over
+every caller's main and files one checklist issue in the template repository for the callers it
+refuses, or a caller's own issue when its fix needs a design, a decision or more than the pin
+move, before the pull request that adds or tightens the check merges. Otherwise every caller turns
+red on its next pin bump, and no issue is assigned for the renames.
 
 **Callers.** The settings file names the served organizations: `template.organization`, the owner
 of every `kinds` key, the owner of every `owners` key, and the owner of every
@@ -35,19 +37,25 @@ message; findings from every manifest of a caller are one list. `caller_permissi
 naming this checkout's `.github/workflows` and `--callers` naming the clone's `.github/workflows`;
 each standard-error line is one finding.
 
-**Issues.** With `--file-issue`, a refused caller gets one open `triaged` issue marked
-`<!-- check-census: <check> -->` on its body's first line, which lists every refused name, or for
-`caller_permissions` asks for the missing permission in the named file and job. A rerun
-whose list of names differs rewrites the issue and adds a comment; a rerun whose list is unchanged
-but whose title or other body text differs (a moved commit or a new `--version`) refreshes the
-title and body without a comment; and a rerun whose body and title are unchanged leaves the issue
-as it is. A run that refuses no name closes the issue. The census creates the `triaged` label when
-the caller lacks it, and files the issue without labels when the creation fails. A census that
-cannot judge a caller files or closes nothing at all.
+**Issues.** With `--file-issue`, the census opens or updates one open `blocked` checklist issue in
+the template repository (the repository named by `template.repository` in the settings), marked
+`<!-- check-census: <check> -->` on its first body line. One checklist line per refused caller
+names the file and change; for `caller_permissions` it asks for the missing permission in the
+named file and job. A caller named by `--own-issue OWNER/NAME` whose fix needs a design, a
+decision or more than the pin move gets its own `triaged` issue in its repository instead, marked
+the same way, with the existing per-caller body and title. A refused caller whose repository
+already has an open issue with this check's marker, opened by an owner, member or collaborator, is
+handled as if `--own-issue` named it. A caller whose own issue cannot be read or filed stays on
+the checklist, and the run exits 1. A full census (one with no `--repo`) that refuses no caller
+closes the checklist issue; a run narrowed with `--repo` changes or removes only the named
+callers' lines and leaves the other lines. A rerun whose lines differ rewrites the checklist
+issue and adds a comment; a rerun whose lines are unchanged but whose title or body differs
+refreshes it without a comment; an unchanged issue is left as it is. A caller the census cannot
+judge files or closes nothing at all.
 
-**Notes.** `--notes-file FILE` writes the release-notes bullet, linking every issue the run opened
-or found. Without `--file-issue` a refused caller is named in a code span, since no issue exists
-to link.
+**Notes.** `--notes-file FILE` writes the release-notes bullet, linking the checklist issue and
+any own issue the run opened or found. Without `--file-issue` a refused caller is named in a code
+span.
 
 **Exit codes.** 0 when the run did what was asked: report mode with no refusal, or `--file-issue`
 with every caller judged and every issue action done. 1 when a caller is refused in report mode, or
@@ -56,13 +64,18 @@ check, a discovery failure, a private or archived named caller, or a caller the 
 judge.
 
 **Limits.** The census reads GitHub through `gh api`, so it needs `gh` and a token that can read
-every served repository and write issues in each caller. It clones each caller at depth one on its
-default branch, so a refusal that only a merge_group or a pull request would see is not found. It
-runs one check at a time, named by `--check`, and it changes no caller's files, labels it did not
-create, or issues it did not open. The clone reads GitHub over HTTPS; no crate's code runs.
+every served repository. Filing needs write access to the template repository's issues, and
+`--own-issue` also needs write access to each named caller's issues. The census files under a
+member's login: a checklist issue filed by an app login has no member association, is not adopted,
+and a later run opens another. The same holds for a caller's own issue. It clones each caller at
+depth one on its default branch, so a refusal that only a merge_group or a pull request would see
+is not found. It runs one check at a time, named by `--check`, and it changes no caller's files,
+labels it did not create, or issues it did not open. The clone reads GitHub over HTTPS; no crate's
+code runs.
 
 Name: provisional, minted 2026-12-21 (UTC) by lane/405-release-check-census. `check_census`,
-`check-census:` and the issue marker are provisional names.
+`check-census:`, the issue marker, `--own-issue`, `CHECKLIST_LABEL`, `CHECKLIST_LABEL_COLOR` and
+`CHECKLIST_LABEL_DESCRIPTION` are provisional names.
 """
 
 import argparse
@@ -93,10 +106,18 @@ AGENT = ('partsfoundry-crate-workflows check-census '
 LABEL = 'triaged'
 LABEL_COLOR = 'fbca04'
 LABEL_DESCRIPTION = ('Assessed, ordered and claimable unless a hold label says otherwise.')
+CHECKLIST_LABEL = 'blocked'
+CHECKLIST_LABEL_COLOR = '554400'
+CHECKLIST_LABEL_DESCRIPTION = ('Assessed, and waiting on the event or issue a comment names; the '
+                               'owner clears it when that lands.')
 MARKER = '<!-- check-census: {check} -->'
 FINDING = re.compile(r'^(?P<file>[^:\n]+):(?P<line>\d+): (?P<kind>[A-Za-z_]+) '
                      r'(?P<name>\S+): (?P<why>.+)$')
 PROSE_FINDING = re.compile(r'^(?P<file>[^:\n]+):(?P<line>\d+): (?P<why>.+)$')
+PERMISSION_FINDING = re.compile(
+    r"^(?P<file>[^:\n]+): the '(?P<job>[^']+)' job grants (?P<permission>[^:]+): "
+    r"(?P<got>[^,]+), but (?P<workflow>\S+) asks for (?P=permission): (?P<level>\S+)$")
+CHECKLIST_BULLET = re.compile(r'^- \[[ x]\] `([^`]+)`: ')
 
 
 class ApiError(Exception):
@@ -413,31 +434,37 @@ def marker(check):
     return MARKER.format(check=check)
 
 
-def ensure_label(api, repo, err=None):
-    """`['triaged']` when the caller has the label or it was created, `[]` when creation failed."""
+def ensure_label(api, repo, label, color, description, err=None):
+    """`[label]` when the repository has the label or it was created, `[]` when creation failed."""
     err = err or sys.stderr
     try:
-        api('GET', f'repos/{repo}/labels/{LABEL}')
-        return [LABEL]
+        api('GET', f'repos/{repo}/labels/{label}')
+        return [label]
     except ApiError:
         pass
     try:
         api('POST', f'repos/{repo}/labels',
-            {'name': LABEL, 'color': LABEL_COLOR, 'description': LABEL_DESCRIPTION})
-        return [LABEL]
+            {'name': label, 'color': color, 'description': description})
+        return [label]
     except ApiError as e:
-        print(f'::warning:: check-census: the {LABEL} label could not be created in {repo}: {e}',
+        print(f'::warning:: check-census: the {label} label could not be created in {repo}: {e}',
               file=err)
         return []
 
 
-def open_issue(api, repo, check):
-    """The lowest-numbered open issue whose body opens with this check's marker, or None."""
+def open_issue(api, repo, check, trusted_author=False):
+    """The lowest-numbered open issue whose body opens with this check's marker, or None.
+
+    With `trusted_author`, only an issue opened by an owner, member or collaborator counts.
+    """
     page, found = 1, []
     while True:
         items = api('GET', f'repos/{repo}/issues?state=open&per_page=100&page={page}') or []
         for item in items:
             if 'pull_request' in item:
+                continue
+            if trusted_author and item.get('author_association') not in (
+                    'OWNER', 'MEMBER', 'COLLABORATOR'):
                 continue
             body = item.get('body') or ''
             if body.splitlines()[:1] == [marker(check)]:
@@ -469,16 +496,123 @@ def findings_bullets(findings, check=None):
 
 
 def scope_bullets(body):
-    """The `- ` lines between `**Scope:**` and `**Acceptance:**` in an issue body."""
+    """The `- ` lines between the Scope and Acceptance headings in an issue body."""
     out, inside = [], False
     for line in (body or '').splitlines():
-        if line.startswith('**Scope:**'):
+        if line.startswith('**Scope:**') or line.startswith('### Scope'):
             inside = True
-        elif line.startswith('**Acceptance:**'):
+        elif line.startswith('**Acceptance:**') or line.startswith('### Acceptance'):
             inside = False
         elif inside and line.startswith('- '):
             out.append(line)
     return out
+
+
+def checklist_title(check, version):
+    """The checklist issue title; `<version>` is appended only when given."""
+    named = f' {version}' if version else ''
+    if check == 'caller_permissions':
+        return (f'Checklist: caller permission findings refused by crate-workflows{named}, one '
+                f'line per affected repository')
+    return f'Checklist: {check} names refused by crate-workflows{named}, one line per affected repository'
+
+
+def checklist_line(check, repo, findings):
+    """One checklist line naming the repository, every refused file and the change."""
+    prefix = f'- [ ] `{repo}`: '
+    if check == 'caller_permissions':
+        clauses = []
+        for found in findings:
+            match = PERMISSION_FINDING.match(found['message'])
+            if match:
+                clauses.append(
+                    f"in `{match.group('file')}`, grant `{match.group('permission')}: "
+                    f"{match.group('level')}` to the `{match.group('job')}` job, which the "
+                    f"pinned `{match.group('workflow')}` asks for")
+            else:
+                clauses.append(found['message'])
+        return prefix + '; '.join(clauses)
+    by_file = {}
+    for found in findings:
+        if found['kind'] == 'prose':
+            clause = f'replace the wording at line {found["line"]} ({found["why"]})'
+        elif check == 'error_names' and found['kind'] == 'type':
+            clause = (f'rename the type `{found["name"]}` to end in `Error`, or keep it with '
+                      f'one `<path> <name> <reason>` line in `.github/error-name-exemptions`')
+        elif check == 'error_names' and found['kind'] == 'variant':
+            clause = (f'rename the variant `{found["name"]}` so it does not open with `Multiple`, '
+                      f'or keep it with one `<path> <name> <reason>` line in '
+                      f'`.github/error-name-exemptions`')
+        elif check == 'error_names' and found['kind'] == 'kept':
+            clause = f'remove the stale entry for `{found["name"]}` at line {found["line"]}'
+        else:
+            clause = (f'rename the {found["kind"]} `{found["name"]}` (line {found["line"]}) by '
+                      f'the standing naming rule')
+        by_file.setdefault(found['file'], []).append(clause)
+    file_clauses = [f'in `{path}`, ' + '; '.join(clauses)
+                    for path, clauses in by_file.items()]
+    return prefix + '; '.join(file_clauses)
+
+
+def checklist_body(check, repo, lines, judged, today):
+    """The checklist issue body, with no trailing newline, exactly as the specification gives it."""
+    count = len(lines)
+    caller = 'caller' if count == 1 else 'callers'
+    if check == 'caller_permissions':
+        driver = (
+            f'`check / supply-chain` runs `helpers/caller_permissions.py` for `release.yml`. '
+            f'The list below names {count} refused {caller}, last written {today} UTC. A release '
+            f'dispatch ends in `startup_failure` until each line is done, and a pin bump to a '
+            f'release with this check cannot be green.')
+        acceptance = (
+            'Every line is ticked: the named file grants each missing permission, and '
+            '`helpers/caller_permissions.py --workflow release.yml --workflows-dir '
+            '.crate-workflows/.github/workflows --callers .github/workflows` reports 0 findings '
+            "on the repository's default branch.")
+    else:
+        driver = (
+            f'`check / standalone` runs the `{check}` check (`helpers/{check}.py`, ceiling 0, no '
+            f'baseline). The list below names {count} refused {caller}, last written {today} UTC. '
+            f"A pin bump cannot be green until each line's names are changed.")
+        prose = (', and `helpers/service_model.py --prose` over its non-exempt tracked files '
+                 'reports 0 refused lines') if check == 'service_model' else ''
+        acceptance = (
+            f"Every line is ticked: `check / standalone`'s naming step passes on each "
+            f"repository's main, with `helpers/{check}.py --manifest <manifest>` over the crate's "
+            f'non-exempt `.rs` files reporting 0 refused names for each manifest the census '
+            f'judged{prose}, the other naming checks report 0 refused names, and the '
+            f"repository's own checks pass.")
+    details = ('Filed by the caller census (`helpers/check_census.py`); a later census rewrites '
+               'this list, or closes this issue when it refuses no caller.')
+    if judged:
+        named = ', '.join(f'`{name}` at `{sha}`' for name, sha in judged)
+        details += (f'\n\nRefused callers judged in this run, at their default branches on '
+                    f'{today} UTC: {named}.')
+    scope = ("One checklist line for each affected repository, with the file and the change. The "
+             "fix goes in the pull request that moves the repository's `crate-workflows` pin; the "
+             "lane comments `<owner>/<repo>: <pull request URL>` on this issue when it arms, and "
+             "the owner of the repository that holds this issue ticks the line once that pull "
+             "request has merged.")
+    scope_lines = '\n'.join(lines)
+    return (
+        f'{marker(check)}\n\n'
+        f'### Customer\n\n'
+        f'The maintainers of the crate repositories whose workflows call `{repo}`, and the lanes '
+        f"that move each repository's `crate-workflows` pin.\n\n"
+        f'### Driver\n\n'
+        f'{driver}\n\n'
+        f'### Scope\n\n'
+        f'{scope}\n\n'
+        f'{scope_lines}\n\n'
+        f'### Acceptance\n\n'
+        f'{acceptance}\n\n'
+        f'### Dependencies\n\n'
+        f'none\n\n'
+        f'### Priority\n\n'
+        f'medium\n\n'
+        f'### Details\n\n'
+        f'{details}'
+    )
 
 
 def issue_body(check, template_repository, count, sha, findings, manifests):
@@ -546,8 +680,8 @@ def file_issue(api, caller, findings, check, version, template, sha, out=None, e
     """Open, leave, or rewrite the caller's issue; return its number."""
     out, err = out or sys.stdout, err or sys.stderr
     repo = caller['repo']
-    labels = ensure_label(api, repo, err)
-    existing = open_issue(api, repo, check)
+    labels = ensure_label(api, repo, LABEL, LABEL_COLOR, LABEL_DESCRIPTION, err)
+    existing = open_issue(api, repo, check, trusted_author=True)
     title = issue_title(check, len(findings), version)
     body = issue_body(check, template['repository'], len(findings), sha, findings,
                       caller['manifests'])
@@ -574,6 +708,74 @@ def file_issue(api, caller, findings, check, version, template, sha, out=None, e
     return number
 
 
+def file_checklist_issue(api, repo, check, version, results, own, today, complete, out=None,
+                         err=None):
+    """Open, leave, refresh or rewrite the template repository's checklist issue; return its number."""
+    out, err = out or sys.stdout, err or sys.stderr
+    existing = open_issue(api, repo, check, trusted_author=True)
+    entries = {}
+    if not complete and existing is not None:
+        for bullet in scope_bullets(existing.get('body')):
+            found = CHECKLIST_BULLET.match(bullet)
+            if found:
+                entries[found.group(1)] = bullet
+    for result in results:
+        caller_repo = result['caller']['repo']
+        key = caller_repo.lower()
+        for old_key in [name for name in entries if name.lower() == key]:
+            del entries[old_key]
+        if result['findings'] and key not in own:
+            entries[caller_repo] = checklist_line(check, caller_repo, result['findings'])
+    lines = [entries[key] for key in sorted(entries)]
+    judged = [(result['caller']['repo'], result['sha']) for result in results
+              if result['findings'] and result['caller']['repo'].lower() not in own]
+    if not lines:
+        if existing is None:
+            print(f'check-census: {repo}: no checklist issue is open', file=out)
+            return None
+        number = existing['number']
+        if any(result['findings'] for result in results):
+            text = 'No caller is left for this checklist; each refused caller has its own issue. Closing.'
+        else:
+            text = 'This census refuses no caller; closing.'
+        api('POST', f'repos/{repo}/issues/{number}/comments', {'body': text})
+        api('PATCH', f'repos/{repo}/issues/{number}',
+            {'state': 'closed', 'state_reason': 'completed'})
+        print(f'check-census: {repo}: closed checklist issue #{number}', file=out)
+        return None
+    labels = ensure_label(api, repo, CHECKLIST_LABEL, CHECKLIST_LABEL_COLOR,
+                          CHECKLIST_LABEL_DESCRIPTION, err)
+    title = checklist_title(check, version)
+    body = checklist_body(check, repo, lines, judged, today)
+    if existing is None:
+        got = api('POST', f'repos/{repo}/issues',
+                  {'title': title, 'body': body, 'labels': labels}) or {}
+        number = got.get('number')
+        api('POST', f'repos/{repo}/issues/{number}/comments',
+            {'body': 'Blocked: waits until every line is ticked.'})
+        print(f'check-census: {repo}: opened checklist issue #{number}', file=out)
+        return number
+    number = existing['number']
+    if scope_bullets(existing.get('body')) == lines:
+        if (existing.get('body') or '') == body and existing.get('title') == title:
+            print(f'check-census: {repo}: checklist issue #{number} already lists these callers; '
+                  f'left as it is', file=out)
+            return number
+        api('PATCH', f'repos/{repo}/issues/{number}', {'title': title, 'body': body})
+        print(f'check-census: {repo}: checklist issue #{number} lists the same callers; refreshed',
+              file=out)
+        return number
+    api('PATCH', f'repos/{repo}/issues/{number}', {'title': title, 'body': body})
+    api('POST', f'repos/{repo}/issues/{number}/comments',
+        {'body': 'The census changed the list above.'})
+    labels_now = [label.get('name') if isinstance(label, dict) else label
+                  for label in existing.get('labels') or []]
+    if CHECKLIST_LABEL not in labels_now:
+        api('POST', f'repos/{repo}/issues/{number}/labels', {'labels': [CHECKLIST_LABEL]})
+    print(f'check-census: {repo}: updated checklist issue #{number}', file=out)
+    return number
+
+
 def close_issue(api, repo, check, out=None):
     """Close the caller's open issue when this census refuses no name; return its number or None."""
     out = out or sys.stdout
@@ -591,28 +793,45 @@ def close_issue(api, repo, check, out=None):
     return number
 
 
-def note_entry(repo, number):
+def note_entry(repo, number, kind=None, template_repository=None):
     """One refused caller as the notes name it: an issue link when it has a number, else a span."""
-    if number is not None:
-        return f'[{repo}#{number}](https://github.com/{repo}/issues/{number})'
-    return f'`{repo}`'
+    if number is None:
+        return f'`{repo}`'
+    target = template_repository if kind == 'checklist' else repo
+    return f'[{target}#{number}](https://github.com/{target}/issues/{number})'
 
 
-def write_notes(path, check, count, refused, today, out=None):
+def write_notes(path, check, count, refused, today, template_repository, out=None):
     """Write the release-notes bullet for this run; return the text."""
     out = out or sys.stdout
     if refused:
-        names = ', '.join(note_entry(repo, number) for repo, number, file_issue, failed in refused)
+        names = ', '.join(note_entry(repo, number, kind, template_repository)
+                          for repo, number, kind, failed in refused)
         refuse = 'caller' if len(refused) == 1 else 'callers'
-        kind = 'permission issue' if check == 'caller_permissions' else 'rename issue'
-        if all(number is not None for repo, number, file_issue, failed in refused):
-            sentence = f'It refuses {len(refused)} {refuse}, each with a {kind}: {names}.'
-        else:
+        any_failed = any(failed for repo, number, kind, failed in refused)
+        if all(kind is None for repo, number, kind, failed in refused):
             sentence = f'It refuses {len(refused)} {refuse}: {names}.'
+        elif any_failed:
+            sentence = f'It refuses {len(refused)} {refuse}: {names}.'
+        elif all(kind == 'checklist' for repo, number, kind, failed in refused):
+            link = note_entry(refused[0][0], refused[0][1], 'checklist', template_repository)
+            sentence = f'It refuses {len(refused)} {refuse}: {link}, one checklist line per caller.'
+        elif all(kind == 'own' for repo, number, kind, failed in refused):
+            kind_label = ('permission issue' if check == 'caller_permissions'
+                          else 'rename issue')
+            sentence = f'It refuses {len(refused)} {refuse}, each with a {kind_label}: {names}.'
+        else:
+            checklist = next(entry for entry in refused if entry[2] == 'checklist')
+            link = note_entry(checklist[0], checklist[1], 'checklist', template_repository)
+            own_links = ', '.join(
+                note_entry(repo, number, 'own', template_repository)
+                for repo, number, kind, failed in refused if kind == 'own')
+            sentence = (f'It refuses {len(refused)} {refuse}: checklist {link}; own issues: '
+                        f'{own_links}.')
         text = (f'- The `{check}` caller census covered {count} caller repositories on their main '
                 f'on {today} UTC. {sentence}')
-        unfiled = [repo for repo, number, file_issue, failed in refused if failed]
-        if unfiled:
+        if any_failed:
+            unfiled = [repo for repo, number, kind, failed in refused if failed]
             text += f' No issue was filed for {", ".join(f"`{repo}`" for repo in unfiled)}.'
     else:
         text = (f'- The `{check}` caller census covered {count} caller repositories on their main '
@@ -688,29 +907,70 @@ def census(args, api, fetch, today, out=None, err=None):
         return 2
     refused, failed = [], False
     if args.file_issue:
+        own = {name.lower() for name in args.own_issue}
+        known = {result['caller']['repo'].lower() for result in results}
+        for name in args.own_issue:
+            if name.lower() not in known:
+                print(f'check-census: --own-issue {name} names no caller in this run', file=err)
+                return 2
+        for result in results:
+            repo = result['caller']['repo']
+            if not result['findings'] or repo.lower() in own:
+                continue
+            try:
+                existing = open_issue(api, repo, args.check, trusted_author=True)
+            except ApiError as e:
+                print(f'::error:: check-census: own issue not read for {repo}: {e}', file=err)
+                failed = True
+                continue
+            if existing is not None:
+                own.add(repo.lower())
         for result in results:
             caller, findings = result['caller'], result['findings']
             repo = caller['repo']
+            if not findings or repo.lower() not in own:
+                continue
             try:
-                if findings:
-                    number = file_issue(api, caller, findings, args.check, args.version, template,
-                                        result['sha'], out, err)
-                    refused.append((repo, number, True, False))
-                else:
-                    close_issue(api, repo, args.check, out)
+                number = file_issue(api, caller, findings, args.check, args.version, template,
+                                    result['sha'], out, err)
             except ApiError as e:
-                if findings:
-                    print(f'::error:: check-census: issue not filed for {repo}: {e}', file=err)
-                    refused.append((repo, None, True, True))
-                else:
-                    print(f'::error:: check-census: issue not closed for {repo}: {e}', file=err)
+                print(f'::error:: check-census: issue not filed for {repo}: {e}', file=err)
+                failed = True
+                own.discard(repo.lower())
+                continue
+            refused.append((repo, number, 'own', False))
+        complete = not args.repo
+        checklist_number = None
+        if results:
+            try:
+                checklist_number = file_checklist_issue(
+                    api, template['repository'], args.check, args.version, results, own, today,
+                    complete, out, err)
+            except ApiError as e:
+                print(f'::error:: check-census: checklist issue not filed in '
+                      f'{template["repository"]}: {e}', file=err)
+                failed = True
+                checklist_number = None
+        for result in results:
+            repo = result['caller']['repo']
+            if result['findings'] and repo.lower() not in own:
+                refused.append((repo, checklist_number, 'checklist', checklist_number is None))
+        for result in results:
+            if result['findings']:
+                continue
+            repo = result['caller']['repo']
+            try:
+                close_issue(api, repo, args.check, out)
+            except ApiError as e:
+                print(f'::error:: check-census: issue not closed for {repo}: {e}', file=err)
                 failed = True
     else:
         for result in results:
             if result['findings']:
-                refused.append((result['caller']['repo'], None, False, False))
+                refused.append((result['caller']['repo'], None, None, False))
     if args.notes_file:
-        write_notes(args.notes_file, args.check, len(results), refused, today, out)
+        write_notes(args.notes_file, args.check, len(results), refused, today,
+                    template['repository'], out)
     if args.file_issue:
         return 1 if failed else 0
     return 1 if any(result['findings'] for result in results) else 0
@@ -728,10 +988,13 @@ def main(argv, api=gh_api, fetch=None, today=None):
                                help='the template workflow that runs the check')
     census_parser.add_argument('--repo', action='append', default=[],
                                help='census only this OWNER/NAME repository; repeatable')
+    census_parser.add_argument('--own-issue', action='append', default=[],
+                               help='file this refused caller\'s own issue instead of a checklist '
+                                    'line; repeatable')
     census_parser.add_argument('--version', help='the release name, such as v34, for issue titles')
     census_parser.add_argument('--work', help='a directory to clone below instead of a temporary one')
     census_parser.add_argument('--file-issue', action='store_true',
-                               help='open or update one issue per refused caller')
+                               help='open or update the checklist issue for the refused callers')
     census_parser.add_argument('--notes-file', help='write the release-notes bullet to this file')
     census_parser.add_argument('--settings', default=organization.SETTINGS,
                                help='the settings file that names the served organizations')
@@ -837,10 +1100,12 @@ class FakeApi:
             if files is None:
                 raise ApiError(f'{method} {path}: HTTP 404', missing=True)
             return [{'name': name, 'type': 'file'} for name in sorted(files)]
-        if tail == f'labels/{LABEL}':
-            if (full, LABEL) not in self.labels:
+        found = re.fullmatch(r'labels/([^/]+)', tail)
+        if found and method == 'GET':
+            label = found.group(1)
+            if (full, label) not in self.labels:
                 raise ApiError(f'{method} {path}: HTTP 404', missing=True)
-            return {'name': LABEL}
+            return {'name': label}
         if tail == 'labels' and method == 'POST':
             self.labels.add((full, body['name']))
             return {'name': body['name']}
@@ -853,7 +1118,7 @@ class FakeApi:
                 numbers = [item['number'] for item in self.issues.get(full, [])]
                 number = (max(numbers) if numbers else 0) + 1
                 item = {'number': number, 'title': body['title'], 'body': body['body'],
-                        'state': 'open',
+                        'state': 'open', 'author_association': 'OWNER',
                         'labels': [{'name': name} for name in body.get('labels') or []]}
                 self.issues.setdefault(full, []).append(item)
                 return item
@@ -869,6 +1134,17 @@ class FakeApi:
         if found and method == 'POST':
             self.comments.setdefault(full, []).append(body['body'])
             return {'id': len(self.comments[full])}
+        found = re.fullmatch(r'issues/(\d+)/labels', tail)
+        if found and method == 'POST':
+            item = self.find(full, int(found.group(1)))
+            if item is None:
+                raise ApiError(f'{method} {path}: HTTP 404', missing=True)
+            have = {label['name'] for label in item['labels']}
+            for name in body.get('labels') or []:
+                if name not in have:
+                    item['labels'].append({'name': name})
+                    have.add(name)
+            return item['labels']
         raise ApiError(f'{method} {path}: no such path')
 
 
@@ -1006,6 +1282,17 @@ def selftest():
                                   capture_output=True, text=True, check=False)
             return done.stdout.strip()
 
+        def reset(state):
+            state.issues.clear()
+            state.comments.clear()
+            state.labels.clear()
+            state.calls.clear()
+
+        def write_fixture(repo, rel, text):
+            with open(os.path.join(repos[repo], rel), 'w', encoding='utf-8') as handle:
+                handle.write(text)
+            fixture_commit(repos[repo])
+
         # 1. Discovery over the fake API.
         template = organization.template_from(settings, 'settings.json')
         out = io.StringIO()
@@ -1101,120 +1388,171 @@ def selftest():
         want('each with a rename issue' not in report_text,
              f'report mode notes must not claim a rename issue: {report_text}')
 
-        # 4. Filing: open, leave, rewrite, close, the acceptance lines and the notes.
+        # 4. Filing: checklist open, leave, refresh, rewrite, close, the notes and the member paths.
+        reset(api)
         notes = os.path.join(root, 'notes.md')
-        api.calls.clear()
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
                                     '--file-issue', '--repo', 'partsfoundry/caller', '--repo',
                                     'partsfoundry/clean', '--notes-file', notes],
                                    api, fetch, root)
         want(code == 0, f'--file-issue must exit 0, got {code}: {errored}')
-        opened = api.issues.get('partsfoundry/caller', [])
-        want(len(opened) == 1, f'one issue must be opened, got {opened}')
+        opened = api.issues.get('partsfoundry/template', [])
+        want(len(opened) == 1,
+             f'one checklist issue must be opened in the template repository, got {opened}')
+        want(not api.issues.get('partsfoundry/caller'),
+             'no issue must be opened in the refused caller')
+        caller_line = ('- [ ] `partsfoundry/caller`: in `src/lib.rs`, rename the fn `second_boot` '
+                       '(line 1) by the standing naming rule')
         if opened:
             issue = opened[0]
-            want(issue['title'] == 'Rename the 1 ordinal name refused by crate-workflows v34',
-                 f'the title must name the release, got {issue["title"]}')
+            want(issue['title'] ==
+                 'Checklist: ordinals names refused by crate-workflows v34, one line per affected '
+                 'repository',
+                 f'the checklist title must name the check and release, got {issue["title"]}')
             want(issue['body'].splitlines()[0] == '<!-- check-census: ordinals -->',
-                 'the body must open with the marker')
-            for heading in ('**Customer:**', '**Driver:**', '**Scope:**', '**Acceptance:**',
-                            '**Dependencies:**', '**Priority:**'):
-                want(heading in issue['body'], f'the body must carry {heading}')
-            want('second_boot' in issue['body'] and '`src/lib.rs:1`' in issue['body'],
-                 'the body must carry the refused name and its location')
-            want([label['name'] for label in issue['labels']] == ['triaged'],
-                 f'the issue must carry the triaged label, got {issue["labels"]}')
-            want('--manifest Cargo.toml`' in issue['body'] and '--prose' not in issue['body'],
-                 'the acceptance line must name --manifest Cargo.toml and no --prose clause')
-            want('[partsfoundry/caller#1](https://github.com/partsfoundry/caller/issues/1)'
-                 in open(notes, encoding='utf-8').read(),
-                 'the notes must link the opened issue')
-            filed_notes = open(notes, encoding='utf-8').read()
-            want('each with a rename issue' in filed_notes,
-                 f'the notes must claim a rename issue when every refused caller has one: '
-                 f'{filed_notes}')
-        api.calls.clear()
+                 'the checklist body must open with the marker')
+            for heading in ('### Customer', '### Driver', '### Scope', '### Acceptance',
+                            '### Dependencies', '### Priority', '### Details'):
+                want(heading in issue['body'], f'the checklist body must carry {heading}')
+            want([label['name'] for label in issue['labels']] == ['blocked'],
+                 f'the checklist must carry the blocked label, got {issue["labels"]}')
+            want(api.comments.get('partsfoundry/template') ==
+                 ['Blocked: waits until every line is ticked.'],
+                 f'the checklist must carry the blocked comment, got '
+                 f'{api.comments.get("partsfoundry/template")}')
+            want(caller_line in issue['body'],
+                 f'the checklist scope must carry the caller line: {issue["body"]}')
+            want('--manifest <manifest>`' in issue['body'] and '--prose' not in issue['body'],
+                 'the checklist acceptance line must name the literal manifest and no --prose')
+        filed_notes = open(notes, encoding='utf-8').read()
+        want('[partsfoundry/template#1](https://github.com/partsfoundry/template/issues/1)'
+             in filed_notes,
+             f'the notes must link the checklist issue: {filed_notes}')
+        want('one checklist line per caller' in filed_notes,
+             f'the notes must say one checklist line per caller: {filed_notes}')
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
                                     '--file-issue', '--repo', 'partsfoundry/caller'],
                                    api, fetch, root)
         want(code == 0, f'a second run must exit 0, got {code}: {errored}')
-        want(len(api.issues.get('partsfoundry/caller', [])) == 1
-             and not api.comments.get('partsfoundry/caller'),
+        want(len(api.issues.get('partsfoundry/template', [])) == 1
+             and api.comments.get('partsfoundry/template') ==
+             ['Blocked: waits until every line is ticked.'],
              'a second run must open nothing and comment nothing')
-        want('already lists these names; left as it is' in shown,
+        want('already lists these callers; left as it is' in shown,
              f'a second run must say the list is unchanged: {shown}')
-        with open(os.path.join(repos['partsfoundry/caller'], 'NOTES.md'), 'w',
-                  encoding='utf-8') as handle:
-            handle.write('an unrelated change\n')
-        fixture_commit(repos['partsfoundry/caller'])
+        write_fixture('partsfoundry/caller', 'NOTES.md', 'an unrelated change\n')
         moved_sha = head_sha('partsfoundry/caller')
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
                                     '--file-issue', '--repo', 'partsfoundry/caller'],
                                    api, fetch, root)
         want(code == 0, f'the refresh run must exit 0, got {code}: {errored}')
-        issue = api.issues['partsfoundry/caller'][0]
-        want(f'(`{moved_sha}`)' in issue['body'],
+        issue = api.issues['partsfoundry/template'][0]
+        want(f'`partsfoundry/caller` at `{moved_sha}`' in issue['body'],
              f'the refreshed body must carry the new commit {moved_sha}, got {issue["body"]}')
-        want('lists the same names; refreshed' in shown,
+        want('lists the same callers; refreshed' in shown,
              f'the refresh run must say it refreshed: {shown}')
-        want(not api.comments.get('partsfoundry/caller'),
-             f'the refresh run must post no comment, got {api.comments.get("partsfoundry/caller")}')
+        want(api.comments.get('partsfoundry/template') ==
+             ['Blocked: waits until every line is ticked.'],
+             f'the refresh run must post no comment, got '
+             f'{api.comments.get("partsfoundry/template")}')
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v35',
                                     '--file-issue', '--repo', 'partsfoundry/caller'],
                                    api, fetch, root)
         want(code == 0, f'the version run must exit 0, got {code}: {errored}')
-        issue = api.issues['partsfoundry/caller'][0]
-        want(issue['title'] == 'Rename the 1 ordinal name refused by crate-workflows v35',
+        issue = api.issues['partsfoundry/template'][0]
+        want(issue['title'] ==
+             'Checklist: ordinals names refused by crate-workflows v35, one line per affected '
+             'repository',
              f'a new --version must refresh the title, got {issue["title"]}')
-        want(not api.comments.get('partsfoundry/caller'),
-             f'a version change must post no comment, got {api.comments.get("partsfoundry/caller")}')
-        with open(os.path.join(repos['partsfoundry/caller'], 'src/lib.rs'), 'w',
-                  encoding='utf-8') as handle:
-            handle.write('pub fn second_boot() {}\npub fn third_boot() {}\n')
-        fixture_commit(repos['partsfoundry/caller'])
+        want(api.comments.get('partsfoundry/template') ==
+             ['Blocked: waits until every line is ticked.'],
+             f'a version change must post no comment, got '
+             f'{api.comments.get("partsfoundry/template")}')
+        write_fixture('partsfoundry/caller', 'src/lib.rs',
+                      'pub fn second_boot() {}\npub fn third_boot() {}\n')
+        issue['labels'] = [label for label in issue['labels'] if label['name'] != 'blocked']
+        api.calls.clear()
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v35',
                                     '--file-issue', '--repo', 'partsfoundry/caller'],
                                    api, fetch, root)
         want(code == 0, f'the rewrite run must exit 0, got {code}: {errored}')
-        issue = api.issues['partsfoundry/caller'][0]
-        want(issue['title'] == 'Rename the 2 ordinal names refused by crate-workflows v35',
-             f'the rewritten title must say 2 ordinal names, got {issue["title"]}')
-        want(api.comments.get('partsfoundry/caller') == ['The census changed the list above.'],
-             f'one comment must note the change, got {api.comments.get("partsfoundry/caller")}')
+        issue = api.issues['partsfoundry/template'][0]
         want('third_boot' in issue['body'], 'the rewritten body must carry the second name')
-        with open(os.path.join(repos['partsfoundry/caller'], 'src/lib.rs'), 'w',
-                  encoding='utf-8') as handle:
-            handle.write('pub fn start() {}\n')
-        fixture_commit(repos['partsfoundry/caller'])
+        want('updated checklist issue' in shown,
+             f'the rewrite run must say it updated the checklist: {shown}')
+        want(api.comments.get('partsfoundry/template') ==
+             ['Blocked: waits until every line is ticked.', 'The census changed the list above.'],
+             f'one comment must note the change, got '
+             f'{api.comments.get("partsfoundry/template")}')
+        want('blocked' in [label['name'] for label in issue['labels']],
+             f'the rewritten checklist must carry the blocked label again, got {issue["labels"]}')
+        want(any(method == 'POST' and path == 'repos/partsfoundry/template/issues/1/labels'
+                 and body == {'labels': ['blocked']} for method, path, body in api.calls),
+             f'the refresh must restore blocked with an issue-labels POST, got {api.calls}')
+        write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn start() {}\n')
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
                                     '--file-issue', '--repo', 'partsfoundry/caller'],
                                    api, fetch, root)
         want(code == 0, f'the closing run must exit 0, got {code}: {errored}')
-        issue = api.issues['partsfoundry/caller'][0]
+        issue = api.issues['partsfoundry/template'][0]
         want(issue['state'] == 'closed' and issue.get('state_reason') == 'completed',
-             f'the issue must close as completed, got {issue}')
-        want('This census refuses no name; closing.' in api.comments['partsfoundry/caller'],
-             'the issue must carry the closing comment')
+             f'the checklist must close as completed, got {issue}')
+        want('This census refuses no caller; closing.' in api.comments['partsfoundry/template'],
+             'the checklist must carry the closing comment')
+        want('closed checklist issue #1' in shown,
+             f'the closing run must say it closed the checklist: {shown}')
         code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
                                     'partsfoundry/caller'], api, fetch, root)
-        want(code == 0 and 'check-census: partsfoundry/caller: no issue is open' in shown,
-             f'a clean caller with no issue must say so: {shown}')
+        want(code == 0 and 'check-census: partsfoundry/template: no checklist issue is open' in shown,
+             f'a clean caller with no checklist open must say so: {shown}')
+
+        # 4b. A clean caller closes an open marked issue in its own repository.
+        reset(api)
+        api.issues['partsfoundry/clean'] = [{
+            'number': 1, 'title': 'old checklist', 'state': 'open',
+            'author_association': 'OWNER', 'labels': [],
+            'body': '<!-- check-census: ordinals -->\n\nold body'}]
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
+                                    'partsfoundry/clean'], api, fetch, root)
+        want(code == 0, f'the clean caller run must exit 0, got {code}: {errored}')
+        clean_issue = api.issues['partsfoundry/clean'][0]
+        want(clean_issue['state'] == 'closed'
+             and clean_issue.get('state_reason') == 'completed',
+             f'a clean caller must close its open marked issue, got {clean_issue}')
+        want('This census refuses no name; closing.' in
+             api.comments.get('partsfoundry/clean', []),
+             'the clean caller issue must carry the closing comment')
+        want('check-census: partsfoundry/clean: closed issue #1' in shown,
+             f'a clean caller must print its closed issue: {shown}')
+        want('check-census: partsfoundry/template: no checklist issue is open' in shown,
+             f'a clean caller must say no checklist issue is open: {shown}')
+
+        # 4c. The member caller's checklist line, the service_model checklist, and clean notes.
+        reset(api)
         code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
                                     'partsfoundry/caller_member'], api, fetch, root)
         want(code == 0, f'the member caller must exit 0, got {code}: {errored}')
-        member = api.issues.get('partsfoundry/caller_member', [])
-        want(len(member) == 1 and '--manifest member/Cargo.toml`' in member[0]['body'],
-             'a manifest-path caller must name its manifest in the acceptance line')
+        member = api.issues.get('partsfoundry/template', [])
+        want(len(member) == 1, f'one member checklist must be opened, got {member}')
+        if member:
+            want('- [ ] `partsfoundry/caller_member`: in `member/src/lib.rs`, rename the fn '
+                 '`second_word` (line 1) by the standing naming rule' in member[0]['body'],
+                 f'the member checklist line must name its file and name: {member[0]["body"]}')
         code, shown, errored = run(['census', '--check', 'service_model', '--file-issue',
                                     '--repo', 'partsfoundry/service'], api, fetch, root)
         want(code == 0, f'the prose caller must exit 0, got {code}: {errored}')
-        service = api.issues.get('partsfoundry/service', [])
-        want(len(service) == 1
-             and 'Rename the 1 name refused by the service_model check in crate-workflows'
-             == service[0]['title'],
-             f'the prose issue must name its check, got {service}')
-        want('`helpers/service_model.py --prose`' in service[0]['body'],
-             'the prose acceptance line must name the prose run')
+        service = [item for item in api.issues.get('partsfoundry/template', [])
+                   if item['body'].splitlines()[0] == '<!-- check-census: service_model -->']
+        want(len(service) == 1, f'one service_model checklist must be opened, got {service}')
+        if service:
+            want(service[0]['title'] ==
+                 'Checklist: service_model names refused by crate-workflows, one line per '
+                 'affected repository',
+                 f'the prose checklist title must name service_model, got {service[0]["title"]}')
+            want('`helpers/service_model.py --prose`' in service[0]['body'],
+                 'the prose acceptance line must name the prose run')
+            want('in `README.md`, replace the wording at line 1' in service[0]['body'],
+                 f'the prose line must name the prose finding, got {service[0]["body"]}')
         clean_notes = os.path.join(root, 'clean-notes.md')
         code, shown, errored = run(['census', '--check', 'ordinals', '--repo',
                                     'partsfoundry/clean', '--notes-file', clean_notes],
@@ -1222,23 +1560,27 @@ def selftest():
         want(code == 0 and 'refused none' in open(clean_notes, encoding='utf-8').read(),
              'the notes must say refused none when no caller is refused')
 
-        # 5. A refused POST: the error line, exit 1 and the notes naming the failure.
-        api.deny.add(('POST', 'repos/partsfoundry/refused/issues'))
+        # 5. A refused POST to the template: the error line, exit 1 and the notes naming the failure.
+        reset(api)
+        api.deny.add(('POST', 'repos/partsfoundry/template/issues'))
         broken_notes = os.path.join(root, 'broken-notes.md')
         code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
                                     'partsfoundry/refused', '--notes-file', broken_notes],
                                    api, fetch, root)
         want(code == 1, f'a refused POST must exit 1, got {code}')
-        want('::error:: check-census: issue not filed for partsfoundry/refused:' in errored,
-             f'a refused POST must print the error line, got {errored}')
+        want('::error:: check-census: checklist issue not filed in partsfoundry/template:'
+             in errored,
+             f'a refused POST must print the checklist error line, got {errored}')
         broken = open(broken_notes, encoding='utf-8').read()
         want('It refuses 1 caller: `partsfoundry/refused`.' in broken,
              f'the notes must name the refused caller in a span: {broken}')
         want('No issue was filed for `partsfoundry/refused`.' in broken,
              f'the notes must say no issue was filed: {broken}')
+        want('one checklist line per caller' not in broken,
+             f'the notes must not claim a checklist line after a failed filing: {broken}')
         want('each with a rename issue' not in broken,
              f'the notes must not claim a rename issue after a failed filing: {broken}')
-        api.deny.discard(('POST', 'repos/partsfoundry/refused/issues'))
+        api.deny.discard(('POST', 'repos/partsfoundry/template/issues'))
 
         # 6. A caller that cannot be judged exits 2, files nothing; an unknown check exits 2.
         code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
@@ -1262,7 +1604,7 @@ def selftest():
              and 'nifeos/elsewhere' not in shown,
              f'--repo must census only its repository: {shown}')
 
-        # 8. caller_permissions: a direct judge, the report, an issue and its rerun.
+        # 8. caller_permissions: a direct judge, the report, a checklist and its rerun.
         refused_dest = os.path.join(root, 'permission-refused-dest')
         fetch('partsfoundry/permission_refused', 'main', refused_dest)
         got = judge_caller_permissions('partsfoundry/permission_refused', refused_dest)
@@ -1285,36 +1627,221 @@ def selftest():
         want(any(line.startswith('check-census: partsfoundry/permission_clean (')
                  and line.endswith(': passes') for line in lines),
              f'the clean permission caller must print passes: {shown}')
+        reset(api)
         code, shown, errored = run(['census', '--check', 'caller_permissions', '--version', 'v37',
                                     '--file-issue', '--repo', 'partsfoundry/permission_refused'],
                                    api, fetch, root)
         want(code == 0, f'a permission --file-issue must exit 0, got {code}: {errored}')
-        opened = [item for item in api.issues.get('partsfoundry/permission_refused', [])
-                  if item['state'] == 'open']
-        want(len(opened) == 1, f'one permission issue must be open, got {opened}')
+        opened = api.issues.get('partsfoundry/template', [])
+        want(len(opened) == 1, f'one permission checklist must be open, got {opened}')
+        want(not api.issues.get('partsfoundry/permission_refused'),
+             'a permission checklist must not open an issue in the caller')
         if opened:
             issue = opened[0]
             want(issue['body'].splitlines()[0] == '<!-- check-census: caller_permissions -->',
-                 'the permission body must open with the marker')
+                 'the permission checklist body must open with the marker')
             want(issue['title'] ==
-                 'Fix the 1 caller permission finding refused by crate-workflows v37',
-                 f'the permission title must name the finding and release, got {issue["title"]}')
-            for piece in ('actions: write', '.github/workflows/release.yml', "'release'",
-                          '**Scope:**', '**Acceptance:**'):
-                want(piece in issue['body'],
-                     f'the permission body must contain {piece!r}: {issue["body"]}')
+                 'Checklist: caller permission findings refused by crate-workflows v37, one line '
+                 'per affected repository',
+                 f'the permission checklist title must name the finding and release, got '
+                 f'{issue["title"]}')
+            want([label['name'] for label in issue['labels']] == ['blocked'],
+                 f'the permission checklist must carry the blocked label, got {issue["labels"]}')
+            for heading in ('### Customer', '### Driver', '### Scope', '### Acceptance',
+                            '### Dependencies', '### Priority', '### Details'):
+                want(heading in issue['body'],
+                     f'the permission checklist body must carry {heading}')
+            want('in `.github/workflows/release.yml`, grant `actions: write` to the `release` job, '
+                 'which the pinned `release.yml` asks for' in issue['body'],
+                 f'the permission checklist line must name the file, job and permission: '
+                 f'{issue["body"]}')
             want('Rename' not in issue['body'],
-                 f'the permission body must not ask for a rename: {issue["body"]}')
+                 f'the permission checklist body must not ask for a rename: {issue["body"]}')
+        want(api.comments.get('partsfoundry/template') ==
+             ['Blocked: waits until every line is ticked.'],
+             f'the permission checklist must carry the blocked comment, got '
+             f'{api.comments.get("partsfoundry/template")}')
         api.calls.clear()
         code, shown, errored = run(['census', '--check', 'caller_permissions', '--version', 'v37',
                                     '--file-issue', '--repo', 'partsfoundry/permission_refused'],
                                    api, fetch, root)
         want(code == 0, f'a permission rerun must exit 0, got {code}: {errored}')
-        want(len(api.issues.get('partsfoundry/permission_refused', [])) == 1
-             and not api.comments.get('partsfoundry/permission_refused'),
+        want(len(api.issues.get('partsfoundry/template', [])) == 1
+             and api.comments.get('partsfoundry/template') ==
+             ['Blocked: waits until every line is ticked.'],
              'the permission rerun must open no issue and post no comment')
-        want('already lists these names; left as it is' in shown,
+        want('already lists these callers; left as it is' in shown,
              f'the permission rerun must say the list is unchanged: {shown}')
+
+        # 8b. The merge scenario: a narrowed run leaves other lines, a full run rebuilds them.
+        write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn second_boot() {}\n')
+        merge_api = FakeApi()
+        merge_api.repos = api.repos
+        merge_api.workflows = api.workflows
+        merge_api.orgs = {'partsfoundry': [
+            {'full_name': full, 'default_branch': 'main', 'private': False, 'archived': False}
+            for full in ('partsfoundry/caller', 'partsfoundry/caller_member',
+                         'partsfoundry/clean')], 'nifeos': []}
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue'],
+                                   merge_api, fetch, root)
+        want(code == 0, f'a full merge census must exit 0, got {code}: {errored}')
+        merged = merge_api.issues.get('partsfoundry/template', [])
+        want(len(merged) == 1, f'one merge checklist must be opened, got {merged}')
+        if merged:
+            scoped = scope_bullets(merged[0]['body'])
+            want(len(scoped) == 2 and all(
+                line.startswith(f'- [ ] `partsfoundry/{name}`: ')
+                for line, name in zip(scoped, ('caller', 'caller_member'))),
+                f'the full checklist must list both refused callers, got {scoped}')
+            ticked = scoped[1].replace('- [ ] ', '- [x] ', 1)
+            merged[0]['body'] = merged[0]['body'].replace(scoped[1], ticked, 1)
+            code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue',
+                                        '--repo', 'partsfoundry/caller'], merge_api, fetch, root)
+            want(code == 0, f'a narrowed merge census must exit 0, got {code}: {errored}')
+            scoped = scope_bullets(merged[0]['body'])
+            want(ticked in scoped, f'a narrowed run must keep the ticked caller_member line, '
+                                   f'got {scoped}')
+            write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn start() {}\n')
+            code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue',
+                                        '--repo', 'partsfoundry/caller'], merge_api, fetch, root)
+            want(code == 0, f'the narrowed removal must exit 0, got {code}: {errored}')
+            scoped = scope_bullets(merged[0]['body'])
+            want(scoped == [ticked] and merged[0]['state'] == 'open',
+                 f'a narrowed run must remove only the passing caller line, got {scoped}')
+            code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue'],
+                                       merge_api, fetch, root)
+            want(code == 0, f'the rebuilding merge census must exit 0, got {code}: {errored}')
+            scoped = scope_bullets(merged[0]['body'])
+            want(len(scoped) == 1 and scoped[0].startswith('- [ ] `partsfoundry/caller_member`: ')
+                 and merged[0]['state'] == 'open',
+                 f'a full census must rebuild the list from its own results, got {scoped}')
+            write_fixture('partsfoundry/caller_member', 'member/src/lib.rs',
+                          'pub fn start() {}\n')
+            code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue'],
+                                       merge_api, fetch, root)
+            want(code == 0, f'the closing merge census must exit 0, got {code}: {errored}')
+            want(merged[0]['state'] == 'closed'
+                 and merged[0].get('state_reason') == 'completed'
+                 and 'This census refuses no caller; closing.'
+                 in merge_api.comments.get('partsfoundry/template', []),
+                 f'the merge checklist must close once every caller passes, got {merged[0]}')
+
+        # 8c. The design-or-decision exception: --own-issue files the caller's own triaged issue.
+        write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn second_boot() {}\n')
+        write_fixture('partsfoundry/caller_member', 'member/src/lib.rs',
+                      'pub fn second_word() {}\n')
+        reset(api)
+        design_notes = os.path.join(root, 'design-notes.md')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--own-issue',
+                                    'partsfoundry/caller', '--repo', 'partsfoundry/caller',
+                                    '--repo', 'partsfoundry/caller_member', '--version', 'v34',
+                                    '--file-issue', '--notes-file', design_notes],
+                                   api, fetch, root)
+        want(code == 0, f'the design exception must exit 0, got {code}: {errored}')
+        template_issues = api.issues.get('partsfoundry/template', [])
+        caller_issues = api.issues.get('partsfoundry/caller', [])
+        want(len(template_issues) == 1,
+             f'the design exception must open one template checklist, got {template_issues}')
+        want(len(caller_issues) == 1,
+             f'the design exception must open one own issue, got {caller_issues}')
+        if template_issues:
+            scoped = scope_bullets(template_issues[0]['body'])
+            want(len(scoped) == 1 and scoped[0].startswith(
+                '- [ ] `partsfoundry/caller_member`: '),
+                f'the template checklist must list only caller_member, got {scoped}')
+        if caller_issues:
+            issue = caller_issues[0]
+            want(issue['title'] == 'Rename the 1 ordinal name refused by crate-workflows v34',
+                 f'the own issue title must name the release, got {issue["title"]}')
+            want(issue['body'].splitlines()[0] == '<!-- check-census: ordinals -->',
+                 'the own issue body must open with the marker')
+            want('second_boot' in issue['body'], 'the own issue body must carry the refused name')
+            want([label['name'] for label in issue['labels']] == ['triaged'],
+                 f'the own issue must carry the triaged label, got {issue["labels"]}')
+        design_text = open(design_notes, encoding='utf-8').read()
+        want('[partsfoundry/template#1](https://github.com/partsfoundry/template/issues/1)'
+             in design_text and
+             '[partsfoundry/caller#1](https://github.com/partsfoundry/caller/issues/1)'
+             in design_text,
+             f'the notes must link the checklist and the own issue: {design_text}')
+        api.calls.clear()
+        code, shown, errored = run(['census', '--check', 'ordinals', '--own-issue',
+                                    'partsfoundry/caller', '--repo', 'partsfoundry/caller',
+                                    '--repo', 'partsfoundry/caller_member', '--version', 'v34',
+                                    '--file-issue'], api, fetch, root)
+        want(code == 0, f'the design rerun must exit 0, got {code}: {errored}')
+        want(len(api.issues.get('partsfoundry/template', [])) == 1
+             and len(api.issues.get('partsfoundry/caller', [])) == 1,
+             'the design rerun must open no issue')
+        want('already lists these callers; left as it is' in shown
+             and 'already lists these names; left as it is' in shown,
+             f'the design rerun must leave both issues unchanged: {shown}')
+        want(api.writes() == [], 'the design rerun must write nothing')
+        api.calls.clear()
+        code, shown, errored = run(['census', '--check', 'ordinals', '--own-issue',
+                                    'partsfoundry/missing', '--repo', 'partsfoundry/caller',
+                                    '--file-issue'], api, fetch, root)
+        want(code == 2 and
+             'check-census: --own-issue partsfoundry/missing names no caller in this run'
+             in errored,
+             f'an unknown --own-issue must exit 2 naming it, got {code}: {errored}')
+        want(len(api.issues.get('partsfoundry/template', [])) == 1
+             and len(api.issues.get('partsfoundry/caller', [])) == 1
+             and api.writes() == [],
+             'an unknown --own-issue must open nothing')
+
+        # 8d. An outsider's marked issue in the template is not adopted.
+        reset(api)
+        outsider_body = ('<!-- check-census: ordinals -->\n\n### Scope\n\n'
+                         '- [ ] `partsfoundry/refused`: an outsider line\n')
+        api.issues['partsfoundry/template'] = [{
+            'number': 1, 'title': 'outsider checklist', 'state': 'open',
+            'author_association': 'NONE', 'labels': [], 'body': outsider_body}]
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
+                                    'partsfoundry/refused'], api, fetch, root)
+        want(code == 0, f'the outsider run must exit 0, got {code}: {errored}')
+        issues = api.issues.get('partsfoundry/template', [])
+        want(len(issues) == 2, f'an outsider issue must not stop a new checklist, got {issues}')
+        if len(issues) == 2:
+            want(issues[0]['body'] == outsider_body,
+                 'the outsider issue body must be left unchanged')
+            want(issues[1]['number'] == 2 and
+                 issues[1].get('author_association') == 'OWNER',
+                 f'the new checklist must be a higher-numbered owned issue, got {issues[1]}')
+
+        # 8e. A denied read of the caller's own issues keeps the caller on the checklist.
+        reset(api)
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
+                                    'partsfoundry/caller'], api, fetch, root)
+        want(code == 0, f'the own-read setup must exit 0, got {code}: {errored}')
+        api.deny.add(('GET', 'repos/partsfoundry/caller/issues'))
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
+                                    'partsfoundry/caller'], api, fetch, root)
+        want(code == 1, f'a denied own issue read must exit 1, got {code}: {errored}')
+        want('::error:: check-census: own issue not read for partsfoundry/caller:' in errored,
+             f'a denied own issue read must print the error line, got {errored}')
+        issues = api.issues.get('partsfoundry/template', [])
+        want(len(issues) == 1 and issues[0]['state'] == 'open'
+             and any(line.startswith('- [ ] `partsfoundry/caller`: ')
+                     for line in scope_bullets(issues[0]['body'])),
+             f'the checklist must keep the caller line and stay open, got {issues}')
+        api.deny.discard(('GET', 'repos/partsfoundry/caller/issues'))
+
+        # 8f. A denied POST of the caller's own issue moves the caller to the checklist.
+        reset(api)
+        api.deny.add(('POST', 'repos/partsfoundry/caller/issues'))
+        code, shown, errored = run(['census', '--check', 'ordinals', '--own-issue',
+                                    'partsfoundry/caller', '--file-issue', '--repo',
+                                    'partsfoundry/caller'], api, fetch, root)
+        want(code == 1, f'a denied own issue POST must exit 1, got {code}: {errored}')
+        want('::error:: check-census: issue not filed for partsfoundry/caller:' in errored,
+             f'a denied own issue POST must print the error line, got {errored}')
+        issues = api.issues.get('partsfoundry/template', [])
+        want(len(issues) == 1
+             and any(line.startswith('- [ ] `partsfoundry/caller`: ')
+                     for line in scope_bullets(issues[0]['body'])),
+             f'the template checklist must carry the caller line, got {issues}')
+        api.deny.discard(('POST', 'repos/partsfoundry/caller/issues'))
 
         # 9. The error_names issue body offers a rename or one per-name exemption line.
         body = issue_body('error_names', 'partsfoundry/template', 1, 'abc123',
@@ -1327,6 +1854,32 @@ def selftest():
              f'the error_names body must offer a rename or one exemption line: {body}')
         want('No exemption is added' not in body and 'standing naming rule' not in body,
              f'the error_names body must not forbid the exemption the check offers: {body}')
+
+        type_line = checklist_line(
+            'error_names', 'partsfoundry/caller',
+            [{'file': 'src/lib.rs', 'line': 1, 'kind': 'type', 'name': 'UnsupportedLink',
+              'why': 'an error type name'}])
+        want(type_line ==
+             '- [ ] `partsfoundry/caller`: in `src/lib.rs`, rename the type `UnsupportedLink` to '
+             'end in `Error`, or keep it with one `<path> <name> <reason>` line in '
+             '`.github/error-name-exemptions`',
+             f'the error_names type line must name the file and the change, got {type_line}')
+        kept_line = checklist_line(
+            'error_names', 'partsfoundry/caller',
+            [{'file': '.github/error-name-exemptions', 'line': 1, 'kind': 'kept', 'name': 'Gone',
+              'why': 'this kept name no longer breaks the rule; remove the stale entry.'}])
+        want('remove the stale entry for `Gone` at line 1' in kept_line,
+             f'the kept finding must ask to remove the stale entry, got {kept_line}')
+        want('rename' not in kept_line,
+             f'the kept finding must not ask for a rename, got {kept_line}')
+        permission_line = checklist_line(
+            'caller_permissions', 'partsfoundry/caller',
+            [{'message': ".github/workflows/release.yml: the 'release' job grants actions: "
+                         'nothing, but release.yml asks for actions: write'}])
+        want(permission_line ==
+             '- [ ] `partsfoundry/caller`: in `.github/workflows/release.yml`, grant '
+             '`actions: write` to the `release` job, which the pinned `release.yml` asks for',
+             f'the permission line must name the file, job and permission, got {permission_line}')
 
     for message in failures:
         print(f'check_census selftest: {message}', file=sys.stderr)
