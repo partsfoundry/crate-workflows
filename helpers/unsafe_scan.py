@@ -14,10 +14,12 @@ raw string, byte string and character literals are blanked before the search, so
 comment or a string never counts, while a lifetime is not mistaken for a character literal.
 
 `#![forbid(unsafe_code)]` outside any bracket in every crate root (lib.rs, main.rs, bin/*.rs, and targets
-the manifest names) passes the
-crate without a search, since the compiler then refuses any `unsafe` in it. Fuzz targets and
-dependencies are out of scope. A cfg other than exactly `cfg(test)` or `cfg(kani)` is not treated as
-test code, so the scan errs toward refusing.
+the manifest names), or `unsafe_code = "forbid"` under `[lints.rust]` in Cargo.toml, passes the crate
+without a search, since the compiler then refuses any `unsafe` in it. A manifest lint set to `deny`,
+`warn` or missing is searched as before. Only that string form in the crate's own Cargo.toml is read:
+the table form `{ level = "forbid" }` and a lint inherited with `workspace = true` are searched too.
+Fuzz targets and dependencies are out of scope. A cfg other than exactly `cfg(test)` or `cfg(kani)` is
+not treated as test code, so the scan errs toward refusing.
 
 A file is skipped when it is declared (`#[cfg(test)] mod tests;`) and no shipped module declares it,
 directly or through another shipped module. A file nothing declares counts as shipped, since the
@@ -291,17 +293,28 @@ def roots_of(src):
     return [r for r in roots if r.endswith('.rs') and os.path.isfile(r)]
 
 
-def manifest_targets(crate):
-    """The target files a Cargo.toml names by `path`, test targets included."""
+def manifest_of(crate):
+    """The parsed Cargo.toml of crate, or an empty mapping when there is none."""
     manifest = os.path.join(crate, 'Cargo.toml')
     if not os.path.isfile(manifest):
-        return []
+        return {}
     with open(manifest, 'rb') as f:
-        told = tomllib.load(f)
+        return tomllib.load(f)
+
+
+def manifest_targets(crate, told):
+    """The target files `told`, a parsed Cargo.toml, names by `path`, test targets included."""
     tables = [told.get('lib', {})]
     for kind in ('bin', 'example', 'test', 'bench'):
         tables += told.get(kind, [])
     return [os.path.normpath(os.path.join(crate, t['path'])) for t in tables if 'path' in t]
+
+
+def manifest_forbids_unsafe(told):
+    """Whether `told`, a parsed Cargo.toml, sets `unsafe_code = "forbid"` under `[lints.rust]`."""
+    lints = told.get('lints')
+    rust = lints.get('rust') if isinstance(lints, dict) else None
+    return isinstance(rust, dict) and rust.get('unsafe_code') == 'forbid'
 
 
 def forbids_unsafe(path):
@@ -374,10 +387,14 @@ def main(argv):
         print(f'unsafe-scan: no Rust source under {src}, so the crate cannot be judged', file=sys.stderr)
         return 2
     try:
-        targets = manifest_targets(crate)
+        told = manifest_of(crate)
     except (OSError, tomllib.TOMLDecodeError) as e:
         print(f'unsafe-scan: the manifest of {crate} could not be read: {e}', file=sys.stderr)
         return 2
+    if manifest_forbids_unsafe(told):
+        print('unsafe-scan: ok, Cargo.toml sets unsafe_code = "forbid" under [lints.rust]')
+        return 0
+    targets = manifest_targets(crate, told)
     roots = roots_of(src)
     roots += [t for t in targets if t in files and t not in roots]
     if roots and all(forbids_unsafe(r) for r in roots):

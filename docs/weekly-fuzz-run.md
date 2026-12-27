@@ -10,7 +10,8 @@ opt-in is refused, and the job red, when a fuzz target could reach `unsafe` in t
 source (`src/**/*.rs`, outside `#[cfg(test)]` and `#[cfg(kani)]`). Only the body of an `unsafe fn`
 is out of reach, and only while nothing under `fuzz/` holds `unsafe`. The check
 (`helpers/unsafe_scan.py --unsafe-fn-only`) ignores comments and literals, and passes a crate whose
-every root carries `#![forbid(unsafe_code)]`. It does not look at dependencies.
+every root carries `#![forbid(unsafe_code)]` or whose `Cargo.toml` sets `unsafe_code = "forbid"`
+under `[lints.rust]`. It does not look at dependencies.
 
 Standing approval (ruled 2026-11-12 UTC): `libfuzzer-sys` 0.4 is approved in advance as a dependency of
 the unpublished `fuzz/` crate of any crate repository, and nowhere else.
