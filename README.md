@@ -80,8 +80,8 @@ the rehearsal script are in [docs/release-path.md](docs/release-path.md). A publ
 public name whose `Name:` block is not `ratified`, listing every such name; the record and the
 census are in [docs/ratified-names.md](docs/ratified-names.md).
 
-A release that adds or tightens a refusing check censuses every caller first and links each filed
-issue in its release notes. [docs/release-path.md](docs/release-path.md) has the step
+A release that adds or tightens a refusing check censuses every caller first and links the
+checklist issue, and any caller's own issue, in its release notes. [docs/release-path.md](docs/release-path.md) has the step
 (`helpers/check_census.py`, provisional name).
 
 ## What each nife gate became
