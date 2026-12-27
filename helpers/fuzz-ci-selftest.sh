@@ -189,6 +189,10 @@ scan forbid 0
 scan unsafe-only-in-tests 0
 scan unsafe-fn-after-test-module 1
 scan forbid-only-in-lib 1
+scan manifest-forbid 0
+scan manifest-deny 1
+scan manifest-warn 1
+scan manifest-missing-lint 1
 # A module file is judged by its declaration: skipped when only cfg(test) or cfg(kani) reaches it.
 scan test-module-files 0
 scan test-module-files-and-shipped 1
@@ -247,6 +251,7 @@ grep -q 'unsafe-fn-macro-call-in-body/src/lib.rs:25: .unsafe. in shipped source'
 scan_fn_only unsafe-block 1
 scan_fn_only no-unsafe 0
 scan_fn_only forbid 0
+scan_fn_only manifest-forbid 0
 scan_fn_only unsafe-only-in-tests 0
 scan_fn_only unsafe-fn-after-test-module 0
 echo "fuzz-ci-selftest: ok"
