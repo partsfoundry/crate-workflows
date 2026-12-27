@@ -200,6 +200,13 @@ with tempfile.TemporaryDirectory() as scratch:
 
     long = '\n'.join(['# a heading', '```', 'before\rafter'] + ['dependency: Cargo.toml: log 0.4'] * 1000)
     data = body(long)
+    comment = data.decode()
+    assert 'ruling.py release' in comment and 'final review' in comment, \
+        'the comment does not say that a ruling already given releases the hold through ruling.py release after a final review'
+    assert 'A ruling is recorded with' not in comment, \
+        'the comment tells a lane to record a ruling with script/record-ruling'
+    assert 'script/record-ruling' in comment, \
+        "the comment does not keep script/record-ruling for the architect's own ruling on the pull request"
     assert b'\r' not in data, 'the comment has a carriage return'
     assert len(data) < 30000, f'the comment has {len(data)} bytes'
     lines = data.decode().split('\n')
