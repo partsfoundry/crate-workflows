@@ -1,22 +1,21 @@
 ## Organization variables
 
 `helpers/organization_variables.py` is the one reader of an organization's facts. Each fact comes
-from a GitHub Actions organization variable whose name starts with `CRATE_WORKFLOWS_`. The seven
+from a GitHub Actions organization variable whose name starts with `CRATE_WORKFLOWS_`. The six
 names and their formats are provisional.
 
 | key | variable | format and example |
 |---|---|---|
-| `team_slug` | `CRATE_WORKFLOWS_TEAM` | one team slug matching `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, for example `crate-maintainers` |
+| `team_slug` | `CRATE_WORKFLOWS_MAINTAINER_TEAM` | one maintainer team slug matching `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, for example `crate-maintainers` |
 | `app_slug` | `CRATE_WORKFLOWS_APP_SLUG` | one GitHub App slug matching the same pattern, for example `partsfoundry-smelter` |
 | `tag_bypass_actor_id` | `CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID` | one positive decimal integer, for example `5911990`; it becomes the integration actor ID of the tag ruleset bypass |
 | `environment_reviewers` | `CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS` | comma-separated GitHub user logins, each `^(?:[A-Za-z0-9]\|[A-Za-z0-9][A-Za-z0-9-]{0,37}[A-Za-z0-9])$`, for example `calef` |
 | `crates_io_owners` | `CRATE_WORKFLOWS_CRATES_IO_OWNERS` | comma-separated crates.io owners, each a GitHub login as above or `github:<org>:<team>` where org and team match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, for example `calef,github:partsfoundry:crate-maintainers` |
 | `own_organizations` | `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` | comma-separated GitHub organization names matching `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, for example `nifeos,partsfoundry` |
-| `own_repositories` | `CRATE_WORKFLOWS_OWN_REPOSITORIES` | comma-separated exact `owner/name` pairs, each half matching `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, for example `partsfoundry/crate-workflows,nifeos/moho_abi` |
 
 A comma-separated list strips surrounding whitespace from each token. It refuses an empty token, a
 duplicate token and a list with no tokens. A single value is stripped, and an empty value is an
-error. A reader that needs all seven facts requires all seven variables. A reader that needs one
+error. A reader that needs all six facts requires all six variables. A reader that needs one
 fact requires only that fact's variable.
 
 ### Where a value comes from
@@ -59,54 +58,39 @@ the API call fails and the error names the endpoint, the error and the permissio
 
 ### Values to set
 
+Make each variable visible to all repositories of the organization (`gh variable set <NAME> --org <org> --visibility all`). The default of `gh` is `private`, which a public repository cannot read.
+
 For `partsfoundry`:
 
-- `CRATE_WORKFLOWS_TEAM=crate-maintainers`
+- `CRATE_WORKFLOWS_MAINTAINER_TEAM=crate-maintainers`
 - `CRATE_WORKFLOWS_APP_SLUG=partsfoundry-smelter`
 - `CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID=5911990`
 - `CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS=calef`
 - `CRATE_WORKFLOWS_CRATES_IO_OWNERS=calef,github:partsfoundry:crate-maintainers`
 - `CRATE_WORKFLOWS_OWN_ORGANIZATIONS=nifeos,partsfoundry`
-- `CRATE_WORKFLOWS_OWN_REPOSITORIES=nifeos/moho_abi`
 
 For `nifeos`:
 
-- `CRATE_WORKFLOWS_TEAM=crate-maintainers`
+- `CRATE_WORKFLOWS_MAINTAINER_TEAM=crate-maintainers`
 - `CRATE_WORKFLOWS_APP_SLUG=nife-smelter`
 - `CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID=5053502`
 - `CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS=calef`
 - `CRATE_WORKFLOWS_CRATES_IO_OWNERS=calef,github:partsfoundry:crate-maintainers`
 - `CRATE_WORKFLOWS_OWN_ORGANIZATIONS=nifeos,partsfoundry`
-- `CRATE_WORKFLOWS_OWN_REPOSITORIES=partsfoundry/crate-workflows`
-
-Each `CRATE_WORKFLOWS_OWN_REPOSITORIES` value changes no answer. For `partsfoundry`,
-`nifeos/moho_abi` is the value the legacy settings already name. For `nifeos`,
-`partsfoundry/crate-workflows` is `template.repository`, which already counts. `nifeos/moho_abi`
-also counts because its owner is the organization judging.
-
-An organization with no repository of its own in another organization sets
-`CRATE_WORKFLOWS_OWN_REPOSITORIES=partsfoundry/crate-workflows`. That repository already counts as
-its own, so the entry adds nothing. `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` then holds the
-organization's own name.
 
 ### Migration status
 
 The legacy values remain in `settings/repository-settings.json` and
-`helpers/crates-io-owners.txt` until a later step removes them. The workflow behavior from this
-reader arrives with partsfoundry/crate-workflows#601. The local `--org-variable` option, the
-override report and the token permission arrive with partsfoundry/crate-workflows#602. Each later
-part removes its own mark.
+`helpers/crates-io-owners.txt` until a later step removes them. That step waits until every reader
+that runs under a pull request from a fork has a tested answer for an empty variable. The workflow
+behavior from this reader arrives with partsfoundry/crate-workflows#601. The local `--org-variable`
+option, the override report and the token permission arrive with partsfoundry/crate-workflows#602.
+Each later part removes its own mark.
 
 ## Canary proof
 
-Not yet proven.
+Measured 2026-12-27 (UTC) with a temporary reusable workflow whose one job printed the value of `${{ vars.CRATE_WORKFLOWS_CANARY_PROOF }}`, called from a temporary branch of `nifeos/display`. The reusable workflow was in `partsfoundry/crate-workflows`, and the variable was `nifeos` in nifeos and `partsfoundry` in partsfoundry, so `[nifeos]` is the value of the caller's organization:
 
-The proof records three measurements:
-
-- A job of a called reusable workflow prints a non-secret organization variable of the caller's
-  organization.
-- The same job on a pull request from a fork, under `pull_request` and `pull_request_target`:
-  what it sees.
-- The same job on a Dependabot pull request: what it sees.
-
-The proof results replace `Not yet proven.` when they have been recorded.
+- A normal run (`workflow_dispatch`) printed `CRATE_WORKFLOWS_CANARY_PROOF=[nifeos]`: [run](https://github.com/nifeos/display/actions/runs/52092058581).
+- A pull request from a fork, with a caller on `pull_request`, printed `CRATE_WORKFLOWS_CANARY_PROOF=[]` (the value is empty), and with a caller on `pull_request_target` it printed `CRATE_WORKFLOWS_CANARY_PROOF=[nifeos]`: [pull_request run](https://github.com/nifeos/display/actions/runs/52092148503), [pull_request_target run](https://github.com/nifeos/display/actions/runs/52092232977).
+- A Dependabot pull request, with a caller on `pull_request`, printed `CRATE_WORKFLOWS_CANARY_PROOF=[nifeos]`: [run](https://github.com/nifeos/display/actions/runs/52092408721).

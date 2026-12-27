@@ -3,9 +3,9 @@
 
     python3 helpers/organization_variables.py --selftest
 
-The seven `CRATE_WORKFLOWS_*` variables are the one source of an organization's team slug, release
-App slug, tag bypass actor ID, environment reviewers, crates.io owners, own organizations and own
-repositories. `resolve` prefers an explicit value, then a non-empty environment value, then a
+The six `CRATE_WORKFLOWS_*` variables are the one source of an organization's maintainer team slug,
+release App slug, tag bypass actor ID, environment reviewers, crates.io owners and own
+organizations. `resolve` prefers an explicit value, then a non-empty environment value, then a
 repository variable read through the API, then an organization variable, then the legacy settings
 values for the organizations those settings name. It raises `VariableError`, naming the variable,
 organization and documentation page, for a missing, empty or malformed value. The documentation
@@ -34,21 +34,18 @@ OWNERS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'crates-i
 
 # The fact keys, their variable names, and their order.
 VARIABLES = collections.OrderedDict((
-    ('team_slug', 'CRATE_WORKFLOWS_TEAM'),
+    ('team_slug', 'CRATE_WORKFLOWS_MAINTAINER_TEAM'),
     ('app_slug', 'CRATE_WORKFLOWS_APP_SLUG'),
     ('tag_bypass_actor_id', 'CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID'),
     ('environment_reviewers', 'CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS'),
     ('crates_io_owners', 'CRATE_WORKFLOWS_CRATES_IO_OWNERS'),
     ('own_organizations', 'CRATE_WORKFLOWS_OWN_ORGANIZATIONS'),
-    ('own_repositories', 'CRATE_WORKFLOWS_OWN_REPOSITORIES'),
 ))
 
 SLUG = re.compile(r'^[A-Za-z0-9][A-Za-z0-9_.-]*$')
 LOGIN = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$')
 CRATES_IO_TEAM = re.compile(
     r'^github:([A-Za-z0-9][A-Za-z0-9_.-]*):([A-Za-z0-9][A-Za-z0-9_.-]*)$')
-REPOSITORY = re.compile(
-    r'^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$')
 DIGITS = re.compile(r'^[0-9]+$')
 PAGE_SIZE = 30
 
@@ -130,11 +127,6 @@ def parse_own_organizations(text):
     return _tokens(text, 'organization name', SLUG.fullmatch)
 
 
-def parse_own_repositories(text):
-    """Comma-separated exact owner/name pairs as a tuple of strings."""
-    return _tokens(text, 'owner/name repository', REPOSITORY.fullmatch)
-
-
 _PARSERS = {
     'team_slug': parse_team_slug,
     'app_slug': parse_app_slug,
@@ -142,7 +134,6 @@ _PARSERS = {
     'environment_reviewers': parse_environment_reviewers,
     'crates_io_owners': parse_crates_io_owners,
     'own_organizations': parse_own_organizations,
-    'own_repositories': parse_own_repositories,
 }
 
 
@@ -254,11 +245,6 @@ def _legacy_texts(settings, org, owners_path):
     if owners:
         texts['crates_io_owners'] = ','.join(owners)
     texts['own_organizations'] = 'nifeos,partsfoundry'
-    block = settings.get('template')
-    if isinstance(block, dict):
-        elsewhere = block.get('repositories_elsewhere')
-        if isinstance(elsewhere, list) and elsewhere:
-            texts['own_repositories'] = ','.join(str(entry) for entry in elsewhere)
     return texts
 
 
@@ -396,6 +382,26 @@ def selftest():
                                       environ={}),
                variable, org, DOCS_URL)
 
+    expect('the fact keys are the six keys', list(VARIABLES),
+           ['team_slug', 'app_slug', 'tag_bypass_actor_id', 'environment_reviewers',
+            'crates_io_owners', 'own_organizations'])
+    expect('the fact variables are the six names', list(VARIABLES.values()),
+           ['CRATE_WORKFLOWS_MAINTAINER_TEAM', 'CRATE_WORKFLOWS_APP_SLUG',
+            'CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID',
+            'CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS', 'CRATE_WORKFLOWS_CRATES_IO_OWNERS',
+            'CRATE_WORKFLOWS_OWN_ORGANIZATIONS'])
+    expect('team_slug reads the maintainer team variable',
+           resolve('example', keys=('team_slug',),
+                   explicit={'CRATE_WORKFLOWS_MAINTAINER_TEAM': 'crate-maintainers'},
+                   environ={}).facts['team_slug'], 'crate-maintainers')
+    raises('the old team variable name is not read',
+           lambda: resolve('example', keys=('team_slug',),
+                           explicit={'CRATE_WORKFLOWS_TEAM': 'crate-maintainers'}, environ={}),
+           'CRATE_WORKFLOWS_MAINTAINER_TEAM is not set for organization example', DOCS_URL)
+    raises('own_repositories is not a fact',
+           lambda: resolve('example', keys=('own_repositories',), environ={}),
+           "'own_repositories' is not an organization fact", error=ValueError)
+
     # Every format accepts its valid value.
     expect('team_slug parses', parse_team_slug(' crate-maintainers '), 'crate-maintainers')
     expect('app_slug parses', parse_app_slug('partsfoundry-smelter'), 'partsfoundry-smelter')
@@ -407,9 +413,6 @@ def selftest():
            ('calef', 'github:partsfoundry:crate-maintainers'))
     expect('own_organizations parses', parse_own_organizations('nifeos, partsfoundry'),
            ('nifeos', 'partsfoundry'))
-    expect('own_repositories parses',
-           parse_own_repositories('partsfoundry/crate-workflows, nifeos/moho_abi'),
-           ('partsfoundry/crate-workflows', 'nifeos/moho_abi'))
 
     # Every format refuses its bad shapes through resolve, with the full message.
     refused_variable('team_slug refuses a bad slug', 'team_slug', '-bad')
@@ -436,21 +439,12 @@ def selftest():
                      'nifeos, nifeos')
     refused_variable('own organizations refuse a bad name', 'own_organizations', '-nifeos')
     refused_variable('own organizations refuse an empty value', 'own_organizations', '')
-    refused_variable('own repositories refuse an empty token', 'own_repositories',
-                     'partsfoundry/crate-workflows,')
-    refused_variable('own repositories refuse a duplicate', 'own_repositories',
-                     'nifeos/moho_abi,nifeos/moho_abi')
-    refused_variable('own repositories refuse a bad owner/name', 'own_repositories',
-                     'nifeos/moho_abi/extra')
-    refused_variable('own repositories refuse a bad owner/name half', 'own_repositories',
-                     'nifeos/-moho_abi')
-    refused_variable('own repositories refuse an empty value', 'own_repositories', '')
 
     # parse_<key> messages are the reason alone.
     try:
-        parse_own_repositories('no-slash')
+        parse_own_organizations('-nifeos')
         ok = False
-        print('FAIL parse_own_repositories accepted no-slash')
+        print('FAIL parse_own_organizations accepted -nifeos')
     except VariableError as e:
         expect('parse reason names no variable', 'CRATE_WORKFLOWS_' in str(e), False)
         expect('parse reason names no docs URL', DOCS_URL in str(e), False)
@@ -475,10 +469,11 @@ def selftest():
                ('calef', 'github:partsfoundry:crate-maintainers'))
         expect(f'{org} own organizations from legacy', got.facts['own_organizations'],
                ('nifeos', 'partsfoundry'))
-        expect(f'{org} own repositories from legacy', got.facts['own_repositories'],
-               ('nifeos/moho_abi',))
         expect(f'{org} tag actor from legacy', got.facts['tag_bypass_actor_id'],
                5911990 if org == 'partsfoundry' else 5053502)
+        expect(f'{org} facts are the six keys', list(got.facts),
+               ['team_slug', 'app_slug', 'tag_bypass_actor_id', 'environment_reviewers',
+                'crates_io_owners', 'own_organizations'])
     raises('a malformed variable still fails for partsfoundry',
            lambda: resolve('partsfoundry', keys=('app_slug',),
                            organization_values={'CRATE_WORKFLOWS_APP_SLUG': 'bad slug'},
@@ -574,16 +569,17 @@ def selftest():
 
     # Repository variables beat organization variables, and both maps name overrides.
     org_map = {'CRATE_WORKFLOWS_APP_SLUG': 'org-app',
-               'CRATE_WORKFLOWS_TEAM': 'org-team',
+               'CRATE_WORKFLOWS_MAINTAINER_TEAM': 'org-team',
                'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'org-one'}
     repo_map = {'CRATE_WORKFLOWS_APP_SLUG': 'repo-app',
-                'CRATE_WORKFLOWS_TEAM': 'repo-team'}
+                'CRATE_WORKFLOWS_MAINTAINER_TEAM': 'repo-team'}
     over = resolve('example', keys=('app_slug',), organization_values=org_map,
                    repository_values=repo_map, environ={})
     expect('a repository variable beats the organization variable', over.facts['app_slug'],
            'repo-app')
     expect('overrides names each overlapping variable',
-           over.overrides, ['CRATE_WORKFLOWS_APP_SLUG', 'CRATE_WORKFLOWS_TEAM'])
+           over.overrides,
+           ['CRATE_WORKFLOWS_APP_SLUG', 'CRATE_WORKFLOWS_MAINTAINER_TEAM'])
     env_beat = resolve('example', keys=('app_slug',),
                        environ={'CRATE_WORKFLOWS_APP_SLUG': 'env-app'},
                        organization_values=org_map, repository_values=repo_map)
@@ -609,8 +605,7 @@ def selftest():
         settings_path = os.path.join(d, 'settings.json')
         owners_path = os.path.join(d, 'owners.txt')
         with open(settings_path, 'w', encoding='utf-8') as f:
-            json.dump({'template': {'organization': 'acme', 'repository': 'acme/template',
-                                    'repositories_elsewhere': ['other/repo']},
+            json.dump({'template': {'organization': 'acme', 'repository': 'acme/template'},
                        'team': {'slug': 'acme-team'}, 'app': {'slug': 'acme-app'},
                        'environment': {'reviewers': ['calef']},
                        'rulesets': [{'target': 'tag',
