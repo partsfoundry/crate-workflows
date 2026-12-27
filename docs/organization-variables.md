@@ -58,6 +58,8 @@ the API call fails and the error names the endpoint, the error and the permissio
 
 ### Values to set
 
+Make each variable visible to all repositories of the organization (`gh variable set <NAME> --org <org> --visibility all`). The default of `gh` is `private`, which a public repository cannot read.
+
 For `partsfoundry`:
 
 - `CRATE_WORKFLOWS_MAINTAINER_TEAM=crate-maintainers`
@@ -87,7 +89,7 @@ Each later part removes its own mark.
 
 ## Canary proof
 
-Measured 2026-12-27 (UTC) with a temporary reusable workflow whose one job printed the value of `${{ vars.CRATE_WORKFLOWS_CANARY_PROOF }}`, called from a temporary branch of `nifeos/display`:
+Measured 2026-12-27 (UTC) with a temporary reusable workflow whose one job printed the value of `${{ vars.CRATE_WORKFLOWS_CANARY_PROOF }}`, called from a temporary branch of `nifeos/display`. The reusable workflow was in `partsfoundry/crate-workflows`, and the variable was `nifeos` in nifeos and `partsfoundry` in partsfoundry, so `[nifeos]` is the value of the caller's organization:
 
 - A normal run (`workflow_dispatch`) printed `CRATE_WORKFLOWS_CANARY_PROOF=[nifeos]`: [run](https://github.com/nifeos/display/actions/runs/52092058581).
 - A pull request from a fork, with a caller on `pull_request`, printed `CRATE_WORKFLOWS_CANARY_PROOF=[]` (the value is empty), and with a caller on `pull_request_target` it printed `CRATE_WORKFLOWS_CANARY_PROOF=[nifeos]`: [pull_request run](https://github.com/nifeos/display/actions/runs/52092148503), [pull_request_target run](https://github.com/nifeos/display/actions/runs/52092232977).

@@ -398,7 +398,9 @@ def selftest():
            lambda: resolve('example', keys=('team_slug',),
                            explicit={'CRATE_WORKFLOWS_TEAM': 'crate-maintainers'}, environ={}),
            'CRATE_WORKFLOWS_MAINTAINER_TEAM is not set for organization example', DOCS_URL)
-    raises('own_repositories is not a fact', lambda: resolve('example', keys=('own_repositories',), environ={}), "'own_repositories' is not an organization fact", error=ValueError)
+    raises('own_repositories is not a fact',
+           lambda: resolve('example', keys=('own_repositories',), environ={}),
+           "'own_repositories' is not an organization fact", error=ValueError)
 
     # Every format accepts its valid value.
     expect('team_slug parses', parse_team_slug(' crate-maintainers '), 'crate-maintainers')
