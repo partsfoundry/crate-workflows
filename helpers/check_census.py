@@ -113,6 +113,9 @@ CHECKLIST_LABEL_DESCRIPTION = ('Assessed, and waiting on the event or issue a co
 MARKER = '<!-- check-census: {check} -->'
 FINDING = re.compile(r'^(?P<file>[^:\n]+):(?P<line>\d+): (?P<kind>[A-Za-z_]+) '
                      r'(?P<name>\S+): (?P<why>.+)$')
+STALE_FINDING = re.compile(
+    r'^register_names: [^:\n]+:(?P<line>\d+): \S+ (?P<name>\S+) '
+    r'(?P<why>matches no refused name in the files judged here; remove the entry)$')
 PROSE_FINDING = re.compile(r'^(?P<file>[^:\n]+):(?P<line>\d+): (?P<why>.+)$')
 PERMISSION_FINDING = re.compile(
     r"^(?P<file>[^:\n]+): the '(?P<job>[^']+)' job grants (?P<permission>[^:]+): "
@@ -343,6 +346,12 @@ def parse_naming(text):
             findings.append({'file': found.group('file'), 'line': int(found.group('line')),
                              'kind': found.group('kind'), 'name': found.group('name'),
                              'why': found.group('why')})
+            continue
+        stale = STALE_FINDING.match(line)
+        if stale:
+            findings.append({'file': '.github/register-name-exemptions',
+                             'line': int(stale.group('line')), 'kind': 'kept',
+                             'name': stale.group('name'), 'why': stale.group('why')})
     return findings
 
 
@@ -543,7 +552,7 @@ def checklist_line(check, repo, findings):
             clause = (f'rename the variant `{found["name"]}` so it does not open with `Multiple`, '
                       f'or keep it with one `<path> <name> <reason>` line in '
                       f'`.github/error-name-exemptions`')
-        elif check == 'error_names' and found['kind'] == 'kept':
+        elif found['kind'] == 'kept':
             clause = f'remove the stale entry for `{found["name"]}` at line {found["line"]}'
         else:
             clause = (f'rename the {found["kind"]} `{found["name"]}` (line {found["line"]}) by '
@@ -655,6 +664,11 @@ def issue_body(check, template_repository, count, sha, findings, manifests):
         scope = ('Rename each name the check refuses, by the standing naming rule: the '
                  'replacement names the role, or uses `_0` and `_1` where no role exists. No '
                  'exemption is added, and no other name changes.')
+    done = 'renamed'
+    if check == 'register_names' and any(found['kind'] == 'kept' for found in findings):
+        scope += (' Remove each stale entry the list names from '
+                  '`.github/register-name-exemptions`.')
+        done = 'renamed or its stale entry removed'
     bullets = '\n'.join(findings_bullets(findings, check))
     return (
         f'{marker(check)}\n\n'
@@ -662,7 +676,7 @@ def issue_body(check, template_repository, count, sha, findings, manifests):
         f'owners of the names the `{check}` check refuses.\n\n'
         f'**Driver:** `check / standalone` runs the `{check}` check (`helpers/{check}.py`, ceiling '
         f'0, no baseline). At `origin/main` (`{sha}`) it refuses {count} {noun}. A pin bump cannot '
-        f'be green until {worked} renamed.\n\n'
+        f'be green until {worked} {done}.\n\n'
         f'**Scope:** {scope}\n\n'
         f'{bullets}\n\n'
         f'**Acceptance:** `check / standalone`\'s naming step passes on the crate\'s main: '
@@ -881,7 +895,9 @@ def census(args, api, fetch, today, out=None, err=None):
                 else:
                     findings = []
                     for manifest in caller['manifests']:
-                        findings += judge_manifest(caller['repo'], dest, manifest, args.check)
+                        findings += [found for found in judge_manifest(caller['repo'], dest,
+                                                                       manifest, args.check)
+                                     if found.get('kind') != 'kept' or found not in findings]
             except CensusError as e:
                 errors.append(str(e))
                 continue
@@ -1260,6 +1276,25 @@ def selftest():
              '.github/workflows/check.yml': fake_workflow(),
              '.github/workflows/release.yml': permission_clean_caller},
             {'check.yml': fake_workflow(), 'release.yml': permission_clean_caller})
+        stale_exemption = 'src/lib.rs GONE_CONFIGURATION 2026-01-01 the rule was relaxed\n'
+        add('partsfoundry/register_stale_only',
+            {'Cargo.toml': CLEAN,
+             'src/lib.rs': 'pub const CONTROL_REGISTER: u64 = 0x00;\n',
+             '.github/register-name-exemptions': stale_exemption},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/register_stale_refused',
+            {'Cargo.toml': CLEAN,
+             'src/lib.rs': 'pub const OTHER_OFFSET: usize = 0x1004;\n',
+             '.github/register-name-exemptions': stale_exemption},
+            {'check.yml': fake_workflow()})
+        add('partsfoundry/register_stale_workspace',
+            {'Cargo.toml': CLEAN,
+             'src/lib.rs': 'pub const CONTROL_REGISTER: u64 = 0x00;\n',
+             'member/Cargo.toml': CLEAN,
+             'member/src/lib.rs': 'pub const CONTROL_REGISTER: u64 = 0x00;\n',
+             '.github/register-name-exemptions': stale_exemption},
+            {'check.yml': fake_workflow(),
+             'member-check.yml': fake_workflow(manifest='member/Cargo.toml')})
 
         def fetch(repo, branch, dest):
             source = repos.get(repo)
@@ -1880,6 +1915,61 @@ def selftest():
              '- [ ] `partsfoundry/caller`: in `.github/workflows/release.yml`, grant '
              '`actions: write` to the `release` job, which the pinned `release.yml` asks for',
              f'the permission line must name the file, job and permission, got {permission_line}')
+
+        # 10. A stale register_names exemption is a kept finding, alone, with a refused name, and in a two-manifest caller.
+        stale_line = ('register_names: register-name-exemptions:1: src/lib.rs GONE_CONFIGURATION '
+                      'matches no refused name in the files judged here; remove the entry')
+        got = parse_naming(stale_line)
+        want(got == [{'file': '.github/register-name-exemptions', 'line': 1, 'kind': 'kept',
+                      'name': 'GONE_CONFIGURATION',
+                      'why': 'matches no refused name in the files judged here; remove the entry'}],
+             f'a stale register_names line must parse as a kept finding, got {got}')
+        reset(api)
+        code, shown, errored = run(
+            ['census', '--check', 'register_names', '--version', 'v50', '--file-issue',
+             '--repo', 'partsfoundry/register_stale_only',
+             '--repo', 'partsfoundry/register_stale_refused',
+             '--repo', 'partsfoundry/register_stale_workspace'], api, fetch, root)
+        want(code == 0, f'a register_names stale-entry census must exit 0, got {code}: {errored}')
+        opened = api.issues.get('partsfoundry/template', [])
+        want(len(opened) == 1, f'one register_names checklist must be open, got {opened}')
+        if opened:
+            scoped = scope_bullets(opened[0]['body'])
+            only = ('- [ ] `partsfoundry/register_stale_only`: in `.github/register-name-exemptions`, '
+                    'remove the stale entry for `GONE_CONFIGURATION` at line 1')
+            both = ('- [ ] `partsfoundry/register_stale_refused`: in '
+                    '`.github/register-name-exemptions`, remove the stale entry for '
+                    '`GONE_CONFIGURATION` at line 1; in `src/lib.rs`, rename the const '
+                    '`OTHER_OFFSET` (line 1) by the standing naming rule')
+            workspace = ('- [ ] `partsfoundry/register_stale_workspace`: in '
+                         '`.github/register-name-exemptions`, remove the stale entry for '
+                         '`GONE_CONFIGURATION` at line 1')
+            stale_only_lines = [line for line in scoped
+                                if line.startswith('- [ ] `partsfoundry/register_stale_only`: ')]
+            stale_refused_lines = [line for line in scoped
+                                   if line.startswith('- [ ] `partsfoundry/register_stale_refused`: ')]
+            workspace_lines = [line for line in scoped
+                               if line.startswith('- [ ] `partsfoundry/register_stale_workspace`: ')]
+            want(stale_only_lines == [only] and 'rename' not in stale_only_lines[0],
+                 f'the stale-only checklist line must ask to remove the stale entry, got '
+                 f'{stale_only_lines}')
+            want(stale_refused_lines == [both],
+                 f'the stale-and-refused checklist line must ask for both changes, got '
+                 f'{stale_refused_lines}')
+            want(workspace_lines == [workspace],
+                 f'the two-manifest checklist line must ask to remove the stale entry once, got '
+                 f'{workspace_lines}')
+        body = issue_body('register_names', 'partsfoundry/template', 1, 'abc123',
+                          [{'file': '.github/register-name-exemptions', 'line': 1, 'kind': 'kept',
+                            'name': 'GONE_CONFIGURATION',
+                            'why': 'matches no refused name in the files judged here; remove the entry'}],
+                          ['Cargo.toml'])
+        want('No exemption is added, and no other name changes. Remove each stale entry the list '
+             'names from `.github/register-name-exemptions`.' in body,
+             f'the stale-entry issue body must ask to remove the stale entry, got {body}')
+        want('A pin bump cannot be green until it is renamed or its stale entry removed.' in body,
+             f'the stale-entry issue body must say the entry is removed as well as renamed, got '
+             f'{body}')
 
     for message in failures:
         print(f'check_census selftest: {message}', file=sys.stderr)
