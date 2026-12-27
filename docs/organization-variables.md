@@ -9,7 +9,7 @@ names and their formats are provisional.
 | `team_slug` | `CRATE_WORKFLOWS_TEAM` | one team slug matching `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, for example `crate-maintainers` |
 | `app_slug` | `CRATE_WORKFLOWS_APP_SLUG` | one GitHub App slug matching the same pattern, for example `partsfoundry-smelter` |
 | `tag_bypass_actor_id` | `CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID` | one positive decimal integer, for example `5911990`; it becomes the integration actor ID of the tag ruleset bypass |
-| `environment_reviewers` | `CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS` | comma-separated GitHub user logins, each `^(?:[A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9-]{0,37}[A-Za-z0-9])$`, for example `calef` |
+| `environment_reviewers` | `CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS` | comma-separated GitHub user logins, each `^(?:[A-Za-z0-9]\|[A-Za-z0-9][A-Za-z0-9-]{0,37}[A-Za-z0-9])$`, for example `calef` |
 | `crates_io_owners` | `CRATE_WORKFLOWS_CRATES_IO_OWNERS` | comma-separated crates.io owners, each a GitHub login as above or `github:<org>:<team>` where org and team match `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, for example `calef,github:partsfoundry:crate-maintainers` |
 | `own_organizations` | `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` | comma-separated GitHub organization names matching `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, for example `nifeos,partsfoundry` |
 | `own_repositories` | `CRATE_WORKFLOWS_OWN_REPOSITORIES` | comma-separated exact `owner/name` pairs, each half matching `^[A-Za-z0-9][A-Za-z0-9_.-]*$`, for example `partsfoundry/crate-workflows,nifeos/moho_abi` |
