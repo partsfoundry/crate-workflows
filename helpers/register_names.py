@@ -358,6 +358,9 @@ pub const CONTROLLER_CAPABILITIES_MASK: u32 = 0xFF;
 /// **Page size** (PAGE_SIZE, a datasheet).
 #[doc(alias = "page size")]
 pub const PAGE_SIZE: usize = 4096;
+/// **Region address** (region_address, the Example Device Specification, section 2).
+#[doc(alias = "region physical address")]
+pub fn region_address() -> u64 { 0 }
 pub fn count(len: usize) -> usize { let size = len; size }
 '''
     found = rust_names.definitions(src)
