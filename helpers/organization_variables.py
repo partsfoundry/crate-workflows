@@ -376,11 +376,11 @@ def selftest():
             ok = False
             print(f'FAIL {label}: expected {want!r}, got {got!r}')
 
-    def raises(label, call, *names):
+    def raises(label, call, *names, error=VariableError):
         nonlocal ok
         try:
             call()
-        except Exception as e:  # noqa: BLE001 (the test reports whatever came out)
+        except error as e:
             text = str(e)
             missing = [name for name in names if name not in text]
             if missing:
@@ -392,7 +392,8 @@ def selftest():
 
     def refused_variable(label, key, bad, org='example'):
         variable = VARIABLES[key]
-        raises(label, lambda: resolve(org, keys=(key,), explicit={variable: bad}),
+        raises(label, lambda: resolve(org, keys=(key,), explicit={variable: bad},
+                                      environ={}),
                variable, org, DOCS_URL)
 
     # Every format accepts its valid value.
@@ -456,17 +457,17 @@ def selftest():
 
     # resolve reads and returns only the requested key.
     only = resolve('example', keys=('app_slug',),
-                   explicit={'CRATE_WORKFLOWS_APP_SLUG': 'example-smelter'})
+                   explicit={'CRATE_WORKFLOWS_APP_SLUG': 'example-smelter'}, environ={})
     expect('resolve returns only the requested key', only.facts,
            {'app_slug': 'example-smelter'})
 
     # Legacy fallback and its refusals.
     raises('an outside organization has no legacy fallback',
-           lambda: resolve('example', keys=('app_slug',)),
+           lambda: resolve('example', keys=('app_slug',), environ={}),
            'CRATE_WORKFLOWS_APP_SLUG is not set for organization example',
            f'set it as an organization variable (see {DOCS_URL})')
     for org, app in (('partsfoundry', 'partsfoundry-smelter'), ('nifeos', 'nife-smelter')):
-        got = resolve(org)
+        got = resolve(org, environ={})
         expect(f'{org} team slug from legacy', got.facts['team_slug'], 'crate-maintainers')
         expect(f'{org} app slug from legacy', got.facts['app_slug'], app)
         expect(f'{org} reviewers from legacy', got.facts['environment_reviewers'], ('calef',))
@@ -478,14 +479,21 @@ def selftest():
                ('nifeos/moho_abi',))
         expect(f'{org} tag actor from legacy', got.facts['tag_bypass_actor_id'],
                5911990 if org == 'partsfoundry' else 5053502)
-    raises('a malformed variable still fails for a legacy organization',
+    raises('a malformed variable still fails for partsfoundry',
            lambda: resolve('partsfoundry', keys=('app_slug',),
-                           organization_values={'CRATE_WORKFLOWS_APP_SLUG': 'bad slug'}),
+                           organization_values={'CRATE_WORKFLOWS_APP_SLUG': 'bad slug'},
+                           environ={}),
            'CRATE_WORKFLOWS_APP_SLUG for organization partsfoundry is malformed:',
+           DOCS_URL)
+    raises('a malformed variable still fails for nifeos',
+           lambda: resolve('nifeos', keys=('app_slug',),
+                           organization_values={'CRATE_WORKFLOWS_APP_SLUG': 'bad slug'},
+                           environ={}),
+           'CRATE_WORKFLOWS_APP_SLUG for organization nifeos is malformed:',
            DOCS_URL)
     try:
         resolve('example', keys=('app_slug',),
-                explicit={'CRATE_WORKFLOWS_APP_SLUG': ''})
+                explicit={'CRATE_WORKFLOWS_APP_SLUG': ''}, environ={})
         ok = False
         print('FAIL an empty explicit value was accepted')
     except VariableError as e:
@@ -502,7 +510,8 @@ def selftest():
            'CRATE_WORKFLOWS_APP_SLUG for organization partsfoundry is malformed:', DOCS_URL)
     raises('an empty map value raises the empty error',
            lambda: resolve('partsfoundry', keys=('app_slug',),
-                           repository_values={'CRATE_WORKFLOWS_APP_SLUG': ''}),
+                           repository_values={'CRATE_WORKFLOWS_APP_SLUG': ''},
+                           environ={}),
            'CRATE_WORKFLOWS_APP_SLUG is empty for organization partsfoundry;', DOCS_URL)
 
     # org_from picks the explicit owner, then GITHUB_REPOSITORY, then legacy template.organization.
@@ -547,18 +556,21 @@ def selftest():
         command, 1, '', 'HTTP 403: Resource not accessible by integration')
     raises('read_repo_variables names the endpoint and permission on failure',
            lambda: read_repo_variables('o/r', run=fails),
-           'repos/o/r/actions/organization-variables', 'Variables: read')
+           'repos/o/r/actions/organization-variables', 'Variables: read',
+           error=VariableReadError)
     raises('read_repo_variables names a non-JSON answer',
            lambda: read_repo_variables(
                'o/r', run=lambda command, **kw: subprocess.CompletedProcess(
                    command, 0, 'not json', '')),
-           'repos/o/r/actions/organization-variables', 'Variables: read')
+           'repos/o/r/actions/organization-variables', 'Variables: read',
+           error=VariableReadError)
 
     def missing_gh(command, **kwargs):
         raise FileNotFoundError('gh')
     raises('read_repo_variables names a missing gh',
            lambda: read_repo_variables('o/r', run=missing_gh),
-           'repos/o/r/actions/organization-variables', 'Variables: read')
+           'repos/o/r/actions/organization-variables', 'Variables: read',
+           error=VariableReadError)
 
     # Repository variables beat organization variables, and both maps name overrides.
     org_map = {'CRATE_WORKFLOWS_APP_SLUG': 'org-app',
@@ -567,11 +579,16 @@ def selftest():
     repo_map = {'CRATE_WORKFLOWS_APP_SLUG': 'repo-app',
                 'CRATE_WORKFLOWS_TEAM': 'repo-team'}
     over = resolve('example', keys=('app_slug',), organization_values=org_map,
-                   repository_values=repo_map)
+                   repository_values=repo_map, environ={})
     expect('a repository variable beats the organization variable', over.facts['app_slug'],
            'repo-app')
     expect('overrides names each overlapping variable',
            over.overrides, ['CRATE_WORKFLOWS_APP_SLUG', 'CRATE_WORKFLOWS_TEAM'])
+    env_beat = resolve('example', keys=('app_slug',),
+                       environ={'CRATE_WORKFLOWS_APP_SLUG': 'env-app'},
+                       organization_values=org_map, repository_values=repo_map)
+    expect('an environment value beats both API maps', env_beat.facts['app_slug'],
+           'env-app')
     # Explicit beats every other source.
     beat = resolve('example', keys=('app_slug',),
                    explicit={'CRATE_WORKFLOWS_APP_SLUG': 'explicit-app'},
@@ -581,7 +598,7 @@ def selftest():
            'explicit-app')
 
     # Case does not matter when matching a legacy organization.
-    nifeos = resolve('NifeOS', keys=('app_slug', 'tag_bypass_actor_id'))
+    nifeos = resolve('NifeOS', keys=('app_slug', 'tag_bypass_actor_id'), environ={})
     expect('a mixed-case legacy organization gets its app', nifeos.facts['app_slug'],
            'nife-smelter')
     expect('a mixed-case legacy organization gets its actor id',
@@ -602,7 +619,7 @@ def selftest():
         with open(owners_path, 'w', encoding='utf-8') as f:
             f.write('# comment\n\ncalef\n')
         custom = resolve('Acme', keys=('team_slug', 'tag_bypass_actor_id'),
-                         settings_path=settings_path, owners_path=owners_path)
+                         settings_path=settings_path, owners_path=owners_path, environ={})
         expect('a custom legacy organization reads its team', custom.facts['team_slug'],
                'acme-team')
         expect('a custom legacy organization reads its actor',
