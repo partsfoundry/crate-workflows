@@ -99,7 +99,11 @@ part removes its own mark.
 
 ## Canary proof
 
-Not yet proven.
+Measured 2026-12-27 (UTC) with a temporary reusable workflow whose one job printed the value of `${{ vars.CRATE_WORKFLOWS_CANARY_PROOF }}`, called from a temporary branch of `nifeos/display`:
+
+- A normal run (`workflow_dispatch`) printed `CRATE_WORKFLOWS_CANARY_PROOF=[nifeos]`: [run](https://github.com/nifeos/display/actions/runs/52092058581).
+- A pull request from a fork, with a caller on `pull_request`, printed `CRATE_WORKFLOWS_CANARY_PROOF=[]` (the value is empty), and with a caller on `pull_request_target` it printed `CRATE_WORKFLOWS_CANARY_PROOF=[nifeos]`: [pull_request run](https://github.com/nifeos/display/actions/runs/52092148503), [pull_request_target run](https://github.com/nifeos/display/actions/runs/52092232977).
+- A Dependabot pull request, with a caller on `pull_request`, printed `CRATE_WORKFLOWS_CANARY_PROOF=[nifeos]`: [run](https://github.com/nifeos/display/actions/runs/52092408721).
 
 The proof records three measurements:
 
