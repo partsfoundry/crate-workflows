@@ -4,7 +4,7 @@
     python3 helpers/unpublished_siblings.py patch MANIFEST OUT.toml
     python3 helpers/unpublished_siblings.py --selftest
 
-A crate may depend on a crate of nifeos or partsfoundry that has no release yet, written as
+A crate may depend on a crate of one of its own organizations that has no release yet, written as
 `name = { version = "0.1.0", git = "https://github.com/partsfoundry/name", rev = "..." }` or
 the same entry pinned by a `tag` or a `branch`, or with no reference at all.
 `cargo package` keeps only the version in the packaged manifest and then resolves that manifest
@@ -14,18 +14,19 @@ it can check anything of its own.
 `patch` writes OUT.toml, a cargo configuration file with one `[patch.crates-io]` entry for each
 direct dependency (of any kind) that
 
-- comes from a git repository directly under one of SIBLING_OWNERS, the two organizations whose
-  crates are siblings of each other (the owner part of the dependency's URL is compared whole and
-  exactly, case included, so a third party's git dependency is never stood in for; one from another
-  owner is named in a notice and left alone),
+- comes from a git repository directly under one of the calling repository's own organizations
+  (the owner part of the dependency's URL is compared whole and exactly, case included, so a third
+  party's git dependency is never stood in for; one from another owner is named in a notice and
+  left alone),
 - has a version requirement (one with none is not packaged as a git source at all), and
 - names a package crates.io does not have at all (404).
 
-The set is this file's and nobody passes it: the calling workflow, its inputs and the owner of the
-calling repository do not change it. A crate in a third organization is judged by the same two
-owners, so its own organization's crates are not stood in for.
+The set is the `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` value of the calling repository (its organization
+variable, or a repository variable that overrides it), with `nifeos` and `partsfoundry` as the
+fallback for a legacy organization (`docs/organization-variables.md`). A crate is judged against its
+own organizations, so another organization's crates are not stood in for.
 
-Names here (`SIBLING_OWNERS`, `REPOSITORY`, `owner_of`) are provisional.
+Names here (`owner_urls`, `REPOSITORY`, `owner_of`) are provisional.
 
 `patch` refuses a MANIFEST that may be published (no `publish = false`): such a crate rehearses with
 `cargo publish --dry-run`, unpatched, and fails on an unpublished dependency as its real publish
@@ -68,11 +69,13 @@ import urllib.request
 API = 'https://crates.io/api/v1/crates/'
 AGENT = 'crate-workflows release rehearsal (https://github.com/partsfoundry/crate-workflows)'
 
-# The organizations whose crates count as siblings. A trust boundary: a crate of either one may be
-# built from its git commit in place of a release. A set, so membership is equality with one entry.
-SIBLING_OWNERS = frozenset({'https://github.com/nifeos', 'https://github.com/partsfoundry'})
 # One repository name: no escape, no empty name and, with the check in owner_of, no dot segment.
 REPOSITORY = re.compile(r'[A-Za-z0-9_.-]+')
+
+
+def owner_urls(facts):
+    """The GitHub organization URL of each own organization, as a set for exact membership."""
+    return frozenset(f'https://github.com/{org}' for org in facts['own_organizations'])
 
 
 def crate_exists(name, attempts=3, pause_seconds=5, opener=urllib.request.urlopen):
@@ -120,7 +123,7 @@ def owner_of(url):
     return owner if REPOSITORY.fullmatch(name) and name not in ('.', '..') else ''
 
 
-def plan(meta, manifest, owners=SIBLING_OWNERS, lookup=crate_exists, skipped=None):
+def plan(meta, manifest, owners=frozenset(), lookup=crate_exists, skipped=None):
     """{package name: (url, commit, key, value)} for each direct git dependency of `owners` that is
     absent.
 
@@ -194,6 +197,7 @@ def selftest():
     import io
     import shutil
     import tempfile
+    import organization_variables
     ok = True
 
     def check(label, got, want):
@@ -226,6 +230,9 @@ def selftest():
            '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'empty')
         return commit(path, 'crate')
 
+    legacy_facts = organization_variables.resolve('partsfoundry', keys=('own_organizations',),
+                                                  environ={}).facts
+    legacy_owners = owner_urls(legacy_facts)
     for label, url, want in [
             ('nifeos', 'https://github.com/nifeos/x', True),
             ('partsfoundry', 'https://github.com/partsfoundry/x', True),
@@ -247,9 +254,18 @@ def selftest():
             ('another scheme', 'http://github.com/nifeos/x', False),
             ('another case', 'https://github.com/NifeOS/x', False),
             ('a third owner', 'https://github.com/other/x', False)]:
-        check(f'the owner set, {label}', owner_of(url) in SIBLING_OWNERS, want)
-    check('the owner set names two organizations', sorted(SIBLING_OWNERS),
+        check(f'the owner set, {label}', owner_of(url) in legacy_owners, want)
+    check('the legacy owner set names two organizations', sorted(legacy_owners),
           ['https://github.com/nifeos', 'https://github.com/partsfoundry'])
+    example_owners = owner_urls(organization_variables.resolve(
+        'example', keys=('own_organizations',),
+        environ={'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'acme,example'}).facts)
+    check('the owner set allows acme and example',
+          ('https://github.com/acme' in example_owners,
+           'https://github.com/example' in example_owners), (True, True))
+    check('the owner set refuses nifeos and partsfoundry',
+          ('https://github.com/nifeos' in example_owners,
+           'https://github.com/partsfoundry' in example_owners), (False, False))
 
     def org_url(path):
         return f'file://{path}'
@@ -354,8 +370,8 @@ def selftest():
             meta, manifest, frozenset({f'file://{second}'}), lookup=registry)), ['second_sibling'])
         check('another owner patches nothing', plan(meta, manifest, frozenset({f'file://{d}/elsewhere'}),
                                                     lookup=registry), {})
-        check('by default the two organizations are the set, and no fixture is under them',
-              plan(meta, manifest, lookup=registry), {})
+        check('the legacy owners are the set, and no fixture is under them',
+              plan(meta, manifest, legacy_owners, lookup=registry), {})
         check('the rendered file', render({'sibling': patches['sibling']}),
               f'[patch.crates-io]\nsibling = {{ git = "{owner}/sibling", rev = "{sibling_rev}" }}\n')
 
@@ -406,6 +422,27 @@ def selftest():
                'differs from the owner only in case' in printed), (0, False, True, False))
         code, _ = command(owners, lambda n: False, owner)
         check('a caller that names an owner is a usage error', (code, os.path.exists(out)), (2, False))
+
+        def run_main(**kwargs):
+            so, se = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+                code = main(['unpublished_siblings.py', 'patch', manifest, out], **kwargs)
+            return code, so.getvalue(), se.getvalue()
+
+        code, so, _ = run_main(facts={'own_organizations': ('acme',)}, lookup=lambda n: False)
+        check('a facts owner set names its owner in the skipped notices, and not nifeos',
+              (code, 'https://github.com/acme' in so, 'nifeos' in so), (0, True, False))
+        code, so, _ = run_main(environ={'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'acme'},
+                               lookup=lambda n: False)
+        check('the own organizations variable names its owner in the skipped notices, and not nifeos',
+              (code, 'https://github.com/acme' in so, 'nifeos' in so), (0, True, False))
+        code, _, se = run_main(environ={'GITHUB_REPOSITORY': 'example/x'}, lookup=lambda n: False)
+        check('a missing variable returns 1 naming the variable, organization, docs page and not '
+              'guessing', (code,
+                           'unpublished_siblings: CRATE_WORKFLOWS_OWN_ORGANIZATIONS is not set for '
+                           'organization example' in se,
+                           'docs/organization-variables.md' in se, '; not guessing' in se),
+              (1, True, True, True))
 
         # A crate that may be published: refused, and the file of an earlier call is gone with it.
         command(owners, lambda n: False)
@@ -489,7 +526,7 @@ def selftest():
     return 0 if ok else 1
 
 
-def main(argv, lookup=crate_exists, owners=SIBLING_OWNERS):
+def main(argv, lookup=crate_exists, owners=None, facts=None, environ=None):
     if argv[1:] == ['--selftest']:
         return selftest()
     if len(argv) != 4 or argv[1] != 'patch':
@@ -499,6 +536,17 @@ def main(argv, lookup=crate_exists, owners=SIBLING_OWNERS):
     skipped = []
     if os.path.exists(out):
         os.remove(out)
+    if owners is None:
+        if facts is None:
+            import organization_variables
+            org = organization_variables.org_from(environ)
+            try:
+                facts = organization_variables.resolve(
+                    org, keys=('own_organizations',), environ=environ).facts
+            except organization_variables.VariableError as e:
+                print(f'unpublished_siblings: {e}; not guessing', file=sys.stderr)
+                return 1
+        owners = owner_urls(facts)
     try:
         patches = plan(metadata(manifest), manifest, owners, lookup=lookup, skipped=skipped)
     except Exception as e:  # noqa: BLE001 (any failure to look is one failure to report)
@@ -513,7 +561,7 @@ def main(argv, lookup=crate_exists, owners=SIBLING_OWNERS):
         print(f'::notice::{entry} is a git dependency from outside {named}; the rehearsal leaves '
               f'it to crates.io.{hint}')
     if not patches:
-        print('==> every git dependency of the two organizations is on crates.io, or there is none')
+        print('==> every git dependency of the own organizations is on crates.io, or there is none')
         return 0
     with open(out, 'w') as f:
         f.write(render(patches))

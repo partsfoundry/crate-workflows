@@ -14,7 +14,9 @@ every kind, with a version requirement. One is judged when it comes by path, so 
 its source, or when `helpers/own-crates.txt` names its package. It is a finding when:
 
   - crates.io has no package of that name: it is published first;
-  - an owner of the package is not in `helpers/crates-io-owners.txt`: the package is not ours.
+  - an owner of the package is not in `CRATE_WORKFLOWS_CRATES_IO_OWNERS` (the organization
+    variable, see `docs/organization-variables.md`; `helpers/crates-io-owners.txt` stays the
+    legacy fallback for a legacy organization): the package is not ours.
 
 A git dependency is left to `helpers/publishable_dependencies.py`, which refuses each one that the
 package would keep. A package with fewer owners than the list is ours still.
@@ -42,6 +44,7 @@ import tempfile
 
 import crates_io_owners
 import organization
+import organization_variables
 import publishable_dependencies
 
 USAGE = ('usage: own_dependency_owners.py refuse MANIFEST\n'
@@ -81,7 +84,8 @@ def look_up(name):
     return crates_io_owners.current_owners(name, attempts=3, wait_seconds=5)
 
 
-def main(argv, lookup=look_up):
+def main(argv, lookup=look_up, environ=None):
+    environ = os.environ if environ is None else environ
     if len(argv) != 2 or argv[0] not in ('refuse', 'report'):
         print(USAGE, file=sys.stderr)
         return 2
@@ -91,7 +95,8 @@ def main(argv, lookup=look_up):
         if not own:
             raise RuntimeError('helpers/own-crates.txt names no crate, or cannot be read')
         names = judged(publishable_dependencies.metadata(manifest), own)
-        found = findings(names, crates_io_owners.read_owners(crates_io_owners.OWNERS_FILE), lookup)
+        found = findings(names, crates_io_owners.owners_for(
+            organization_variables.org_from(environ), environ=environ), lookup)
     except (RuntimeError, OSError, ValueError, KeyError, http.client.HTTPException) as e:
         text = publishable_dependencies.one_line(f'{manifest}: {e}')
         if mode == 'report':
@@ -136,7 +141,7 @@ def selftest():
         write('member/Cargo.toml', '[package]\nname = "member"\nversion = "0.1.0"\n')
         write('crate/src/lib.rs', '')
 
-        def run(deps, owners, mode='refuse', table='dependencies'):
+        def run(deps, owners, mode='refuse', table='dependencies', environ=None):
             manifest = write('crate/Cargo.toml',
                              f'[package]\nname = "crate_here"\nversion = "0.1.0"\n[{table}]\n{deps}\n')
             asked = []
@@ -146,7 +151,8 @@ def selftest():
                 return owners(name) if callable(owners) else owners
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
-                code = main([mode, manifest], lookup)
+                code = main([mode, manifest], lookup=lookup,
+                            environ={} if environ is None else environ)
             return code, asked, out.getvalue()
 
         plain, path = 'byte_glob = "0.1"', 'member = { path = "../member", version = "0.1" }'
@@ -173,9 +179,24 @@ def selftest():
         for deps in ('serde = "1"', f'byte_glob = {{ {git} }}', 'member = { path = "../member" }'):
             got = run(deps, broken)
             check(f'{deps} is not looked up', got[0] == 0 and got[1] == [], got)
+        got = run(plain, ours + ['extra'], environ={
+            'CRATE_WORKFLOWS_CRATES_IO_OWNERS':
+                'calef,github:partsfoundry:crate-maintainers,extra'})
+        check('refuse uses the owners in CRATE_WORKFLOWS_CRATES_IO_OWNERS', got[0] == 0, got)
+        got = run(plain, ours, environ={'GITHUB_REPOSITORY': 'example/x'})
+        check('refuse with a missing owners variable returns 2 naming the variable, organization and docs page',
+              (got[0], '::error::' in got[2], 'CRATE_WORKFLOWS_CRATES_IO_OWNERS' in got[2],
+               'example' in got[2], 'docs/organization-variables.md' in got[2]),
+              (2, True, True, True, True))
+        got = run(plain, ours, mode='report', environ={'GITHUB_REPOSITORY': 'example/x'})
+        check('report with a missing owners variable returns 0 with a warning naming them',
+              (got[0], '::warning::' in got[2], 'CRATE_WORKFLOWS_CRATES_IO_OWNERS' in got[2],
+               'example' in got[2], 'docs/organization-variables.md' in got[2]),
+              (0, True, True, True, True))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
-            code = main(['refuse', os.path.join(d, 'absent', 'Cargo.toml')], lambda name: ours)
+            code = main(['refuse', os.path.join(d, 'absent', 'Cargo.toml')], lambda name: ours,
+                        environ={})
         check('a manifest cargo cannot read', code == 2, (code, out.getvalue()))
         listed, organization.own_crate_names = organization.own_crate_names, dict
         try:
@@ -185,7 +206,7 @@ def selftest():
         check('an empty list of our crates', got[0] == 2 and got[1] == [], got)
     err = io.StringIO()
     with contextlib.redirect_stderr(err):
-        check('usage', main(['held', 'x']) == 2, err.getvalue())
+        check('usage', main(['held', 'x'], environ={}) == 2, err.getvalue())
     print('own_dependency_owners selftest: ok')
     return 0
 

@@ -6,9 +6,11 @@
     python3 helpers/crates_io_owners.py --selftest
 
 crates.io makes the account behind the first-publish token the crate's only owner. The owners every
-crate carries are listed once, in crates-io-owners.txt beside this script. `add` runs
-`cargo owner --add` for each owner the crate lacks, with the token in CARGO_REGISTRY_TOKEN (the
-change-owners scope). It skips an owner already present, because crates.io refuses adding one twice.
+crate carries come from the organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` variable (see
+`docs/organization-variables.md`), with `helpers/crates-io-owners.txt` as the legacy fallback for a
+legacy organization. `add` runs `cargo owner --add` for each owner the crate lacks, with the token
+in CARGO_REGISTRY_TOKEN (the change-owners scope). It skips an owner already present, because
+crates.io refuses adding one twice.
 """
 
 import json
@@ -37,6 +39,13 @@ def read_owners(path):
     if not owners:
         raise ValueError(f'{path} lists no owners')
     return owners
+
+
+def owners_for(org, environ=None, explicit=None):
+    """The organization's crates.io owners, from CRATE_WORKFLOWS_CRATES_IO_OWNERS or the legacy file."""
+    import organization_variables
+    return organization_variables.resolve(
+        org, keys=('crates_io_owners',), explicit=explicit, environ=environ).facts['crates_io_owners']
 
 
 def crate_name(manifest):
@@ -106,7 +115,7 @@ def plan(name, wanted, lookup):
     if lacking:
         print(f'a first publish would have added: {", ".join(lacking)}')
     else:
-        print(f'{name} already has every owner in crates-io-owners.txt')
+        print(f'{name} already has every owner')
 
 
 def token_present(environ):
@@ -114,6 +123,7 @@ def token_present(environ):
 
 
 def main(argv, environ=None, run=None, lookup=None):
+    import organization_variables
     environ = os.environ if environ is None else environ
     run = run or (lambda argv: subprocess.run(argv).returncode)
     lookup = lookup or current_owners
@@ -124,7 +134,8 @@ def main(argv, environ=None, run=None, lookup=None):
         return 2
     if argv[1] == 'plan':
         try:
-            plan(crate_name(argv[2]), read_owners(OWNERS_FILE), lookup)
+            plan(crate_name(argv[2]),
+                 owners_for(organization_variables.org_from(environ), environ=environ), lookup)
         except Exception as e:  # noqa: BLE001 (the rehearse step tolerates any failure)
             print(f'crates_io_owners: {e}', file=sys.stderr)
             return 1
@@ -135,7 +146,8 @@ def main(argv, environ=None, run=None, lookup=None):
         return 1
     try:
         name = crate_name(argv[2])
-        failed = add(name, read_owners(OWNERS_FILE), lookup, run)
+        failed = add(name, owners_for(organization_variables.org_from(environ), environ=environ),
+                     lookup, run)
     except Exception as e:  # noqa: BLE001 (any failure is one red step)
         print(f'crates_io_owners: {e}', file=sys.stderr)
         return 1
@@ -149,7 +161,10 @@ def main(argv, environ=None, run=None, lookup=None):
 
 
 def selftest():
+    import contextlib
+    import io
     import tempfile
+    import organization_variables
     ok = True
 
     def check(label, got, want):
@@ -206,6 +221,42 @@ def selftest():
         check('and runs nothing', ran, [])
         check('token_present is false when unset', token_present({}), False)
         check('token_present is false when empty', token_present({TOKEN_VARIABLE: ''}), False)
+        check('owners_for reads the organization variable',
+              owners_for('example', environ={'CRATE_WORKFLOWS_CRATES_IO_OWNERS':
+                                             'calef, github:example:team'}),
+              ('calef', 'github:example:team'))
+        check('owners_for falls back to the legacy file for a legacy organization',
+              owners_for('partsfoundry', environ={}), ('calef', team))
+        try:
+            owners_for('example', environ={})
+            check('owners_for refuses a missing variable', 'returned', 'VariableError')
+        except organization_variables.VariableError as e:
+            text = str(e)
+            check('the missing variable error names the variable, organization and docs page',
+                  ('CRATE_WORKFLOWS_CRATES_IO_OWNERS' in text, 'example' in text,
+                   'docs/organization-variables.md' in text), (True, True, True))
+        ran = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = main(['x', 'add', manifest],
+                        environ={TOKEN_VARIABLE: 't', 'CRATE_WORKFLOWS_CRATES_IO_OWNERS': 'someone'},
+                        run=lambda a: ran.append(a) or 0, lookup=lambda n: [])
+        check('add uses the variable owners', (code, ran),
+              (0, [['cargo', 'owner', '--add', 'someone', 'demo']]))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(['x', 'plan', manifest],
+                        environ={'CRATE_WORKFLOWS_CRATES_IO_OWNERS': 'someone'},
+                        lookup=lambda n: ['calef'])
+        check('plan uses the variable owners',
+              (code, 'a first publish would have added: someone' in out.getvalue()), (0, True))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = main(['x', 'plan', manifest], environ={'GITHUB_REPOSITORY': 'example/x'},
+                        lookup=lambda n: ['calef'])
+        text = err.getvalue()
+        check('plan with a missing variable returns 1 naming the variable, organization and docs page',
+              (code, 'CRATE_WORKFLOWS_CRATES_IO_OWNERS' in text, 'example' in text,
+               'docs/organization-variables.md' in text), (1, True, True, True))
         open(manifest, 'w').write('[workspace]\n')
         check('crate_name without [package] raises', raises(crate_name, manifest), True)
     print('crates_io_owners selftest %s' % ('ok' if ok else 'FAILED'))
