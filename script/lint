@@ -107,6 +107,34 @@ assert '--owner "${{ github.repository_owner }}"' in label, 'label.yml does not 
 PY
 echo "ok"
 
+echo "==> release.yml passes the organization variables to the release helpers"
+"$py" - <<'PY' || fail "release.yml does not pass the organization variables to the release helpers"
+import yaml
+
+path = '.github/workflows/release.yml'
+text = open(path).read()
+assert 'CRATE_WORKFLOWS_OWN_REPOSITORIES' not in text, \
+    f'{path} names CRATE_WORKFLOWS_OWN_REPOSITORIES'
+jobs = yaml.safe_load(text)['jobs']
+expected = {
+    'gate': {
+        'CRATE_WORKFLOWS_CRATES_IO_OWNERS': '${{ vars.CRATE_WORKFLOWS_CRATES_IO_OWNERS }}',
+    },
+    'rehearse': {
+        'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': '${{ vars.CRATE_WORKFLOWS_OWN_ORGANIZATIONS }}',
+        'CRATE_WORKFLOWS_CRATES_IO_OWNERS': '${{ vars.CRATE_WORKFLOWS_CRATES_IO_OWNERS }}',
+    },
+    'publish': {
+        'CRATE_WORKFLOWS_CRATES_IO_OWNERS': '${{ vars.CRATE_WORKFLOWS_CRATES_IO_OWNERS }}',
+    },
+}
+for job, variables in expected.items():
+    env = jobs[job].get('env') or {}
+    for name, value in variables.items():
+        assert env.get(name) == value, f'{path} job {job} does not set {name} to {value}'
+PY
+echo "ok"
+
 echo "==> the labeler's write grant and the pull request's code are in separate jobs"
 "$py" - <<'PY' || fail "label.yml or label-comment.sh: the labeler's write grant is not kept apart from the pull request"
 import os

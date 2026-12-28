@@ -18,17 +18,20 @@
 # exchanges the OIDC token for a temporary crates.io token through trusted publishing (Fork 6); a
 # crate's first publish, before any trusted publisher can exist, uses the environment's scoped token
 # instead, which the caller passes by name as CRATES_IO_FIRST_PUBLISH_TOKEN. The first publish then
-# adds the crate's other owners, listed once in helpers/crates-io-owners.txt, with the same token.
+# adds the crate's other owners, from the organization's CRATE_WORKFLOWS_CRATES_IO_OWNERS variable
+# (helpers/crates-io-owners.txt stays the legacy fallback for a legacy organization), with the
+# same token.
 # `dry-run` defaults to true: a rehearsal runs the gate, then `rehearse` (a package build, in no
 # environment and with no secret, so nothing waits for approval) and creates no tag. `publish: false`
 # with `dry-run: false` is tag-only: gate and tag, no publish job.
 #
-# A crate with `publish = false` that depends on a crate of nifeos or partsfoundry that crates.io
-# does not have yet rehearses with that dependency built from its git commit. Its packaged manifest
-# still names the dependency by version only. What the rehearsal cannot check before the dependency
-# is published: that crates.io's archive of it meets the version requirement and builds with this
-# crate. So the first publish goes in dependency order, the dependency first, and a crate that may
-# be published rehearses with `cargo publish --dry-run`, unpatched, which fails until then.
+# A crate with `publish = false` that depends on a crate of one of its own organizations that
+# crates.io does not have yet rehearses with that dependency built from its git commit. Its
+# packaged manifest still names the dependency by version only. What the rehearsal cannot check
+# before the dependency is published: that crates.io's archive of it meets the version requirement
+# and builds with this crate. So the first publish goes in dependency order, the dependency first,
+# and a crate that may be published rehearses with `cargo publish --dry-run`, unpatched, which
+# fails until then.
 
 name: release
 
@@ -95,6 +98,8 @@ jobs:
     permissions:
       contents: read
       actions: write
+    env:
+      CRATE_WORKFLOWS_CRATES_IO_OWNERS: ${{ vars.CRATE_WORKFLOWS_CRATES_IO_OWNERS }}
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       crate: ${{ steps.release.outputs.crate }}
@@ -278,6 +283,9 @@ jobs:
     if: ${{ inputs.dry-run }}
     permissions:
       contents: read
+    env:
+      CRATE_WORKFLOWS_OWN_ORGANIZATIONS: ${{ vars.CRATE_WORKFLOWS_OWN_ORGANIZATIONS }}
+      CRATE_WORKFLOWS_CRATES_IO_OWNERS: ${{ vars.CRATE_WORKFLOWS_CRATES_IO_OWNERS }}
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -326,10 +334,13 @@ jobs:
           # shellcheck disable=SC2086
           python3 "$RUNNER_TEMP"/crate-workflows/helpers/name_block.py check --manifest "$MANIFEST" \
             --census "$names" --ratified $rs
-      # A dependency on a crate of nifeos or partsfoundry that crates.io does not have yet (a git
-      # source with a version) is stood in for by its git commit through a `[patch.crates-io]` file
-      # outside the tree. helpers/unpublished_siblings.py holds the two owners, which no caller can
-      # change, and says what the rehearsal still checks and what it cannot.
+      # A dependency on a crate of one of its own organizations that crates.io does not have yet (a
+      # git source with a version) is stood in for by its git commit through a `[patch.crates-io]`
+      # file outside the tree. helpers/unpublished_siblings.py holds the set: the calling
+      # repository's CRATE_WORKFLOWS_OWN_ORGANIZATIONS value (its organization variable, or a
+      # repository variable that overrides it), with nifeos and partsfoundry as the fallback for a
+      # legacy organization (docs/organization-variables.md), and says what the rehearsal still
+      # checks and what it cannot.
       # Only the publish = false path takes it: a crate that may be published rehearses with
       # `cargo publish --dry-run`, which fails on such a dependency as its real publish would.
       - name: package builds
@@ -354,7 +365,8 @@ jobs:
       # crate exists on crates.io; the real release reads the token from the environment.
       - name: which door a real release would use
         run: python3 "$RUNNER_TEMP"/crate-workflows/helpers/publish_mode.py plan "$MANIFEST" || true
-      # Read-only: which owners a first publish would add (helpers/crates-io-owners.txt).
+      # Read-only: which owners a first publish would add (CRATE_WORKFLOWS_CRATES_IO_OWNERS, with
+      # helpers/crates-io-owners.txt as the legacy fallback).
       - name: which owners a first publish would add
         run: python3 "$RUNNER_TEMP"/crate-workflows/helpers/crates_io_owners.py plan "$MANIFEST" || true
       - name: budget
@@ -374,6 +386,8 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    env:
+      CRATE_WORKFLOWS_CRATES_IO_OWNERS: ${{ vars.CRATE_WORKFLOWS_CRATES_IO_OWNERS }}
     steps:
       - name: clock
         run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
@@ -449,8 +463,10 @@ jobs:
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_FIRST_PUBLISH_TOKEN }}
       # crates.io makes the account behind the first-publish token the crate's only owner. The
-      # same token (change-owners scope) adds every other owner in helpers/crates-io-owners.txt.
-      # Only the token door reaches this step: a crate that exists publishes through trusted
+      # same token (change-owners scope) adds every other owner from
+      # CRATE_WORKFLOWS_CRATES_IO_OWNERS (helpers/crates-io-owners.txt stays the legacy fallback for
+      # a legacy organization). Only the token door reaches this step: a crate that exists publishes
+      # through trusted
       # publishing, and its owners are already set. A failure leaves the crate published and
       # the job red, and the log names the cargo owner command for each owner not added.
       - name: add the crate's owners (first publish only)
