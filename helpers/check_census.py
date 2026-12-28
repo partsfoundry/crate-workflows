@@ -37,7 +37,7 @@ message; findings from every manifest of a caller are one list. `caller_permissi
 naming this checkout's `.github/workflows` and `--callers` naming the clone's `.github/workflows`;
 each standard-error line is one finding.
 
-**Issues.** With `--file-issue`, the census opens or updates one open `blocked` checklist issue in
+**Issues.** With `--file-issue`, the census opens or updates one open `needs-owner` checklist issue in
 the template repository (the repository named by `template.repository` in the settings), marked
 `<!-- check-census: <check> -->` on its first body line. One checklist line per refused caller
 names the file and change; for `caller_permissions` it asks for the missing permission in the
@@ -106,10 +106,9 @@ AGENT = ('partsfoundry-crate-workflows check-census '
 LABEL = 'triaged'
 LABEL_COLOR = 'fbca04'
 LABEL_DESCRIPTION = ('Assessed, ordered and claimable unless a hold label says otherwise.')
-CHECKLIST_LABEL = 'blocked'
-CHECKLIST_LABEL_COLOR = '554400'
-CHECKLIST_LABEL_DESCRIPTION = ('Assessed, and waiting on the event or issue a comment names; the '
-                               'owner clears it when that lands.')
+CHECKLIST_LABEL = 'needs-owner'
+CHECKLIST_LABEL_COLOR = '006b75'
+CHECKLIST_LABEL_DESCRIPTION = "Waits for the repository's owner to decide or review."
 MARKER = '<!-- check-census: {check} -->'
 FINDING = re.compile(r'^(?P<file>[^:\n]+):(?P<line>\d+): (?P<kind>[A-Za-z_]+) '
                      r'(?P<name>\S+): (?P<why>.+)$')
@@ -1449,8 +1448,8 @@ def selftest():
             for heading in ('### Customer', '### Driver', '### Scope', '### Acceptance',
                             '### Dependencies', '### Priority', '### Details'):
                 want(heading in issue['body'], f'the checklist body must carry {heading}')
-            want([label['name'] for label in issue['labels']] == ['blocked'],
-                 f'the checklist must carry the blocked label, got {issue["labels"]}')
+            want([label['name'] for label in issue['labels']] == ['needs-owner'],
+                 f'the checklist must carry the needs-owner label, got {issue["labels"]}')
             want(api.comments.get('partsfoundry/template') ==
                  ['Blocked: waits until every line is ticked.'],
                  f'the checklist must carry the blocked comment, got '
@@ -1505,7 +1504,7 @@ def selftest():
              f'{api.comments.get("partsfoundry/template")}')
         write_fixture('partsfoundry/caller', 'src/lib.rs',
                       'pub fn second_boot() {}\npub fn third_boot() {}\n')
-        issue['labels'] = [label for label in issue['labels'] if label['name'] != 'blocked']
+        issue['labels'] = [label for label in issue['labels'] if label['name'] != 'needs-owner']
         api.calls.clear()
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v35',
                                     '--file-issue', '--repo', 'partsfoundry/caller'],
@@ -1519,11 +1518,11 @@ def selftest():
              ['Blocked: waits until every line is ticked.', 'The census changed the list above.'],
              f'one comment must note the change, got '
              f'{api.comments.get("partsfoundry/template")}')
-        want('blocked' in [label['name'] for label in issue['labels']],
-             f'the rewritten checklist must carry the blocked label again, got {issue["labels"]}')
+        want('needs-owner' in [label['name'] for label in issue['labels']],
+             f'the rewritten checklist must carry the needs-owner label again, got {issue["labels"]}')
         want(any(method == 'POST' and path == 'repos/partsfoundry/template/issues/1/labels'
-                 and body == {'labels': ['blocked']} for method, path, body in api.calls),
-             f'the refresh must restore blocked with an issue-labels POST, got {api.calls}')
+                 and body == {'labels': ['needs-owner']} for method, path, body in api.calls),
+             f'the refresh must restore needs-owner with an issue-labels POST, got {api.calls}')
         write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn start() {}\n')
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
                                     '--file-issue', '--repo', 'partsfoundry/caller'],
@@ -1680,8 +1679,8 @@ def selftest():
                  'per affected repository',
                  f'the permission checklist title must name the finding and release, got '
                  f'{issue["title"]}')
-            want([label['name'] for label in issue['labels']] == ['blocked'],
-                 f'the permission checklist must carry the blocked label, got {issue["labels"]}')
+            want([label['name'] for label in issue['labels']] == ['needs-owner'],
+                 f'the permission checklist must carry the needs-owner label, got {issue["labels"]}')
             for heading in ('### Customer', '### Driver', '### Scope', '### Acceptance',
                             '### Dependencies', '### Priority', '### Details'):
                 want(heading in issue['body'],
