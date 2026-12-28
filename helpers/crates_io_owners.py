@@ -235,6 +235,13 @@ def selftest():
             check('the missing variable error names the variable, organization and docs page',
                   ('CRATE_WORKFLOWS_CRATES_IO_OWNERS' in text, 'example' in text,
                    'docs/organization-variables.md' in text), (True, True, True))
+        ran = []
+        with contextlib.redirect_stdout(io.StringIO()):
+            code = main(['x', 'add', manifest],
+                        environ={TOKEN_VARIABLE: 't', 'CRATE_WORKFLOWS_CRATES_IO_OWNERS': 'someone'},
+                        run=lambda a: ran.append(a) or 0, lookup=lambda n: [])
+        check('add uses the variable owners', (code, ran),
+              (0, [['cargo', 'owner', '--add', 'someone', 'demo']]))
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             code = main(['x', 'plan', manifest],

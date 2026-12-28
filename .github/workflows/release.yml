@@ -466,9 +466,9 @@ jobs:
       # same token (change-owners scope) adds every other owner from
       # CRATE_WORKFLOWS_CRATES_IO_OWNERS (helpers/crates-io-owners.txt stays the legacy fallback for
       # a legacy organization). Only the token door reaches this step: a crate that exists publishes
-      # through trusted
-      # publishing, and its owners are already set. A failure leaves the crate published and
-      # the job red, and the log names the cargo owner command for each owner not added.
+      # through trusted publishing, and its owners are already set. A failure leaves the crate
+      # published and the job red, and the log names the cargo owner command for each owner not
+      # added.
       - name: add the crate's owners (first publish only)
         if: ${{ steps.mode.outputs.mode == 'token' }}
         run: python3 "$RUNNER_TEMP"/crate-workflows/helpers/crates_io_owners.py add "$MANIFEST"
