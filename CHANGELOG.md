@@ -11,7 +11,31 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
-Nothing yet.
+Changes for the next release are in changelog.d/.
+
+## v40 (2026-12-28)
+
+- `helpers/unsafe_scan.py` passes a crate whose `Cargo.toml` sets `unsafe_code = "forbid"` under
+  `[lints.rust]` without a search, as it does for `#![forbid(unsafe_code)]` in every crate root
+  (#612).
+
+- `settings/repository-settings.json` adds `Swatinem/rust-cache@*` to nifeos/nife's allowed
+  actions, so a selected-actions allowlist admits the cache step nife's workflows call (#609).
+
+- `register_names` keeps an exemption live while its file holds the refused name.
+  One exemptions file now serves every crate of a workspace (#608).
+
+- `helpers/check_census.py --file-issue` opens or updates one checklist issue in
+  partsfoundry/crate-workflows with a line for each refused caller, and files a caller's own
+  issue when `--own-issue` names it; `docs/release-path.md` states the rule for a census and for
+  `check / tests (32-bit)`.
+
+- The label comment and the hold message name `ruling.py release` for a ruling that is already given.
+
+- `helpers/organization_variables.py` takes GitHub Actions organization variables and falls back only
+  for the organizations the legacy settings name. It refuses a missing, empty or malformed variable
+  with the variable, organization and documentation page named, and reads repository overrides
+  over organization values through the API; no workflow or script uses the reader yet.
 
 ## v39 (2026-12-27)
 
@@ -21,47 +45,6 @@ Nothing yet.
 - `.github/shared-copy-exceptions` lets a repository keep a shared copy different with a reason.
 - `weekly / shared copies` warns when a shared copy differs from the pinned release.
 - `canary adopt` moves the shared copies with its adoption pull request; a Dependabot template bump does not yet.
-
-## v38 (2026-12-26)
-
-- `label.yml`'s dependency rule reads a git dependency on a nifeos or partsfoundry repository pinned by a release `tag`, with or without a `version`, as it reads one pinned by `rev`. A `branch`, any other `tag`, a `tag` on a foreign repository, and an entry naming both `tag` and `rev` stay findings (#576).
-
-- `scaffold/deny.toml` states the tag-or-`rev` source rule. A git dependency is pinned by `tag` to a
-  release tag when the crate has one, and by `rev` to a commit that has landed on its repository's
-  main only while it has no release tag (#564).
-
-- `docs/weekly-fuzz-run.md` no longer tells the owner of a crate moved by nife's `script/crate-move`
-  to move its seeds by hand. The script stages them in `fuzz/seeds/<target>/` (#544).
-
-- The blocked sweep's log line for a draft says that no visible `Blocked on:` line names a blocker
-  (#541).
-
-- `scaffold/CONTRIBUTING.md` links the shared workflows and lists the commands that check a change
-  locally, and `scaffold/README.md` says the stale sweep labels a pull request quiet for an hour
-  (#541).
-
-- The release gate's own-dependency check reports a dropped response from crates.io as an answer it
-  could not get, in place of a traceback (#541).
-
-- `script/settings-census` reads each public repository's `.github/repository-settings.toml`, with
-  the table row as a fallback that must agree while it exists. It fails for a missing file, an
-  unclassified repository and an unreadable, invalid or differing file, and prints each profile's
-  count and each repository that is not a crate (#534).
-
-- The architect labeler holds a pull request that deletes `.github/repository-settings.toml`, adds a first file that does not match its table row, changes the profile other than `unpublished-crate` to `published-crate`, or adds an `actions_allowed` pattern (#534).
-
-- `script/apply-settings` and `script/check-settings` read a repository's own
-  `.github/repository-settings.toml` from its default branch, fall back to its row in
-  `settings/repository-settings.json`, and print `settings source: <label>`.
-  `--repository-settings PATH` (provisional) reads a local file for a repository with no default
-  branch yet. `check-settings` fails when the profile contradicts the root `Cargo.toml` (#534).
-
-- `check / tests (32-bit)` is a required check in `settings/repository-settings.json`, twelve in
-  all. GitHub reports the job skipped when a caller sets `test-32-bit: false`, and a skipped
-  required check counts as passed, so that caller still merges. Run `script/apply-settings` from
-  this release on a repository only after its pin is at this release and the job is green or
-  skipped there. Applied earlier, the check can hold its merges. The weekly settings drift job is red
-  from the pin bump until the settings are applied (#514).
 
 ## BUGS
 
