@@ -120,10 +120,10 @@ the pull request that adds or tightens the check merges, with one line for each 
 red manifest, naming the manifest and the change, and the `changelog.d/` fragment links it. A
 repository whose fix needs a design, a decision or more than the pin move, such as whether the
 crate supports 32-bit targets, still gets its own issue. The checklist issue carries the label
-`blocked` while a line is unticked, and its owner closes it when every line is ticked.
+`needs-owner` while a line is unticked, and its owner closes it when every line is ticked.
 
 Without `--file-issue` the run reports and exits 1 when any caller is refused. With it, the run
-opens or updates one `blocked` checklist issue in partsfoundry/crate-workflows, marked
+opens or updates one `needs-owner` checklist issue in partsfoundry/crate-workflows, marked
 `<!-- check-census: <check> -->`, with one line for each refused caller naming the file and
 change, or for `caller_permissions` the missing permission in the named file and job. A caller
 whose fix needs a design, a decision or more than the pin move gets its own `triaged` issue in
