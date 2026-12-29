@@ -14,7 +14,7 @@ capability_table published
 designware_ethernet_quality_of_service
 designware_mobile_storage
 device_tree_blob published
-domain_name_stub_resolver
+domain_name_stub_resolver published
 e1000e_ethernet
 ethernet_link_state
 ethernet_physical_layer_device

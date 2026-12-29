@@ -343,7 +343,7 @@
     "partsfoundry/designware_ethernet_quality_of_service": "unpublished-crate",
     "partsfoundry/designware_mobile_storage": "unpublished-crate",
     "partsfoundry/device_tree_blob": "published-crate",
-    "partsfoundry/domain_name_stub_resolver": "unpublished-crate",
+    "partsfoundry/domain_name_stub_resolver": "published-crate",
     "partsfoundry/e1000e_ethernet": "unpublished-crate",
     "partsfoundry/ethernet_link_state": "unpublished-crate",
     "partsfoundry/ethernet_physical_layer_device": "unpublished-crate",
