@@ -171,6 +171,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import native_priority
+
 sys.dont_write_bytecode = True
 
 FILE = 'docs/compared-crates.toml'
@@ -771,7 +773,10 @@ def file_issue(api, args, behind, entries, projects=None):
         ensure_label(api, repository)
         made = api('POST', f'repos/{repository}/issues',
                    {'title': title(manifest), 'body': rendered, 'labels': [LABEL]})
-        return f'opened issue #{made["number"]}'
+        number = made['number']
+        native_priority.set_priority(api, repository, number, 'medium',
+                                     'filed by the weekly compared-crates run')
+        return f'opened issue #{number}'
     n = issue['number']
     current = (issue.get('body') or '').replace('\r\n', '\n')
     body = (triage_text(current, manifest) or '') + rendered
@@ -874,6 +879,7 @@ def selftest():
     import io
     import tempfile
     ok = True
+    record = 'Priority set to medium: filed by the weekly compared-crates run.'
 
     def expect(label, got, want):
         nonlocal ok
@@ -1189,6 +1195,25 @@ read = 2026-12-01
             self.issues, self.labels, self.refuse = {}, set(), set(refuse)
 
         def __call__(self, method, path, body=None):
+            if path == 'graphql':
+                query = (body or {}).get('query')
+                variables = (body or {}).get('variables') or {}
+                if query == native_priority.PRIORITY_QUERY:
+                    full = f"{variables['owner']}/{variables['name']}"
+                    field = {'id': 'FIELD_PRIORITY', 'name': 'Priority',
+                             'options': [{'id': 'OPT_' + option.upper(), 'name': option}
+                                         for option in ('Urgent', 'High', 'Medium', 'Low')]}
+                    return {'data': {
+                        'organization': {'issueFields': {'nodes': [field]}},
+                        'repository': {'issue': {'id': f"I_{full}#{variables['number']}"}}}}
+                if query == native_priority.SET_PRIORITY_MUTATION:
+                    _, _, number = variables['issue'][len('I_'):].rpartition('#')
+                    option = variables['option']
+                    level = (option[len('OPT_'):].capitalize()
+                             if option.startswith('OPT_') else option)
+                    self.issues[int(number)]['priority'] = level
+                    return {}
+                raise ApiError(f'unexpected query: {query}')
             if method in self.refuse:
                 raise ApiError(f'{method} {path}: HTTP 403: Resource not accessible by integration')
             parts = path.split('?')[0].split('/')
@@ -1206,7 +1231,7 @@ read = 2026-12-01
                 return listed[(page - 1) * 100:page * 100]
             if len(parts) == 4:
                 n = max(self.issues, default=0) + 1
-                self.issues[n] = dict(body, number=n, state='open', comments=[])
+                self.issues[n] = dict(body, number=n, state='open', comments=[], priority=None)
                 return {'number': n}
             n = int(parts[4])
             if len(parts) == 6:
@@ -1241,30 +1266,33 @@ read = 2026-12-01
     rc, out = go(fake)
     expect('report only: no issue', (rc, len(fake.issues), 'report only' in out), (0, 0, True))
     rc, out = go(fake, '--file-issue')
-    expect('behind: opened', ('opened issue #1' in out, fake.issues[1]['labels']), (True, [LABEL]))
+    expect('behind: opened with Priority Medium',
+           ('opened issue #1' in out, fake.issues[1]['labels'], fake.issues[1].get('priority'),
+            fake.issues[1]['comments']),
+           (True, [LABEL], 'Medium', [record]))
     expect('body names the crate and both versions',
            all(s in fake.issues[1]['body'] for s in ('`slots`', '0.4.0', 'released 0.5.0 since',
                                                      '2026-11-08', marker('Cargo.toml'))), True)
     rc, out = go(fake, '--file-issue')
     expect('the same list next week: no comment, no rewrite',
-           ('left as it is' in out, fake.issues[1]['comments']), (True, []))
+           ('left as it is' in out, fake.issues[1]['comments']), (True, [record]))
     registry['fatfs'] = answer('0.3.6', '0.4.0')
     rc, out = go(fake, '--file-issue')
     expect('the list grows: rewritten with one comment',
            ('updated issue #1' in out, len(fake.issues[1]['comments']), '`fatfs`' in fake.issues[1]['body']),
-           (True, 1, True))
+           (True, 2, True))
     rc, out = go(fake, '--file-issue', manifest='member/Cargo.toml')
     expect('another crate of the repository: its own issue', ('opened issue #2' in out, len(fake.issues)),
            (True, 2))
     registry['lamfat'] = NetworkError('crates.io did not answer for lamfat: no route')
     rc, out = go(fake, '--file-issue')
     expect('network failure: a notice, exit 0, issue untouched',
-           (rc, '::notice::' in out, len(fake.issues[1]['comments'])), (0, True, 1))
+           (rc, '::notice::' in out, len(fake.issues[1]['comments'])), (0, True, 2))
     registry.update(lamfat=answer('0.4.3'), slots=answer('0.4.0'), fatfs=answer('0.3.6'))
     rc, out = go(fake, '--file-issue')
     expect('all current again: closed with a comment',
            ('closed issue #1' in out, fake.issues[1]['state'], len(fake.issues[1]['comments'])),
-           (True, 'closed', 2))
+           (True, 'closed', 3))
     expect('the other crate stays open', fake.issues[2]['state'], 'open')
     registry['slots'] = answer('0.4.0', '0.5.0')
     denied = Fake(refuse={'POST', 'PATCH'})
@@ -1278,8 +1306,7 @@ read = 2026-12-01
               '**Driver:** triage moves the marker below the six fields\n'
               '**Scope:** helpers/compared_crates.py\n'
               '**Acceptance:** a triaged issue is found, updated and closed\n'
-              '**Dependencies:** none\n'
-              '**Priority:** medium\n\n')
+              '**Dependencies:** none\n\n')
     old_block = render([{'name': 'slots', 'version': '0.4.0', 'why': 'released 0.4.1 since'}],
                        {'slots': ('0.4.0', datetime.date(2026, 11, 8))},
                        'Cargo.toml', 'o/r', 'main')
@@ -1352,13 +1379,15 @@ read = 2026-12-01
     expect('projects current: nothing opened', (rc, len(pfake.issues)), (0, 0))
     probes['nvmed'] = 'storage/nvmed changed since'
     rc, out = pgo('--file-issue')
-    expect('a project behind: opened, its row names the repository',
+    expect('a project behind: opened with Priority Medium',
            ('opened issue #1' in out, '| nvmed | 0123456789ab | 2026-12-01 | storage/nvmed changed since | '
-            '[repository](https://gitlab.example.org/redox/drivers.git) |' in pfake.issues[1]['body']), (True, True))
+            '[repository](https://gitlab.example.org/redox/drivers.git) |' in pfake.issues[1]['body'],
+            pfake.issues[1].get('priority')),
+           (True, True, 'Medium'))
     probes['Linux'] = NetworkError('git ls-remote failed: unable to access')
     rc, out = pgo('--file-issue')
     expect('git unreachable: a notice, issue untouched', (rc, '::notice::' in out, pfake.issues[1]['comments']),
-           (0, True, []))
+           (0, True, [record]))
     registry['slots'] = answer('0.4.0', '0.5.0')
 
     def broken(method, path, body=None):

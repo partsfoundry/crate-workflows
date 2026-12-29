@@ -43,7 +43,8 @@ the template repository (the repository named by `template.repository` in the se
 names the file and change; for `caller_permissions` it asks for the missing permission in the
 named file and job. A caller named by `--own-issue OWNER/NAME` whose fix needs a design, a
 decision or more than the pin move gets its own `triaged` issue in its repository instead, marked
-the same way, with the existing per-caller body and title. A refused caller whose repository
+the same way, with the existing per-caller body and title. Each new issue has its native Priority
+field set to Medium, and its text carries no Priority level. A refused caller whose repository
 already has an open issue with this check's marker, opened by an owner, member or collaborator, is
 handled as if `--own-issue` named it. A caller whose own issue cannot be read or filed stays on
 the checklist, and the run exits 1. A full census (one with no `--repo`) that refuses no caller
@@ -96,6 +97,7 @@ sys.dont_write_bytecode = True
 HELPERS = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HELPERS)
 
+import native_priority  # noqa: E402
 import organization  # noqa: E402
 
 CHECKS = ('spelled_out', 'unit_symbols', 'access_widths', 'british_spelling', 'service_model',
@@ -616,8 +618,6 @@ def checklist_body(check, repo, lines, judged, today):
         f'{acceptance}\n\n'
         f'### Dependencies\n\n'
         f'none\n\n'
-        f'### Priority\n\n'
-        f'medium\n\n'
         f'### Details\n\n'
         f'{details}'
     )
@@ -645,7 +645,6 @@ def issue_body(check, template_repository, count, sha, findings, manifests):
             f'--workflows-dir .crate-workflows/.github/workflows --callers .github/workflows` '
             f'reports 0 findings, and the repository\'s own checks pass.\n\n'
             f'**Dependencies:** none.\n\n'
-            f'**Priority:** medium\n\n'
             f'Filed by the caller census (`helpers/check_census.py`); a later census rewrites this '
             f'list, or closes this issue when it refuses no finding.'
         )
@@ -683,7 +682,6 @@ def issue_body(check, template_repository, count, sha, findings, manifests):
         f'manifest the census judged{prose}, the other naming checks report 0 refused names, and '
         f'the crate\'s own checks pass.\n\n'
         f'**Dependencies:** none.\n\n'
-        f'**Priority:** medium\n\n'
         f'Filed by the caller census (`helpers/check_census.py`); a later census rewrites this '
         f'list, or closes this issue when it refuses no name.'
     )
@@ -702,6 +700,7 @@ def file_issue(api, caller, findings, check, version, template, sha, out=None, e
         got = api('POST', f'repos/{repo}/issues',
                   {'title': title, 'body': body, 'labels': labels}) or {}
         number = got.get('number')
+        native_priority.set_priority(api, repo, number, 'medium', 'filed by the caller census')
         print(f'check-census: {repo}: opened issue #{number}', file=out)
         return number
     number = existing['number']
@@ -764,6 +763,7 @@ def file_checklist_issue(api, repo, check, version, results, own, today, complet
         got = api('POST', f'repos/{repo}/issues',
                   {'title': title, 'body': body, 'labels': labels}) or {}
         number = got.get('number')
+        native_priority.set_priority(api, repo, number, 'medium', 'filed by the caller census')
         api('POST', f'repos/{repo}/issues/{number}/comments',
             {'body': 'Blocked: waits until every line is ticked.'})
         print(f'check-census: {repo}: opened checklist issue #{number}', file=out)
@@ -1085,6 +1085,27 @@ class FakeApi:
         for denied_method, denied_prefix in self.deny:
             if method == denied_method and path.startswith(denied_prefix):
                 raise ApiError(f'{method} {path}: HTTP 403 Resource not accessible by integration')
+        if method == 'POST' and path == 'graphql':
+            query = (body or {}).get('query')
+            variables = (body or {}).get('variables') or {}
+            if query == native_priority.PRIORITY_QUERY:
+                full = f"{variables['owner']}/{variables['name']}"
+                field = {'id': 'FIELD_PRIORITY', 'name': 'Priority',
+                         'options': [{'id': 'OPT_' + option.upper(), 'name': option}
+                                     for option in ('Urgent', 'High', 'Medium', 'Low')]}
+                return {'data': {
+                    'organization': {'issueFields': {'nodes': [field]}},
+                    'repository': {'issue': {'id': f"I_{full}#{variables['number']}"}}}}
+            if query == native_priority.SET_PRIORITY_MUTATION:
+                full, _, number = variables['issue'][len('I_'):].rpartition('#')
+                item = self.find(full, int(number))
+                option = variables['option']
+                level = (option[len('OPT_'):].capitalize()
+                         if option.startswith('OPT_') else option)
+                if item is not None:
+                    item['priority'] = level
+                return {}
+            raise ApiError(f'POST {path}: unknown query')
         if path.startswith('orgs/') and '/repos?' in path:
             org = path[len('orgs/'):path.index('/repos?')]
             query = path[path.index('?') + 1:]
@@ -1133,7 +1154,7 @@ class FakeApi:
                 numbers = [item['number'] for item in self.issues.get(full, [])]
                 number = (max(numbers) if numbers else 0) + 1
                 item = {'number': number, 'title': body['title'], 'body': body['body'],
-                        'state': 'open', 'author_association': 'OWNER',
+                        'state': 'open', 'author_association': 'OWNER', 'priority': None,
                         'labels': [{'name': name} for name in body.get('labels') or []]}
                 self.issues.setdefault(full, []).append(item)
                 return item
@@ -1166,6 +1187,7 @@ class FakeApi:
 def selftest():
     """Prove discovery, judging, filing and the notes over fixtures; print ok and exit 0."""
     failures = []
+    record = 'Priority set to medium: filed by the caller census.'
 
     def want(condition, message):
         if not condition:
@@ -1446,13 +1468,15 @@ def selftest():
             want(issue['body'].splitlines()[0] == '<!-- check-census: ordinals -->',
                  'the checklist body must open with the marker')
             for heading in ('### Customer', '### Driver', '### Scope', '### Acceptance',
-                            '### Dependencies', '### Priority', '### Details'):
+                            '### Dependencies', '### Details'):
                 want(heading in issue['body'], f'the checklist body must carry {heading}')
+            want(issue.get('priority') == 'Medium',
+                 f'the checklist issue must have Priority set to Medium, got {issue.get("priority")}')
             want([label['name'] for label in issue['labels']] == ['needs-owner'],
                  f'the checklist must carry the needs-owner label, got {issue["labels"]}')
             want(api.comments.get('partsfoundry/template') ==
-                 ['Blocked: waits until every line is ticked.'],
-                 f'the checklist must carry the blocked comment, got '
+                 [record, 'Blocked: waits until every line is ticked.'],
+                 f'the checklist must carry the record and blocked comments, got '
                  f'{api.comments.get("partsfoundry/template")}')
             want(caller_line in issue['body'],
                  f'the checklist scope must carry the caller line: {issue["body"]}')
@@ -1470,7 +1494,7 @@ def selftest():
         want(code == 0, f'a second run must exit 0, got {code}: {errored}')
         want(len(api.issues.get('partsfoundry/template', [])) == 1
              and api.comments.get('partsfoundry/template') ==
-             ['Blocked: waits until every line is ticked.'],
+             [record, 'Blocked: waits until every line is ticked.'],
              'a second run must open nothing and comment nothing')
         want('already lists these callers; left as it is' in shown,
              f'a second run must say the list is unchanged: {shown}')
@@ -1486,7 +1510,7 @@ def selftest():
         want('lists the same callers; refreshed' in shown,
              f'the refresh run must say it refreshed: {shown}')
         want(api.comments.get('partsfoundry/template') ==
-             ['Blocked: waits until every line is ticked.'],
+             [record, 'Blocked: waits until every line is ticked.'],
              f'the refresh run must post no comment, got '
              f'{api.comments.get("partsfoundry/template")}')
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v35',
@@ -1499,7 +1523,7 @@ def selftest():
              'repository',
              f'a new --version must refresh the title, got {issue["title"]}')
         want(api.comments.get('partsfoundry/template') ==
-             ['Blocked: waits until every line is ticked.'],
+             [record, 'Blocked: waits until every line is ticked.'],
              f'a version change must post no comment, got '
              f'{api.comments.get("partsfoundry/template")}')
         write_fixture('partsfoundry/caller', 'src/lib.rs',
@@ -1515,7 +1539,8 @@ def selftest():
         want('updated checklist issue' in shown,
              f'the rewrite run must say it updated the checklist: {shown}')
         want(api.comments.get('partsfoundry/template') ==
-             ['Blocked: waits until every line is ticked.', 'The census changed the list above.'],
+             [record, 'Blocked: waits until every line is ticked.',
+              'The census changed the list above.'],
              f'one comment must note the change, got '
              f'{api.comments.get("partsfoundry/template")}')
         want('needs-owner' in [label['name'] for label in issue['labels']],
@@ -1543,7 +1568,7 @@ def selftest():
         # 4b. A clean caller closes an open marked issue in its own repository.
         reset(api)
         api.issues['partsfoundry/clean'] = [{
-            'number': 1, 'title': 'old checklist', 'state': 'open',
+            'number': 1, 'title': 'old checklist', 'state': 'open', 'priority': None,
             'author_association': 'OWNER', 'labels': [],
             'body': '<!-- check-census: ordinals -->\n\nold body'}]
         code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
@@ -1572,6 +1597,9 @@ def selftest():
             want('- [ ] `partsfoundry/caller_member`: in `member/src/lib.rs`, rename the fn '
                  '`second_word` (line 1) by the standing naming rule' in member[0]['body'],
                  f'the member checklist line must name its file and name: {member[0]["body"]}')
+            want(member[0].get('priority') == 'Medium',
+                 f'the member checklist issue must have Priority set to Medium, got '
+                 f'{member[0].get("priority")}')
         code, shown, errored = run(['census', '--check', 'service_model', '--file-issue',
                                     '--repo', 'partsfoundry/service'], api, fetch, root)
         want(code == 0, f'the prose caller must exit 0, got {code}: {errored}')
@@ -1583,6 +1611,9 @@ def selftest():
                  'Checklist: service_model names refused by crate-workflows, one line per '
                  'affected repository',
                  f'the prose checklist title must name service_model, got {service[0]["title"]}')
+            want(service[0].get('priority') == 'Medium',
+                 f'the service_model checklist issue must have Priority set to Medium, got '
+                 f'{service[0].get("priority")}')
             want('`helpers/service_model.py --prose`' in service[0]['body'],
                  'the prose acceptance line must name the prose run')
             want('in `README.md`, replace the wording at line 1' in service[0]['body'],
@@ -1682,9 +1713,12 @@ def selftest():
             want([label['name'] for label in issue['labels']] == ['needs-owner'],
                  f'the permission checklist must carry the needs-owner label, got {issue["labels"]}')
             for heading in ('### Customer', '### Driver', '### Scope', '### Acceptance',
-                            '### Dependencies', '### Priority', '### Details'):
+                            '### Dependencies', '### Details'):
                 want(heading in issue['body'],
                      f'the permission checklist body must carry {heading}')
+            want(issue.get('priority') == 'Medium',
+                 f'the permission checklist issue must have Priority set to Medium, got '
+                 f'{issue.get("priority")}')
             want('in `.github/workflows/release.yml`, grant `actions: write` to the `release` job, '
                  'which the pinned `release.yml` asks for' in issue['body'],
                  f'the permission checklist line must name the file, job and permission: '
@@ -1692,8 +1726,8 @@ def selftest():
             want('Rename' not in issue['body'],
                  f'the permission checklist body must not ask for a rename: {issue["body"]}')
         want(api.comments.get('partsfoundry/template') ==
-             ['Blocked: waits until every line is ticked.'],
-             f'the permission checklist must carry the blocked comment, got '
+             [record, 'Blocked: waits until every line is ticked.'],
+             f'the permission checklist must carry the record and blocked comments, got '
              f'{api.comments.get("partsfoundry/template")}')
         api.calls.clear()
         code, shown, errored = run(['census', '--check', 'caller_permissions', '--version', 'v37',
@@ -1702,7 +1736,7 @@ def selftest():
         want(code == 0, f'a permission rerun must exit 0, got {code}: {errored}')
         want(len(api.issues.get('partsfoundry/template', [])) == 1
              and api.comments.get('partsfoundry/template') ==
-             ['Blocked: waits until every line is ticked.'],
+             [record, 'Blocked: waits until every line is ticked.'],
              'the permission rerun must open no issue and post no comment')
         want('already lists these callers; left as it is' in shown,
              f'the permission rerun must say the list is unchanged: {shown}')
@@ -1790,6 +1824,8 @@ def selftest():
             want(issue['body'].splitlines()[0] == '<!-- check-census: ordinals -->',
                  'the own issue body must open with the marker')
             want('second_boot' in issue['body'], 'the own issue body must carry the refused name')
+            want(issue.get('priority') == 'Medium',
+                 f'the own issue must have Priority set to Medium, got {issue.get("priority")}')
             want([label['name'] for label in issue['labels']] == ['triaged'],
                  f'the own issue must carry the triaged label, got {issue["labels"]}')
         design_text = open(design_notes, encoding='utf-8').read()
@@ -1829,7 +1865,7 @@ def selftest():
         outsider_body = ('<!-- check-census: ordinals -->\n\n### Scope\n\n'
                          '- [ ] `partsfoundry/refused`: an outsider line\n')
         api.issues['partsfoundry/template'] = [{
-            'number': 1, 'title': 'outsider checklist', 'state': 'open',
+            'number': 1, 'title': 'outsider checklist', 'state': 'open', 'priority': None,
             'author_association': 'NONE', 'labels': [], 'body': outsider_body}]
         code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue', '--repo',
                                     'partsfoundry/refused'], api, fetch, root)
