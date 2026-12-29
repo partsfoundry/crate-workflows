@@ -53,18 +53,6 @@
 # snug: a snug ceiling would fail honest tests and the report would score them as caught mutants,
 # which is a lie in the one column the report exists to produce.
 #
-# BUGS: **off by default on macOS, and that is a gap rather than a verdict.** XNU does enforce
-# RLIMIT_AS, contrary to the folklore and contrary to what this lane first wrote down:
-# `bsd/kern/kern_resource.c` hands the limit to `vm_map_set_size_limit()`, `vm_map_enter()` fails
-# with `KERN_NO_SPACE` once `map->size` passes it, and `vm_map_inherit_limits()` carries it across
-# exec. That has been true since at least xnu-8792 (macOS 13). What is NOT known is what number is
-# safe there, because the default was measured on Linux only, and macOS reserves address
-# space far more freely than glibc does, so a ceiling that is generous here could reject an honest
-# test binary there. Defaulting it on with an unmeasured number would fail every Mac sweep at its
-# baseline; defaulting it off and saying so leaves the Mac exactly as exposed as it was before this
-# existed, which is the honest half of the trade. Turning it on is one environment variable, and
-# whoever does it first should record the measured number here.
-#
 # BUGS: this bounds the TEST binary, not the build. A mutant whose damage lands in rustc rather
 # than in the suite is still unbounded. None has been observed (the measured runaway is a test-side
 # allocation) and bounding rustc needs a different number anyway, because a linker legitimately
@@ -72,10 +60,7 @@
 
 set -e
 
-case "$(uname -s)" in
-    Darwin) default_limit_kb=0 ;;
-    *)      default_limit_kb=4194304 ;;   # 4 GiB
-esac
+default_limit_kb=4194304   # 4 GiB
 limit_kb=${MUTATION_MEMORY_LIMIT_KB:-$default_limit_kb}
 
 if [ "$limit_kb" = "0" ]; then
@@ -88,10 +73,10 @@ fi
 #
 # `ulimit -v` is outside POSIX (ShellCheck SC3045) and the suppression below is scoped to the one
 # line, per DECISIONS §38. What makes it safe is the READ-BACK rather than the claim: both shells
-# this ever runs under implement it (dash is /bin/sh on the Ubuntu runners, bash in POSIX mode on
-# the dev Mac), and rather than trusting that, the next three lines ask the shell what the limit
-# actually is and refuse to run if it is not the number we asked for. A shell without the builtin
-# fails that comparison instead of silently running the binary unbounded.
+# this runs under implement it (dash is /bin/sh on the Ubuntu runners, and bash in POSIX mode does
+# too), and rather than trusting that, the next three lines ask the shell what the limit actually is
+# and refuse to run if it is not the number we asked for. A shell without the builtin fails that
+# comparison instead of silently running the binary unbounded.
 # shellcheck disable=SC3045
 ulimit -v "$limit_kb" 2>/dev/null || true
 # shellcheck disable=SC3045
