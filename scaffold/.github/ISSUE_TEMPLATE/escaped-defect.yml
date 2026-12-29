@@ -61,17 +61,6 @@ body:
       description: "none, or the issue or pull request it waits on. For an issue, add a native dependency with `gh issue edit <N> --add-blocked-by https://github.com/<owner>/<repo>/issues/<M>` (or `<M>` alone for an issue in the same repository); for an issue that waits on a pull request that closes no other issue, write a `Blocked-by: <owner>/<repo>#<N>` line."
     validations:
       required: true
-  - type: dropdown
-    id: priority
-    attributes:
-      label: Priority
-      description: "At least the Severity; leave blank to take it. A high Severity gives Urgent."
-      options:
-        - high
-        - medium
-        - low
-    validations:
-      required: false
   - type: textarea
     id: details
     attributes:
