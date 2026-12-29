@@ -33,7 +33,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .github/coverage-exemptions | empty; a file that cannot run on the host goes here with a reason |
 | .github/dependabot.yml | cargo and github-actions ecosystems, both weekly; each waits 7 days after a third-party release, and security updates and our own workflows do not wait |
 | .github/pull_request_template.md | the `## Blocked on` prompt a draft needs, what changed and why, then the EXAMPLES and BUGS checks |
-| .github/ISSUE_TEMPLATE/ | bug report, escaped defect, feature request and work forms, blank issues off |
+| .github/ISSUE_TEMPLATE/ | bug report and feature request forms, blank issues off |
 | .github/shared-copy-exceptions | optional; a shared copy this repository keeps different, one line `<key> # <reason>` |
 | `CODEOWNERS` | the crate-maintainers team owns every path |
 | caller `weekly.yml` | forwards the `SETTINGS_TOKEN` secret to the template's weekly workflow, and grants `issues: write` for the weekly and compared-crates issues |
@@ -53,8 +53,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 `shared-copies.toml` in the template lists the files and page parts a release carries. The
 whole files are `.githooks/commit-msg`, `.githooks/lane-owner`, `.githooks/pre-commit`,
 `.githooks/pre-merge-commit`, `.githooks/pre-push`, `.github/ISSUE_TEMPLATE/bug_report.yml`,
-`.github/ISSUE_TEMPLATE/config.yml`, `.github/ISSUE_TEMPLATE/escaped-defect.yml`,
-`.github/ISSUE_TEMPLATE/feature_request.yml`, `.github/ISSUE_TEMPLATE/work.yml`,
+`.github/ISSUE_TEMPLATE/config.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`,
 `.github/dependabot.yml`, `.github/pull_request_template.md` and `rustfmt.toml`. On
 `docs/stranger-test.md` only the text before `Last run:` is shared, and in `CONTRIBUTING.md` only
 the `## Git hooks` section is shared. Only the canary adoption runs `sync` today, and the weekly
