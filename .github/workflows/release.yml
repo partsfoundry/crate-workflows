@@ -164,20 +164,6 @@ jobs:
           mode=report
           if [ "$PUBLISH" = true ] && [ "$DRY_RUN" = false ]; then mode=refuse; fi
           python3 .crate-workflows/helpers/own_dependency_owners.py "$mode" "$MANIFEST"
-      # A crate needs a stranger-test run on record before its first release (ruled 2026-11-01
-      # UTC). The weekly cadence job is separate and also fails closed on 'Last run: none', so a
-      # new repository's weekly run is red until its first stranger run is recorded.
-      # The record sits in the crate's own docs/, which is the repository's docs/ for a crate at the
-      # root.
-      # A member of several crates that may not be published has no release to claim, so it owes none.
-      - name: a stranger-test run is on record
-        run: |
-          set -e
-          if [ "$(python3 .crate-workflows/helpers/crate_info.py release-target "$MANIFEST" || true)" = no ]; then
-            echo "==> $MANIFEST may not be published, and the repository holds other crates: no stranger-test record owed"
-            exit 0
-          fi
-          .crate-workflows/script/stranger-recorded "$(dirname "$MANIFEST")/docs/stranger-test.md"
       # The gate below matches runs by branch name, and a tag named main would read the same.
       - name: the release runs on main
         run: |
@@ -194,11 +180,50 @@ jobs:
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
+  stranger:
+    name: stranger test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          persist-credentials: false
+      # A real publish's gate compares the stranger-test record with the release: the tested
+      # commit must be an ancestor, and the README and public interface must equal those of the
+      # tested commit unless the record names the correction of a finding. A tag-only run makes
+      # the pre-release tag that the run tests, and a dry run publishes nothing, so neither
+      # refuses on the record. A member of several crates that may not be published owes none.
+      - name: a stranger-test run covers this release
+        if: ${{ !inputs.dry-run && inputs.publish }}
+        run: |
+          set -e
+          if [ "$(python3 .crate-workflows/helpers/crate_info.py release-target "$MANIFEST" || true)" = no ]; then
+            echo "==> $MANIFEST may not be published, and the repository holds other crates: no stranger-test record owed"
+            exit 0
+          fi
+          rustup toolchain install nightly --profile minimal
+          python3 .crate-workflows/script/stranger-recorded "$(dirname "$MANIFEST")/docs/stranger-test.md" \
+            --manifest "$MANIFEST" --release "$GITHUB_SHA"
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
   tag:
     name: tag
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    needs: gate
+    needs: [gate, stranger]
     if: ${{ !inputs.dry-run }}
     permissions:
       contents: read

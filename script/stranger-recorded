@@ -1,33 +1,619 @@
-#!/bin/sh
-# shellcheck shell=sh
-#
-# script/stranger-recorded: fail when no stranger run is on record.
-#
-#     script/stranger-recorded [docs/stranger-test.md]
-#
-# The release workflow calls this before it tags anything. A crate must have a stranger-test run on
-# record before its first release (ruled 2026-11-01 UTC), and a new repository starts at
-# 'Last run: none'. script/stranger-due, the weekly cadence check, also fails closed on 'none', so
-# a new repository's weekly run is red until its first stranger run is recorded. This script only
-# asks that a dated line exists; how old it is stays the weekly job's question. A missing file or a
-# line that is not 'Last run: YYYY-MM-DD' fails closed.
+#!/usr/bin/env python3
+"""Fail unless a stranger-test record covers a release.
 
-set -eu
+    script/stranger-recorded [RECORD] [--manifest MANIFEST] [--release REV]
+    script/stranger-recorded --selftest
 
-file="${1:-docs/stranger-test.md}"
+RECORD defaults to `docs/stranger-test.md`, MANIFEST to `Cargo.toml` and REV to `HEAD`. The record
+names the date of the run on a `Last run: YYYY-MM-DD` line and the tag or commit tested on a
+`Tested: <tag or commit>` line. A real publish runs this gate: it refuses when there is no record,
+when the record has no valid date line, when there is no tested tag or commit, when the tested
+commit is no ancestor of the release commit, or when the crate's README or public interface changed
+since the tested commit. A change that answers a finding passes when the record names the changed
+repository-relative path and its finding on a `Correction: <path> answers <finding>` line, where
+`<finding>` is `finding <number> of YYYY-MM-DD`, `#<number>` or `owner/repository#<number>`. A
+`Correction:` line that the record at the tested commit also holds belongs to an earlier run and is
+ignored.
 
-[ -f "$file" ] || {
-	echo "stranger-recorded: no $file. Run the stranger test (build the crate and run its proofs from"
-	echo "stranger-recorded: the README alone), then record the date as 'Last run: YYYY-MM-DD' there."
-	exit 1
-}
+The public interface is the rustdoc JSON census of the crate at the tested commit and at the
+release commit (`helpers/name_census_json.py`), each public name with a fingerprint of its
+declaration. The README is the manifest's `package.readme` path when that is a string, else
+`README.md` beside the manifest, and the repository's root `README.md` too in a repository of
+several crates.
 
-if grep -qE '^Last run: [0-9]{4}-[0-9]{2}-[0-9]{2}$' "$file"; then
-	echo "==> stranger-recorded: $file carries a dated stranger run"
-	exit 0
-fi
+Exit 0 passes, 1 refuses, and 2 cannot judge (bad arguments, a git read that fails, or a census
+build that fails). Provisional names: `Tested:`, `Correction:`, and the functions in this file,
+until calef's naming pass.
+"""
 
-echo "stranger-recorded: $file reads '$(grep -E '^Last run:' "$file" | tail -1)', so no stranger run is on record."
-echo "stranger-recorded: run the stranger test before the first release, then record the date as"
-echo "stranger-recorded: 'Last run: YYYY-MM-DD' in $file."
-exit 1
+import argparse
+import contextlib
+import datetime
+import io
+import os
+import posixpath
+import re
+import subprocess
+import sys
+import tempfile
+import tomllib
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
+import name_census_json  # noqa: E402
+
+DATE_LINE = re.compile(r'^Last run: (\d{4}-\d{2}-\d{2})$')
+TESTED_LINE = re.compile(r'^Tested:\s*(\S+)\s*$')
+CORRECTION_LINE = re.compile(
+    r'^Correction:\s+(\S+)\s+answers\s+'
+    r'(finding \d+ of \d{4}-\d{2}-\d{2}|#\d+|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+)\s*$')
+COMMIT_VALUE = re.compile(r'^[0-9a-f]{7,40}$')
+
+
+class Refusal(Exception):
+    """The record does not cover the release."""
+
+
+class CannotJudge(Exception):
+    """The gate cannot reach a verdict."""
+
+
+def normalize(path):
+    """A repository-relative path with POSIX separators and no leading `./`."""
+    result = posixpath.normpath(path)
+    if result.startswith('./'):
+        result = result[2:]
+    return result
+
+
+def _run_git(repo, *args):
+    return subprocess.run(['git', *args], cwd=repo, capture_output=True, text=True)
+
+
+def git(repo, *args):
+    """Run git in `repo`, return stdout, and raise when it fails."""
+    done = _run_git(repo, *args)
+    if done.returncode != 0:
+        raise CannotJudge(f'git {" ".join(args)} failed: '
+                          f'{(done.stderr or done.stdout).strip()}')
+    return done.stdout
+
+
+def read_record(repo, release, record):
+    """The tested value, raw Correction lines and `{path: [findings]}` from the record."""
+    record = normalize(record)
+    done = _run_git(repo, 'show', f'{release}:{record}')
+    if done.returncode != 0:
+        raise Refusal(f'no {record} at {release}, so no stranger run is on record; run the '
+                      f'stranger test and record its date and tested tag or commit there')
+    lines = done.stdout.splitlines()
+
+    date_lines = [line for line in lines if line.startswith('Last run:')]
+    if not date_lines:
+        raise Refusal(f'{record} has no `Last run: YYYY-MM-DD` line, so no stranger run is on '
+                      f'record')
+    date_match = DATE_LINE.match(date_lines[-1].strip())
+    if not date_match:
+        raise Refusal(f'{record} reads `{date_lines[-1].strip()}`, so no stranger run is on '
+                      f'record')
+    try:
+        datetime.date.fromisoformat(date_match.group(1))
+    except ValueError:
+        raise Refusal(f'{record} names no real calendar date on its Last run line, so no '
+                      f'stranger run is on record')
+
+    tested_lines = [line for line in lines if line.startswith('Tested:')]
+    if not tested_lines:
+        raise Refusal(f'{record} has no `Tested: <tag or commit>` line, which counts as no run '
+                      f'at the release')
+    tested_match = TESTED_LINE.match(tested_lines[-1].strip())
+    if not tested_match or tested_match.group(1) == 'none':
+        raise Refusal(f'{record} names no tested tag or commit, which counts as no run at the '
+                      f'release')
+
+    raw_corrections = []
+    corrections = {}
+    for line in lines:
+        if not line.startswith('Correction:'):
+            continue
+        stripped = line.rstrip()
+        match = CORRECTION_LINE.match(stripped)
+        if not match:
+            raise Refusal(f'{record} carries a malformed Correction line: `{stripped}`')
+        raw_corrections.append(stripped)
+        path = normalize(match.group(1))
+        corrections.setdefault(path, []).append(match.group(2))
+    return tested_match.group(1), raw_corrections, corrections
+
+
+def correction_lines_at(repo, commit, record):
+    """The raw Correction lines of the record at `commit`, or an empty set when it is absent."""
+    done = _run_git(repo, 'show', f'{commit}:{normalize(record)}')
+    if done.returncode != 0:
+        return set()
+    return {line.rstrip() for line in done.stdout.splitlines()
+            if line.startswith('Correction:')}
+
+
+def resolve_tested(repo, value):
+    """`(sha, description)` for a tested commit or tag; a branch name is refused."""
+    if COMMIT_VALUE.match(value):
+        ref = f'{value}^{{commit}}'
+        description = f'commit {value}'
+    else:
+        ref = f'refs/tags/{value}^{{commit}}'
+        description = f'tag {value}'
+    done = _run_git(repo, 'rev-parse', '--verify', ref)
+    sha = done.stdout.strip()
+    if done.returncode != 0 or not sha:
+        raise Refusal(f'the tested value `{value}` resolves to no tag or commit')
+    return sha, description
+
+
+def is_ancestor(repo, tested, release):
+    """Refuse when the tested commit is no ancestor of the release commit."""
+    done = _run_git(repo, 'merge-base', '--is-ancestor', tested, release)
+    if done.returncode != 0:
+        raise Refusal(f'the tested commit {tested[:12]} is no ancestor of the release commit '
+                      f'{release[:12]}')
+
+
+def readme_paths(repo, release, manifest):
+    """The repository-relative README paths the release's manifest names."""
+    manifest = normalize(manifest)
+    done = _run_git(repo, 'show', f'{release}:{manifest}')
+    if done.returncode != 0:
+        raise CannotJudge(f'the manifest {manifest} cannot be read at {release}: '
+                          f'{(done.stderr or done.stdout).strip()}')
+    try:
+        data = tomllib.loads(done.stdout)
+    except tomllib.TOMLDecodeError as error:
+        raise CannotJudge(f'the manifest {manifest} at {release} is not TOML: {error}')
+    package = data.get('package') or {}
+    readme = package.get('readme')
+    directory = posixpath.dirname(manifest)
+    if isinstance(readme, str):
+        path = normalize(posixpath.join(directory, readme) if directory else readme)
+    else:
+        path = normalize(posixpath.join(directory, 'README.md') if directory else 'README.md')
+    paths = {path}
+    if directory:
+        paths.add('README.md')
+    return sorted(paths)
+
+
+def _blob(repo, rev, path):
+    done = _run_git(repo, 'rev-parse', '--verify', f'{rev}:{path}')
+    if done.returncode != 0:
+        return None
+    return done.stdout.strip()
+
+
+def readme_changed(repo, tested, release, manifest):
+    """The README paths that are missing on one side or differ between the two commits."""
+    changed = []
+    for path in readme_paths(repo, release, manifest):
+        tested_blob = _blob(repo, tested, path)
+        release_blob = _blob(repo, release, path)
+        if tested_blob is None and release_blob is None:
+            raise Refusal(f'the README path {path} is missing at both the tested commit '
+                          f'{tested[:12]} and the release {release[:12]}')
+        if tested_blob is None or release_blob is None or tested_blob != release_blob:
+            changed.append(path)
+    return changed
+
+
+def export_tree(repo, commit, dest):
+    """Extract a commit's tree into `dest` with `git archive` through a pipe to `tar`."""
+    os.makedirs(dest, exist_ok=True)
+    try:
+        archive = subprocess.Popen(['git', 'archive', '--format=tar', commit], cwd=repo,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        extract = subprocess.Popen(['tar', '-xf', '-', '-C', dest], stdin=archive.stdout,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    except OSError as error:
+        raise CannotJudge(f'the archive of {commit[:12]} could not start: {error}')
+    archive.stdout.close()
+    _, tar_err = extract.communicate()
+    archive_err = archive.stderr.read()
+    archive_code = archive.wait()
+    if archive_code != 0 or extract.returncode != 0:
+        message = (archive_err or tar_err).decode('utf-8', 'replace').strip()
+        raise CannotJudge(f'the archive of {commit[:12]} failed: {message}')
+
+
+def rows_at(repo, commit, manifest, workdir):
+    """The census rows of the crate at `commit`, built in its own tree and target directory."""
+    tree = tempfile.mkdtemp(prefix='tree-', dir=workdir)
+    target_dir = tempfile.mkdtemp(prefix='target-', dir=workdir)
+    try:
+        export_tree(repo, commit, tree)
+        return name_census_json.census(os.path.join(tree, normalize(manifest)), target_dir)
+    except (name_census_json.Broken, CannotJudge) as error:
+        raise CannotJudge(f'the census of {commit[:12]} failed: {error}')
+
+
+def interface_changes(tested_rows, release_rows):
+    """`(sorted files, sorted descriptions)` of every public interface change."""
+    left = {row['path']: row for row in tested_rows}
+    right = {row['path']: row for row in release_rows}
+    files = set()
+    descriptions = []
+    for path in sorted(set(left) | set(right)):
+        before = left.get(path)
+        after = right.get(path)
+        if before is None:
+            files.add(after['file'])
+            descriptions.append(f'{path} was added in {after["file"]}')
+        elif after is None:
+            files.add(before['file'])
+            descriptions.append(f'{path} was removed from {before["file"]}')
+        elif before.get('kind') != after.get('kind'):
+            files.add(before['file'])
+            files.add(after['file'])
+            descriptions.append(f'{path} changed kind in {before["file"]}')
+        elif before.get('fingerprint') != after.get('fingerprint'):
+            files.add(before['file'])
+            files.add(after['file'])
+            descriptions.append(f'{path} changed in {before["file"]}')
+    return sorted(files), sorted(descriptions)
+
+
+def check(repo, record, manifest, release, rows_provider=None):
+    """Judge the record at `release`; return 0 when it covers the release and 1 otherwise."""
+    record = normalize(record)
+    manifest = normalize(manifest)
+    release_sha = git(repo, 'rev-parse', '--verify', f'{release}^{{commit}}').strip()
+    tested_value, raw_corrections, _ = read_record(repo, release_sha, record)
+    tested_sha, tested_desc = resolve_tested(repo, tested_value)
+    is_ancestor(repo, tested_sha, release_sha)
+    changed_readme = readme_changed(repo, tested_sha, release_sha, manifest)
+    if rows_provider is not None:
+        tested_rows = rows_provider(tested_sha)
+        release_rows = rows_provider(release_sha)
+    else:
+        with tempfile.TemporaryDirectory(prefix='stranger-recorded-') as workdir:
+            tested_rows = rows_at(repo, tested_sha, manifest, workdir)
+            release_rows = rows_at(repo, release_sha, manifest, workdir)
+    changed_files, _ = interface_changes(tested_rows, release_rows)
+
+    earlier = correction_lines_at(repo, tested_sha, record)
+    remaining = {}
+    for line in raw_corrections:
+        if line in earlier:
+            continue
+        match = CORRECTION_LINE.match(line)
+        if match:
+            path = normalize(match.group(1))
+            remaining.setdefault(path, []).append(match.group(2))
+
+    if not changed_readme and not changed_files:
+        print(f'==> stranger-recorded: the release keeps the README and public interface of the '
+              f'tested {tested_desc} ({tested_sha[:12]})')
+        return 0
+
+    uncovered = sorted(set(changed_readme) | set(changed_files))
+    refused = False
+    for path in uncovered:
+        if path in remaining:
+            continue
+        refused = True
+        if path in changed_readme and path in changed_files:
+            what = f'the README and the public interface changed in {path}'
+        elif path in changed_readme:
+            what = f'the README changed in {path}'
+        else:
+            what = f'the public interface changed in {path}'
+        print(f'stranger-recorded: {what} since the tested {tested_desc} ({tested_sha[:12]}); '
+              f'record `Correction: {path} answers <finding>` in {record}')
+    if refused:
+        return 1
+    print(f'==> stranger-recorded: the record names the corrections since the tested '
+          f'{tested_desc} ({tested_sha[:12]})')
+    return 0
+
+
+# ---- the selftest -----------------------------------------------------------------------------
+
+MANIFEST = '[package]\nname = "fixture"\nversion = "0.1.0"\nedition = "2024"\n'
+README = '# fixture\n'
+INTERFACE = 'item\tfixture::thing\tdigest1\tsrc/lib.rs\n'
+
+
+def _git_run(repo, *args):
+    done = subprocess.run(['git', *args], cwd=repo, capture_output=True, text=True)
+    if done.returncode != 0:
+        raise AssertionError(f'git {" ".join(args)} failed: {done.stderr or done.stdout}')
+    return done.stdout
+
+
+def _write(repo, relative, content):
+    full = os.path.join(repo, relative)
+    os.makedirs(os.path.dirname(full) or repo, exist_ok=True)
+    mode = 'wb' if isinstance(content, bytes) else 'w'
+    kwargs = {} if isinstance(content, bytes) else {'encoding': 'utf-8'}
+    with open(full, mode, **kwargs) as handle:
+        handle.write(content)
+
+
+def _new_repo(root, name):
+    path = os.path.join(root, name)
+    os.makedirs(path)
+    _git_run(path, 'init', '-q')
+    _git_run(path, 'symbolic-ref', 'HEAD', 'refs/heads/main')
+    for key, value in (('user.name', 'stranger selftest'),
+                       ('user.email', 'stranger@example.invalid'),
+                       ('commit.gpgsign', 'false'),
+                       ('tag.gpgsign', 'false')):
+        _git_run(path, 'config', key, value)
+    return path
+
+
+def _commit(repo, message):
+    _git_run(repo, 'add', '-A')
+    _git_run(repo, 'commit', '-q', '--allow-empty', '-m', message)
+    return git(repo, 'rev-parse', 'HEAD').strip()
+
+
+def _provider(repo):
+    def rows(commit):
+        text = git(repo, 'show', f'{commit}:interface.txt')
+        result = []
+        for line in text.splitlines():
+            if not line.strip():
+                continue
+            kind, path, digest, file = line.split('\t')
+            result.append({'kind': kind, 'path': path, 'fingerprint': digest, 'file': file})
+        return result
+    return rows
+
+
+def _outcome(repo, record='docs/stranger-test.md', manifest='Cargo.toml', release='HEAD',
+             rows_provider=None):
+    captured = io.StringIO()
+    with contextlib.redirect_stdout(captured), contextlib.redirect_stderr(captured):
+        try:
+            code = check(repo, record, manifest, release, rows_provider=rows_provider)
+        except Refusal as error:
+            print(f'stranger-recorded: {error}')
+            code = 1
+        except CannotJudge as error:
+            print(f'stranger-recorded: {error}')
+            code = 2
+    return code, captured.getvalue()
+
+
+def _history(root, name, tested_record=None, release_record=None, readme1=README,
+             readme2=README, interface1=INTERFACE, interface2=INTERFACE, manifest=MANIFEST,
+             tag=None, extra1=None, extra2=None):
+    repo = _new_repo(root, name)
+    _write(repo, 'Cargo.toml', manifest)
+    if readme1 is not None:
+        _write(repo, 'README.md', readme1)
+    _write(repo, 'interface.txt', interface1)
+    if tested_record is not None:
+        _write(repo, 'docs/stranger-test.md', tested_record)
+    if extra1:
+        for relative, content in extra1.items():
+            _write(repo, relative, content)
+    tested = _commit(repo, 'tested')
+    if tag:
+        _git_run(repo, 'tag', tag)
+    if readme2 is not None:
+        _write(repo, 'README.md', readme2)
+    _write(repo, 'interface.txt', interface2)
+    if callable(release_record):
+        release_record = release_record(tested)
+    if release_record is not None:
+        _write(repo, 'docs/stranger-test.md', release_record)
+    if extra2:
+        for relative, content in extra2.items():
+            _write(repo, relative, content)
+    _commit(repo, 'release')
+    return repo, tested
+
+
+def selftest():
+    """Build throwaway repositories and judge every record case with no cargo and no network."""
+    failures = []
+
+    def expect(label, code, output, want_code, want_text=None):
+        if code != want_code:
+            failures.append(f'{label}: exit {code}, wanted {want_code}: {output.strip()}')
+        elif want_text is not None and want_text not in output:
+            failures.append(f'{label}: output lacks {want_text!r}: {output.strip()}')
+
+    with tempfile.TemporaryDirectory(prefix='stranger-recorded-selftest-') as root:
+        # 1. No record at the release.
+        repo, _ = _history(root, 'no-record')
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('no record', code, output, 1)
+
+        # 2. A record with no tested line, and one naming none.
+        for name, record in (('no-tested', 'Last run: 2026-12-30\n'),
+                             ('tested-none', 'Last run: 2026-12-30\nTested: none\n')):
+            repo, _ = _history(root, name, release_record=record)
+            code, output = _outcome(repo, rows_provider=_provider(repo))
+            expect(name, code, output, 1)
+
+        # 3. A tested commit on another branch is no ancestor.
+        repo = _new_repo(root, 'not-ancestor')
+        _write(repo, 'Cargo.toml', MANIFEST)
+        _write(repo, 'README.md', README)
+        _write(repo, 'interface.txt', INTERFACE)
+        _commit(repo, 'base')
+        _git_run(repo, 'checkout', '-q', '-b', 'other')
+        _write(repo, 'README.md', '# other\n')
+        other = _commit(repo, 'other branch')
+        _git_run(repo, 'checkout', '-q', 'main')
+        _write(repo, 'docs/stranger-test.md',
+               f'Last run: 2026-12-30\nTested: {other}\n')
+        _commit(repo, 'release')
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('not an ancestor', code, output, 1)
+
+        # 4. A changed README with no correction.
+        repo, tested = _history(root, 'readme-changed', readme2='# changed\n',
+                                release_record=lambda sha: f'Last run: 2026-12-30\nTested: {sha}\n')
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('README changed', code, output, 1, 'README.md')
+
+        # 5. A changed public interface with no correction.
+        changed_interface = 'item\tfixture::thing\tdigest2\tsrc/lib.rs\n'
+        repo, _ = _history(root, 'interface-changed', interface2=changed_interface,
+                           release_record=lambda sha: f'Last run: 2026-12-30\nTested: {sha}\n')
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('public interface changed', code, output, 1, 'src/lib.rs')
+
+        # 6. A named correction of a finding passes for the README and the interface.
+        repo, _ = _history(root, 'correction-readme', readme2='# changed\n',
+                           release_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n'
+                               'Correction: README.md answers finding 3 of 2026-12-30\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a README correction', code, output, 0)
+
+        repo, _ = _history(root, 'correction-interface', interface2=changed_interface,
+                           release_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n'
+                               'Correction: src/lib.rs answers finding 5 of 2026-12-30\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('an interface correction', code, output, 0)
+
+        # 7. Nothing changed since, named by a tag and by a commit sha.
+        repo, _ = _history(root, 'unchanged-tag', tag='v0.1.0-pre.1',
+                           release_record='Last run: 2026-12-30\nTested: v0.1.0-pre.1\n',
+                           extra2={'Cargo.toml': MANIFEST + '# changed\n'})
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('nothing changed with a tag', code, output, 0)
+
+        repo, _ = _history(root, 'unchanged-sha',
+                           release_record=lambda sha: f'Last run: 2026-12-30\nTested: {sha}\n',
+                           extra2={'Cargo.toml': MANIFEST + '# changed\n'})
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('nothing changed with a sha', code, output, 0)
+
+        # A correction naming another path does not cover the change.
+        repo, _ = _history(root, 'other-path', readme2='# changed\n',
+                           release_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n'
+                               'Correction: src/lib.rs answers finding 3 of 2026-12-30\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a correction for another path', code, output, 1, 'README.md')
+
+        # A malformed Correction line is refused.
+        repo, _ = _history(root, 'malformed-correction',
+                           release_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n'
+                               'Correction: README.md fixes something\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a malformed correction', code, output, 1)
+
+        # A branch name is neither a tag nor a commit.
+        repo, _ = _history(root, 'branch-name',
+                           release_record='Last run: 2026-12-30\nTested: main\n')
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a branch name', code, output, 1)
+
+        # A correction the tested record also holds belongs to an earlier run and is ignored.
+        earlier_line = 'Correction: README.md answers finding 1 of 2026-12-30'
+        repo, _ = _history(root, 'earlier-correction',
+                           tested_record=f'Last run: 2026-12-01\nTested: none\n{earlier_line}\n',
+                           readme2='# changed\n',
+                           release_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{earlier_line}\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('an earlier correction line', code, output, 1, 'README.md')
+
+        repo, _ = _history(root, 'new-correction',
+                           tested_record=f'Last run: 2026-12-01\nTested: none\n{earlier_line}\n',
+                           readme2='# changed\n',
+                           release_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{earlier_line}\n'
+                               'Correction: README.md answers finding 2 of 2026-12-30\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a new correction line', code, output, 0)
+
+        # A dated finding covers the change although an earlier record names the same number.
+        repo, _ = _history(root, 'dated-finding',
+                           tested_record=('Last run: 2026-11-01\nTested: none\n'
+                                          'Correction: README.md answers finding 1 of 2026-11-01\n'),
+                           readme2='# changed\n',
+                           release_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n'
+                               'Correction: README.md answers finding 1 of 2026-11-01\n'
+                               'Correction: README.md answers finding 1 of 2026-12-30\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a dated finding', code, output, 0)
+
+        # A README missing at both commits is refused naming the path.
+        repo, _ = _history(root, 'missing-readme',
+                           readme1=None, readme2=None,
+                           release_record=lambda sha: f'Last run: 2026-12-30\nTested: {sha}\n')
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a missing README', code, output, 1, 'README.md')
+
+        # A manifest that names its README is judged at that path.
+        manifest = MANIFEST + 'readme = "docs/README.md"\n'
+        repo, _ = _history(root, 'package-readme', manifest=manifest,
+                           extra1={'docs/README.md': '# docs\n'},
+                           extra2={'docs/README.md': '# docs changed\n'},
+                           release_record=lambda sha: f'Last run: 2026-12-30\nTested: {sha}\n')
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('package.readme', code, output, 1, 'docs/README.md')
+
+        # export_tree extracts a commit's README.md byte for byte.
+        repo = _new_repo(root, 'export-tree')
+        raw = b'# fixtur\xc3\xa9\r\nline two\twith tab\n'
+        _write(repo, 'Cargo.toml', MANIFEST)
+        _write(repo, 'README.md', raw)
+        tested = _commit(repo, 'bytes')
+        dest = os.path.join(root, 'exported')
+        export_tree(repo, tested, dest)
+        with open(os.path.join(dest, 'README.md'), 'rb') as handle:
+            extracted = handle.read()
+        if extracted != raw:
+            failures.append(f'export_tree bytes: got {extracted!r}, wanted {raw!r}')
+
+    if failures:
+        for failure in failures:
+            print(f'stranger-recorded selftest: {failure}')
+        return 1
+    print('stranger-recorded selftest: ok')
+    return 0
+
+
+def main(argv):
+    """Parse the arguments, judge the record in the current repository and map exits."""
+    parser = argparse.ArgumentParser(
+        prog='stranger-recorded',
+        description='Fail unless a stranger-test record covers a release.')
+    parser.add_argument('record', nargs='?', default='docs/stranger-test.md',
+                        help='the stranger-test record (default docs/stranger-test.md)')
+    parser.add_argument('--manifest', default='Cargo.toml',
+                        help="the crate's Cargo.toml (default Cargo.toml)")
+    parser.add_argument('--release', default='HEAD',
+                        help='the release commit (default HEAD)')
+    parser.add_argument('--selftest', action='store_true',
+                        help='run the cases in this file')
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as stop:
+        return 0 if stop.code == 0 else 2
+    if args.selftest:
+        return selftest()
+    try:
+        repo = git(os.getcwd(), 'rev-parse', '--show-toplevel').strip()
+        return check(repo, args.record, args.manifest, args.release)
+    except Refusal as error:
+        for line in str(error).splitlines() or ['refused']:
+            print(f'stranger-recorded: {line}')
+        return 1
+    except CannotJudge as error:
+        for line in str(error).splitlines() or ['cannot judge']:
+            print(f'stranger-recorded: {line}')
+        return 2
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))
