@@ -48,21 +48,34 @@ that release's own `script/check-settings`. The command only reads and compares;
 nothing on GitHub.
 
 ```sh
-script/settings-list partsfoundry/rsext4 --members partsfoundry/rsext4=ext4_server,rsext4_volume,ext4_server_program,ext4_oracle --output approved.json
+script/settings-list partsfoundry/example_crate --output approved.json
 ```
 
-The output begins with the marker `<!-- settings-list: <template> -->`. The consumer's tools put
-the text on one open issue, rewritten and never repeated, with the question for calef. This
-repository does not name its consumers (partsfoundry/crate-workflows#534), so repositories arrive
-as arguments or in a file named by `--from FILE`.
+The command prints one progress line for each repository to standard error. The output begins
+with the marker `<!-- settings-list: <template> -->`. The consumer's tools put the text on one open
+issue, rewritten and never repeated, with the question for calef. This repository does not name its
+consumers (partsfoundry/crate-workflows#534), so repositories arrive as arguments or in a file
+named by `--from FILE`.
 
 ```
 <!-- settings-list: partsfoundry/crate-workflows -->
+
 Settings to approve (1):
+
 - partsfoundry/example_crate (v38, a1b2c3d4e5f6):
   - metadata.description: file says 'Example crate', repository has 'Old description'
+
 Question for calef: approve applying these settings? The approved list records each repository's pinned release and its differences; the apply command refuses a repository that has changed since.
+
 Approved list: sha256 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+```
+
+A repository whose root `Cargo.toml` has a glob member goes apart and asks for `--members
+OWNER/NAME=PACKAGE[,PACKAGE...]`, the only case that needs the option. The value is passed as
+given, and every `--members` name must be one of the named repositories or the command exits 2.
+
+```sh
+script/settings-list partsfoundry/example_workspace --members partsfoundry/example_workspace=member_a,member_b --output approved.json
 ```
 
 With `--output FILE`, the command writes the approved-list JSON with two-space indent and a
@@ -110,7 +123,7 @@ branch does not report it, or reports it as anything but success or skipped. A d
 The workspace member rules follow the root `Cargo.toml`. The command reads the members from the
 root manifest and adds the root package when the manifest has both `[package]` and `[workspace]`.
 It passes `--member` only when there are two or more names. A glob member puts the repository apart
-and asks for `--members OWNER/NAME=CRATE[,CRATE...]`, whose value is passed as given.
+and asks for `--members OWNER/NAME=PACKAGE[,PACKAGE...]`.
 
 Every new name in this section is provisional until calef's naming pass. That covers
 `script/settings-list`, `helpers/settings_list.py`, the `--from`, `--members` and `--output`
