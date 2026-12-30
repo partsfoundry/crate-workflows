@@ -8,15 +8,17 @@ provisional until the naming pass. The workflow table is in
 [nifeos/agent_workflow#899](https://github.com/nifeos/agent_workflow/issues/899), and the adoption
 is [nifeos/agent_workflow#686](https://github.com/nifeos/agent_workflow/issues/686).
 
-A `success` requires all of three conditions. The pull request must be open and its base must be
+A `success` requires all of these conditions. The pull request must be open and its base must be
 the repository's default branch. The newest submitted review by the reviewer App must be
 `APPROVED` on the head commit. Its submission time must be strictly newer than the last base
 change. The same fields must match in two readings made one after the other.
 
 The reviewer App is the Bot whose GraphQL login is `nifeos-reviewer` and whose login in GitHub's
-review answers is `nifeos-reviewer[bot]`. A `User` with that login does not count. The helper reads
-only review
-state, commit and submission time. It never reads a review body or comment text.
+review answers is `nifeos-reviewer[bot]`. A `User` with that login does not count. The reviewer
+App's login is fixed to `nifeos-reviewer` in the helper and is not read from a variable, because a
+repository variable could override an organization variable. An adopter in another organization
+with another App gets `pending`. The helper reads only review state, commit and submission time. It
+never reads a review body or comment text.
 
 The last base change is the newest `BASE_REF_CHANGED_EVENT` or
 `AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT` in the pull request's timeline. A change by a person and a
@@ -68,4 +70,8 @@ default branch only.
 
 This workflow does not judge the quality of a review. It does not make the check required. Step 5
 of [nifeos/agent_workflow#686](https://github.com/nifeos/agent_workflow/issues/686) adds it to
-rulesets after a report-only week. A fork event posts nothing.
+rulesets after a report-only week. The status is only as strong as the workflow files on every
+branch, so a role that can write code must not be able to change workflow files. Do not rely on the
+check for such a role until the guard in
+[nifeos/agent_workflow#901](https://github.com/nifeos/agent_workflow/issues/901) is in place. A fork
+event posts nothing.

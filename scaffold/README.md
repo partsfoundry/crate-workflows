@@ -29,7 +29,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | caller-workflows/ruled.yml | calls ruled.yml on label events |
 | caller-workflows/arm.yml | calls arm.yml on pull request events through pull_request_target, with the release app's two secrets |
 | caller-workflows/stale-pull-requests.yml | calls stale-pull-requests.yml every hour and on dispatch; labels a pull request quiet for an hour `stalled` and never closes one |
-| caller-workflows/agent-review.yml | calls agent-review.yml on pull request and review events, merge groups and a dispatch; posts the `agent review` commit status; not required by this change |
+| caller-workflows/agent-review.yml | calls agent-review.yml on pull request and review events, merge groups and a dispatch; posts the `agent review` commit status; not a required check |
 | .github/mutants-exempts | empty; a survivor goes here with a reason, or the full mutation run goes red |
 | .github/coverage-exemptions | empty; a file that cannot run on the host goes here with a reason |
 | .github/dependabot.yml | cargo and github-actions ecosystems, both weekly; each waits 7 days after a third-party release, and security updates and our own workflows do not wait |
