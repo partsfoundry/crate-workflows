@@ -40,9 +40,10 @@ judges the app commit.
 
 A reopen, or a mark as ready, may follow a push that an earlier run declined. Our app's pull request
 is armed on either only when the app itself did it, and its shared copies are checked under the
-same content rule, against the manifest at the workflow's own commit. Dependabot's is judged again
-by its signed commits. The canary's first adoption is judged by its previous pin, which does not
-know the shared copies, so a person merges it. A pull request with `dependency-review` (provisional
+same content rule, against the manifest at the workflow's own commit. Dependabot's signed
+commits, and the content rule for an app commit, stand without a sender. The canary's first
+adoption is judged by its previous pin, which does not know the shared copies, so a person merges
+it. A pull request with `dependency-review` (provisional
 name) on is never armed here, and is disarmed at each push; the dependency review arms it again, or
 a person does. A run that fails or is cancelled disarms a pull request from Dependabot or our app.
 

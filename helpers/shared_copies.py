@@ -611,8 +611,6 @@ def sync(repo, template, notes_path=None):
         elif kind == 'replace':
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(payload)
-        else:
-            write_text(target, payload)
     if notes_path is not None:
         notes_file = Path(notes_path)
         notes_file.parent.mkdir(parents=True, exist_ok=True)
@@ -831,7 +829,15 @@ def bump_plan(repository, number, template_repository, head, api=gh_api):
 
     if not_clean:
         if any_pin_moved:
-            print(f'shared-copies: not synced: {not_clean[0]}', file=sys.stderr)
+            workflow_beyond = any(
+                reason.startswith('a changed workflow changed more than a template pin line:')
+                for reason in not_clean)
+            if (not_clean[0].startswith('a changed file is not .github/workflows/*.yml: ')
+                    and not workflow_beyond):
+                print('shared-copies: nothing to plan: the bump already carries other files',
+                      file=sys.stderr)
+            else:
+                print(f'shared-copies: not synced: {not_clean[0]}', file=sys.stderr)
         return None
     if not any_pin_moved or not moved_pins:
         return None
@@ -1598,6 +1604,16 @@ def selftest():
         want = ('shared-copies: not synced: a changed workflow changed more than a template pin '
                 'line: .github/workflows/ci.yml\n')
         _expect(failures, 'bump_plan refuses a grouped bump',
+                got is None and code == 0 and stdout == '' and stderr == want,
+                f'{got!r} {code} {stdout!r} {stderr!r}')
+
+        carried_answers = clean_answers(changed_files=[plan_workflow, 'README.md'])
+        with contextlib.redirect_stderr(io.StringIO()):
+            got = bump_plan(plan_repo, plan_number, plan_template, plan_head,
+                            api=fake_api(carried_answers))
+        code, stdout, stderr = run_plan(carried_answers)
+        want = 'shared-copies: nothing to plan: the bump already carries other files\n'
+        _expect(failures, 'bump_plan prints nothing to plan for a bump that carries other files',
                 got is None and code == 0 and stdout == '' and stderr == want,
                 f'{got!r} {code} {stdout!r} {stderr!r}')
 

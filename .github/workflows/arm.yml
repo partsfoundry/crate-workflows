@@ -227,7 +227,7 @@ jobs:
             # The sender is whoever pushed on synchronize. On any other event but opened, a pull
             # request of our app is armed only when the app itself acted: a person's reopen, or mark
             # as ready, may follow a push that another run declined or that no run judged. Dependabot's
-            # signed commits show who wrote them, so its pull request is judged again without a sender.
+            # signed commits, and the content rule for an app commit, stand without a sender.
             sender="$SENDER"
             case "$EVENT_ACTION" in
               opened) sender="" ;;

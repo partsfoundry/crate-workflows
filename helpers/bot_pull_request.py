@@ -304,17 +304,6 @@ def read_contents(reader, repository, path, sha, cache):
     raise ModeError(f'{path}: mode {mode}')
 
 
-def read_text_at(reader, repository, path, sha):
-    """A file's text at a commit, or None; non-UTF-8 raises ReadError (name provisional)."""
-    data = read_file_bytes(reader, repository, path, sha)
-    if data is None:
-        return None
-    try:
-        return data.decode('utf-8')
-    except UnicodeDecodeError as error:
-        raise ReadError(f'{path}: {error}') from None
-
-
 def local_manifest(manifest=None):
     """The manifest at the workflow's own commit, never reading scaffold/ (name provisional)."""
     if manifest is not None:
@@ -344,6 +333,7 @@ def head_template_pin(reader, repository, pull_request, template):
     if not isinstance(entries, list):
         raise ReadError(f'{repository}: unexpected .github/workflows answer')
     shas = set()
+    tags = set()
     for entry in entries:
         if not isinstance(entry, dict) or not isinstance(entry.get('name'), str):
             raise ReadError(f'{repository}: unexpected .github/workflows entry')
@@ -353,14 +343,36 @@ def head_template_pin(reader, repository, pull_request, template):
         if not (name.endswith('.yml') or name.endswith('.yaml')):
             continue
         text = read_file(reader, repository, f'.github/workflows/{name}', head_sha)
-        for _value, _workflow, sha, _tag in shared_copies.template_pins(
+        for _value, _workflow, sha, tag in shared_copies.template_pins(
                 text, template['repository']):
             shas.add(sha)
+            tags.add(tag)
     if len(shas) != 1:
         return None, ('template pin', "the head's callers do not name one template release")
     sha = next(iter(shas))
     if not on_default_branch(reader, template['repository'], sha):
         return None, ('template pin', "the pinned commit is not on the template's default branch")
+    for tag in tags:
+        tag_ref = reader.github(f"/repos/{template['repository']}/git/ref/tags/{tag}")
+        if (not isinstance(tag_ref, dict) or not isinstance(tag_ref.get('object'), dict)
+                or not isinstance(tag_ref['object'].get('type'), str)
+                or not isinstance(tag_ref['object'].get('sha'), str)):
+            raise ReadError(f"{template['repository']}: unexpected tag answer for {tag}")
+        tag_object = tag_ref['object']
+        if tag_object['type'] == 'tag':
+            tag_answer = reader.github(
+                f"/repos/{template['repository']}/git/tags/{tag_object['sha']}")
+            if (not isinstance(tag_answer, dict) or not isinstance(tag_answer.get('object'), dict)
+                    or not isinstance(tag_answer['object'].get('sha'), str)):
+                raise ReadError(f"{template['repository']}: unexpected tag answer for {tag}")
+            commit_sha = tag_answer['object']['sha']
+        elif tag_object['type'] == 'commit':
+            commit_sha = tag_object['sha']
+        else:
+            raise ReadError(
+                f"{template['repository']}: tag {tag} has object type {tag_object['type']}")
+        if commit_sha != sha:
+            return None, ('template pin', 'the pinned tag does not name the pinned commit')
     return sha, None
 
 
@@ -801,11 +813,24 @@ def check_dependabot(reader, repository, pull_request, owners, judging, template
                 failed = True
                 findings.append(pin_error)
             for path, pairs in moved_by_path.items():
-                for _old_value, new_value in pairs:
-                    parsed = shared_copies.parse_template_pin(new_value, template['repository'])
-                    if pin_error is not None or parsed is None or parsed[1] != pin_sha:
+                for old_value, new_value in pairs:
+                    old_parsed = shared_copies.parse_template_pin(old_value, template['repository'])
+                    new_parsed = shared_copies.parse_template_pin(new_value, template['repository'])
+                    if (pin_error is not None or old_parsed is None or new_parsed is None
+                            or new_parsed[1] != pin_sha):
                         failed = True
                         findings.append((path, 'a moved pin names another template release'))
+                    if old_parsed is not None and new_parsed is not None:
+                        compare = reader.github(
+                            f"/repos/{template['repository']}/compare/"
+                            f'{old_parsed[1]}...{new_parsed[1]}')
+                        if (not isinstance(compare, dict)
+                                or not isinstance(compare.get('status'), str)):
+                            raise ReadError(
+                                f"{template['repository']}: unexpected compare answer")
+                        if compare['status'] != 'ahead':
+                            failed = True
+                            findings.append((path, 'a moved pin is not ahead of the old pin'))
             if shared_changed:
                 if pin_error is None:
                     shared_findings, shared_failed = check_shared_copies(
@@ -1687,7 +1712,7 @@ def selftest():
                      old_mode='100755', head_mode='100755', template_bytes=shared_bytes,
                      template_mode='100755', old_workflow=None, new_workflow=None,
                      callers=None, main_status='ahead', pin=pin_new, caller_name='ci.yml',
-                     caller_text=None, manifest_text=None):
+                     caller_text=None, manifest_text=None, tag='v40'):
         if old_workflow is None:
             old_workflow = pin_workflow(pin_text(pin_old, 'v39'))
         if new_workflow is None:
@@ -1708,11 +1733,28 @@ def selftest():
         g[f'/repos/{repo}/contents/.github/workflows?ref={head}'] = callers
         if caller_name:
             g[contents_key(f'.github/workflows/{caller_name}', head)] = caller_text
+        g[f'/repos/{workflows}/git/ref/tags/{tag}'] = {
+            'object': {'type': 'commit', 'sha': pin}}
+        g[f'/repos/{workflows}/compare/{pin_old}...{pin_new}'] = {'status': 'ahead'}
         on_main(g, workflows, pin, main_status)
         return g
 
     case('Dependabot, a true sync app commit', 'arm', default_branch_text,
          shared_world(DEPENDABOT, [dependabot, smelter], [workflow_path, shared_path]))
+    tag_mismatch_world = shared_world(DEPENDABOT, [dependabot, smelter],
+                                      [workflow_path, shared_path])
+    tag_mismatch_world[f'/repos/{workflows}/git/ref/tags/v40'] = {
+        'object': {'type': 'commit', 'sha': pin_old}}
+    case('Dependabot, a tag that names another commit', 'review',
+         'the pinned tag does not name the pinned commit', tag_mismatch_world)
+    backward_world = shared_world(
+        DEPENDABOT, [dependabot, smelter], [workflow_path, shared_path],
+        old_workflow=pin_workflow(pin_text(pin_new, 'v40')),
+        new_workflow=pin_workflow(pin_text(pin_old, 'v41')),
+        pin=pin_old, tag='v41')
+    backward_world[f'/repos/{workflows}/compare/{pin_new}...{pin_old}'] = {'status': 'behind'}
+    case('Dependabot, a pin that moves backward', 'review',
+         'a moved pin is not ahead of the old pin', backward_world)
     case('Dependabot commits only, changing a shared copy', 'review',
          'Dependabot does not change this file',
          shared_world(DEPENDABOT, [dependabot], [workflow_path, shared_path]))
