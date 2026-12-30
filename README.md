@@ -195,41 +195,9 @@ no release, and it fails a pin that has diverged from the release line. The rule
 ### The caller scaffold
 
 Copy [scaffold/](scaffold/README.md) for one crate, or
-[scaffold-workspace/](scaffold-workspace/README.md) for a repository of several crates. Then fill
-the placeholders:
-
-```sh
-cp -R ../crate-workflows/scaffold/. .
-python3 ../crate-workflows/helpers/scaffold_fill.py --name <repository> --pins <SHA> --tag v<N> .
-```
-
-Each caller fixes its job ids, so `check / fmt` and the other required-check names resolve. In a
-workspace, `settings_members.py` expands the checks to `check-<crate> / ...` and
-`proofs-<crate> / ...`, and the tags become `<crate>-v<version>`. The `label`, `hold`, `ruled`,
-`arm`, `stale` and `agent-review` callers copy unchanged from `scaffold/caller-workflows/`. An adopter in another
-organization edits three files after copying. `CODEOWNERS` names its own `@<org>/<team>`,
-`deny.toml` sets `github = ["<org>"]`, and it creates `README.md` from
-[scaffold/README-crate.md](scaffold/README-crate.md) with its organization in place of
-`partsfoundry`. The badge gate refuses a badge that points at another repository.
-
-The release carries the shared copies that `shared-copies.toml` lists: the whole files, the part
-of `docs/stranger-test.md` before `Last run:`, and the listed `CONTRIBUTING.md` sections. The
-weekly `shared copies` job fails on a finding, and the canary adoption runs `sync`. The template's
-arm workflow syncs the shared copies on a Dependabot template bump to a release on main. For a
-repository before its base pin reaches that release, bring the copies to the pinned release by
-hand: run
-`python3 helpers/shared_copies.py sync --repo <crate> --template <template checkout at the pinned release>`.
-A copy a repository must keep different goes in `.github/shared-copy-exceptions` as
-`<key> # <reason>`. `scaffold/README.md` lists the shared and repository-owned files and sections.
-
-A job takes its default from `helpers/job_budget.py`, which is 20 minutes for a job the table does
-not name. A job measured above its default takes one line with its reason in
-`.github/ci-job-budgets`. `.github/mutants-exempts` is optional; without it one survivor fails
-`mutation / mutation`. Before the first release, run the stranger test with `script/stranger_run`
-from [nifeos/agent_workflow](https://github.com/nifeos/agent_workflow), write the assessment that
-`docs/stranger-test.md` describes, and then record the run's date there as
-`Last run: YYYY-MM-DD`. Until then the release gate and the weekly
-`stranger cadence` job fail.
+[scaffold-workspace/](scaffold-workspace/README.md) for a repository of several crates, and fill
+the placeholders. The callers, the shared copies, the job budgets and the stranger test are in
+[docs/caller-scaffold.md](docs/caller-scaffold.md).
 
 ### Applying and checking settings
 

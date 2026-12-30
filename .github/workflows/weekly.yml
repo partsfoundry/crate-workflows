@@ -1,5 +1,5 @@
 # The reusable weekly workflow: drift, MSRV, semver, Miri, the checks that need no pull request
-# (settings drift, crates.io badges, stranger cadence, shared copies), and whether a crate the
+# (settings drift, crates.io badges, shared copies), and whether a crate the
 # README compares with has released since it was read (compared crates). The full mutation run is
 # mutation.yml's.
 
@@ -18,18 +18,13 @@ on:
         type: string
         default: ''
       caller-checks:
-        description: Run the settings-drift and stranger jobs, and let compared-crates file its issue
+        description: Run the settings-drift job, and let compared-crates file its issue
           (off for the template's selftest).
         type: boolean
         default: true
       settings-drift:
         description: Run the settings-drift job, when caller-checks is on. In a repository of several
           crates the drift job reads the repository's settings once, so one call keeps this true.
-        type: boolean
-        default: true
-      stranger-cadence:
-        description: Run the stranger-cadence job, when caller-checks is on. Each publishable crate
-          keeps its own; the job passes over a member that may not be published.
         type: boolean
         default: true
     secrets:
@@ -329,37 +324,6 @@ jobs:
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
 
-  # The release's whole claim is that a stranger can build and prove the crate from its README
-  # alone. The run itself needs a person; this job fails when one is overdue, measured from the
-  # last recorded run in docs/stranger-test.md.
-  stranger:
-    name: stranger cadence
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    timeout-minutes: 5
-    if: ${{ inputs.caller-checks && inputs.stranger-cadence }}
-    steps:
-      - name: clock
-        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .crate-workflows
-          persist-credentials: false
-      - run: |
-          set -e
-          if [ "$(python3 .crate-workflows/helpers/crate_info.py release-target "$MANIFEST" || true)" = no ]; then
-            echo "==> $MANIFEST may not be published, and the repository holds other crates: no stranger-test cadence owed"
-            exit 0
-          fi
-          .crate-workflows/script/stranger-due "$(dirname "$MANIFEST")/docs/stranger-test.md"
-      - name: budget
-        if: always()
-        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
-
   # A README's `## How it differs from` section makes claims about other crates at the versions its
   # docs/compared-crates.toml records (check / standalone holds the two together). This job asks
   # crates.io whether any of them has released since, and keeps one `compared-crates` issue in the
@@ -416,7 +380,7 @@ jobs:
   # the caller's weekly job grants; it needs `issues: write`, which the scaffold grants.
   weekly-issue:
     name: weekly issue
-    needs: [lag, shared-copies, drift, msrv, semver, miri, settings-drift, crates-io-badges, stranger]
+    needs: [lag, shared-copies, drift, msrv, semver, miri, settings-drift, crates-io-badges]
     if: >-
       !cancelled() && inputs.caller-checks && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       && github.ref_name == github.event.repository.default_branch

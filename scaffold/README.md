@@ -48,7 +48,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .githooks/commit-msg | the Co-Authored-By trailer, required of every agent's commit |
 | .githooks/lane-owner | refuses a commit, merge or push in a worktree whose open pull request's first line names another lane owner than `git config lane.owner`; does nothing when that is unset |
 | .githooks/pre-commit, pre-merge-commit, pre-push | each runs `lane-owner` |
-| docs/stranger-test.md | the stranger cadence record; starts at `Last run: none`, which the release gate refuses |
+| docs/stranger-test.md | the stranger test record: the date and the tag or commit tested; starts at `Last run: none`, which a real publish's release gate refuses |
 | docs/compared-crates.toml | not copied: a crate whose README gains a `## How it differs from` section adds it, listing each crate compared at the version read and the date (`helpers/compared_crates.py` states the format). The section links the file as `https://github.com/<org>/<repo>/blob/main/docs/compared-crates.toml`, because a relative link is dead on docs.rs and crates.io; the link is live once the file is on `main`. A README that splits under the prose cap moves the section to a page of its own and names that page at the top of the file, `comparison-section-file = "docs/how-it-differs.md"`; the check then reads the page instead of the README, and a page it cannot find fails naming the page and the key |
 
 `shared-copies.toml` in the template lists the files and page parts a release carries. The
