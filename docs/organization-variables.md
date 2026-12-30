@@ -82,9 +82,9 @@ For `nifeos`:
 
 The legacy values remain in `settings/repository-settings.json` and
 `helpers/crates-io-owners.txt` until a later step removes them. That step waits until every reader
-that runs under a pull request from a fork has a tested answer for an empty variable. The workflow
-behavior from this reader arrives with partsfoundry/crate-workflows#601. The local `--org-variable`
-option, the override report and the token permission arrive with partsfoundry/crate-workflows#602.
+that runs under a pull request from a fork has a tested answer for an empty variable. The local
+`--org-variable` option, the override report and the token permission arrive with
+partsfoundry/crate-workflows#602.
 Each later part removes its own mark.
 
 ## Canary proof
