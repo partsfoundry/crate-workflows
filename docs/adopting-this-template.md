@@ -58,8 +58,12 @@ shadows the organization one silently. The release path is in
 
 ### A dependency that is not on crates.io yet
 
-A release rehearsal of a crate with `publish = false` does not stand in for an unpublished crate of
-`example`; [the known limitations](known-limitations.md) say which organizations it covers.
+A release rehearsal of a crate with `publish = false` stands in for an unpublished dependency when
+its repository belongs to one of the repository's own organizations, named by
+`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`
+([docs/organization-variables.md](organization-variables.md)). Once an organization such as
+`example` sets that variable, it counts; a dependency outside those organizations needs a
+published release first. [The known limitations](known-limitations.md) have the rule.
 
 ### The pin
 

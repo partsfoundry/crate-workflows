@@ -76,10 +76,13 @@
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.
 - A rehearsal of a crate with `publish = false` stands in for an unpublished dependency only when
-  its repository belongs to an organization in the repository's `CRATE_WORKFLOWS_OWN_ORGANIZATIONS`
-  value. The legacy fallback is the settings own-organizations values until the removal step
-  ([docs/organization-variables.md](organization-variables.md)) (`helpers/unpublished_siblings.py`).
-  A crate in a third organization publishes such a dependency first.
+  its repository belongs to one of the repository's own organizations, named by
+  `CRATE_WORKFLOWS_OWN_ORGANIZATIONS`. Once an organization such as `example` sets that variable,
+  it counts. For the organizations the settings file names,
+  `helpers/organization_variables.py` supplies `nifeos,partsfoundry` as the legacy fallback until
+  the removal step ([docs/organization-variables.md](organization-variables.md))
+  (`helpers/unpublished_siblings.py`). A dependency outside those organizations needs a published
+  release first.
 - The repository's Actions allowlist is `patterns_allowed` in the settings file, and each pattern
   needs the `@*` suffix: `taiki-e/install-action` alone matches no reference. Every caller
   workflow using a third-party action then ends in `startup_failure` with empty `referenced_workflows`

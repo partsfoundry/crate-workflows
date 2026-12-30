@@ -10,10 +10,9 @@ to add the shared copies, and runs none of its code. The rules are in
 the release App named by `CRATE_WORKFLOWS_APP_SLUG`. A repository is ours when its owner is one of
 the judging organization's own organizations (`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`), or it is the
 template repository or in `repositories_elsewhere`. The release App slug and own organizations
-come from those variables ([docs/organization-variables.md](organization-variables.md)). The legacy
-`template.repository`, `repositories_elsewhere` and app slug values in
-`settings/repository-settings.json` stay the legacy fallback until the removal step, as
-[docs/organization-variables.md](organization-variables.md) records.
+come from those variables, and the legacy `template.repository`, `repositories_elsewhere` and app
+slug values in `settings/repository-settings.json` stay the fallback until the removal step
+([docs/organization-variables.md](organization-variables.md)).
 
 | the verdict | what the workflow does |
 |---|---|
