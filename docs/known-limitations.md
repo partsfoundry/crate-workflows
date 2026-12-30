@@ -15,9 +15,14 @@
   a crate that may be published is compared against the last published version; a crate that may
   not be published has no baseline, so nothing counts as major. A pre-release is checked as minor
   (`helpers/semver-run.sh`).
-- `weekly / semver` and `weekly / stranger` are reports: a semver break between releases is
-  deliberate waiting, and the stranger run needs a person, so neither fails a release. The release gate refuses only a record that still reads `none`. The
-  per-pull-request semver rule in the labeler is the one that holds a merge.
+- `weekly / semver` is a report: a semver break between releases is deliberate waiting, so it
+  never fails a release. The per-pull-request semver rule in the labeler is the one that holds a
+  merge.
+- The stranger-test release gate compares the public interface through the rustdoc JSON census:
+  each public name with a fingerprint of its declaration. It does not see a change to an auto
+  trait, or to an implementation of a trait of this crate for a type of another crate. It cannot
+  tell apart two local types of one name that both sit behind private modules. The census builds
+  the library target, so the release of a crate with only `src/main.rs` fails.
 - `check / standalone` skips a stranger run report in four checks only. The vocabulary and spelling
   checks skip all of `docs/stranger-test-runs/`. The service-model prose and link checks skip only
   `docs/stranger-test-runs/YYYY-MM-DD.md`, so another file name there is still read. A report with a

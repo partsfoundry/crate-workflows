@@ -48,7 +48,7 @@ command -v shellcheck >/dev/null 2>&1 ||
 shellcheck_version="$(shellcheck --version | awk '/^version:/ {print $2}')"
 [ "$shellcheck_version" = "$pinned_shellcheck" ] ||
 	fail "shellcheck $shellcheck_version is installed but the pin is $pinned_shellcheck; run: sh helpers/install_shellcheck.sh \"\$HOME/.local/bin\" and put that directory first on PATH"
-scripts="script/lint script/record-ruling script/stranger-due script/sync-labels helpers/*.sh scaffold/.githooks/*"
+scripts="script/lint script/record-ruling script/sync-labels helpers/*.sh scaffold/.githooks/*"
 shellcheck --severity=warning $scripts
 for f in $scripts; do
 	case "$(head -1 "$f")" in
@@ -1043,7 +1043,7 @@ def needs(job):
 weekly = yaml.safe_load(open('.github/workflows/weekly.yml'))['jobs']
 weekly_needs = needs(weekly['weekly-issue'])
 assert weekly_needs == ['lag', 'shared-copies', 'drift', 'msrv', 'semver', 'miri',
-                        'settings-drift', 'crates-io-badges', 'stranger'], weekly_needs
+                        'settings-drift', 'crates-io-badges'], weekly_needs
 shared_job = weekly['shared-copies']
 assert 'if' not in shared_job, shared_job.get('if')
 shared_steps = shared_job['steps']

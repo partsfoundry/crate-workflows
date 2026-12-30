@@ -4,10 +4,10 @@
 |---|---|---|
 | `.github/workflows/check.yml` | every pull request | `lag`, `fmt`, `clippy`, `tests`, `tests (32-bit)`, `miri build`, `coverage`, `standalone`, `supply-chain`, `mutation-diff` |
 | `.github/workflows/proofs.yml` | every pull request | `lag`, `kani-plan`, `kani` (one per shard), `kani-verdict` (named `kani`), `falsify-plan`, `falsify` (one per shard), `falsify-verdict` (named `falsify`), `loom-plan` (named `loom plan`), `loom` |
-| `.github/workflows/weekly.yml` | a weekly schedule, no pull request open | `lag`, `shared-copies`, `drift`, `msrv`, `semver`, `miri`, `settings-drift`, `crates-io-badges`, `stranger`, `compared-crates`, `weekly-issue` |
+| `.github/workflows/weekly.yml` | a weekly schedule, no pull request open | `lag`, `shared-copies`, `drift`, `msrv`, `semver`, `miri`, `settings-drift`, `crates-io-badges`, `compared-crates`, `weekly-issue` |
 | `.github/workflows/mutation.yml` | a schedule and a dispatch, no pull request open | `lag`, `mutation-plan`, `mutation` (one per shard), `mutation-verdict` (named `mutation`), `mutation-record`, `mutation-issue` |
 | `.github/workflows/fuzz.yml` | a weekly schedule, no pull request open | `lag`, `fuzz` |
-| `.github/workflows/release.yml` | a dispatch naming a version | `gate`, `tag`, `publish` |
+| `.github/workflows/release.yml` | a dispatch naming a version | `gate`, `stranger`, `tag`, `publish` |
 | `.github/workflows/release-weekly.yml` | this repository only: a weekly schedule and a dispatch; a dispatch naming refold cuts that release's changelog pull request again from main, or opens it when the release has no fold, and may name `fragments-commit` on main for corrected fragments; a release whose fold did not appear dispatches that refold itself once the marker catches up | `release`, `refold` |
 | `.github/workflows/recut.yml` (provisional name) | this repository only: a push to main and a dispatch; re-cuts an armed app pull request that fell behind its base | `recut` |
 | `.github/workflows/selftest-not-selected.yml` (provisional name) | this repository only: the selftest, in place of a call that owns a required context and is not selected | `fmt`, `clippy`, `tests`, `coverage`, `standalone`, `supply-chain`, `mutation-diff`, `kani`, `falsify`, `loom`, `mutation` |
@@ -27,7 +27,7 @@ fixture crates with `publish = false`. `proofs.yml` takes `kani-args`, `kani-sha
 records are not yet regenerated sets `exact-falsification-patches: false` in its own caller's
 `with:` block as a temporary exemption, and deletes that line once its records are regenerated with
 `git diff`.
-`weekly.yml` takes `caller-checks` (settings drift, stranger, the compared-crates issue; off in the selftest). `mutation.yml` takes `mutants-per-shard` (200), `max-parallel` (2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (default false), `seconds-per-target` (default 300) and `total-seconds` (default
+`weekly.yml` takes `caller-checks` (settings drift, the compared-crates issue; off in the selftest). `mutation.yml` takes `mutants-per-shard` (200), `max-parallel` (2), `skip-unchanged` and `stagger` (both on). `fuzz.yml` takes `public-crash-inputs` (default false), `seconds-per-target` (default 300) and `total-seconds` (default
 1,200). `release.yml` takes `version` (required, e.g. `0.1.0`) and `dry-run`
 (default true).
 

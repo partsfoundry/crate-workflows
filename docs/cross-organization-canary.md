@@ -1,7 +1,7 @@
 ## The cross-organization canary
 
 `partsfoundry/crate-workflows-test` is the reference canary. It is a throwaway crate in the same
-organization with `publish = false`, its own stranger-test date, and `canary-adopt.yml` opening each
+organization with `publish = false`, its own stranger-test record, and `canary-adopt.yml` opening each
 release's adoption pull request. This page gives the steps to stand up the same repository for the
 organization `example`. The lane that wrote this page creates no repository; the architect creates
 it and runs the steps.
@@ -12,7 +12,7 @@ Create public `example/crate-workflows-test` outside partsfoundry, holding one c
 reference canary. Copy [sample/](../sample) as the fixture crate, and set the package name to
 `crate_workflows_test` and `publish = false`. Add
 `description = "A throwaway canary crate that adopts the shared crate workflows."` to its
-`[package]` table. Add `docs/stranger-test.md` with a dated `Last run: YYYY-MM-DD` line. Add
+`[package]` table. Add `docs/stranger-test.md` with `Last run: YYYY-MM-DD` and `Tested: <tag or commit>` lines from a stranger run. Add
 `allow-unpublished: true` under `with:` in the copied `ci.yml`.
 
 Add the `description` to the manifest, not a `descriptions` entry to
@@ -74,8 +74,7 @@ entry would outlive a throwaway repository.
 - The push on `main` shows `check` and `proofs` green.
 - `script/check-settings example/crate-workflows-test` prints
   `==> check-settings: example/crate-workflows-test matches the template`.
-- A dispatched `weekly` run shows `lag` pinned at the release, `settings drift` green, and
-  `stranger cadence` green with a dated record.
+- A dispatched `weekly` run shows `lag` pinned at the release and `settings drift` green.
 - A dispatched `release` run with `dry-run: true` is green. The gate dispatches `mutation.yml` when
   that commit has no run, and waits for it.
 - Two rulesets exist, and the six labels exist.
