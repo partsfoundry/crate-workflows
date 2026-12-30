@@ -29,10 +29,12 @@ on:
         default: true
     secrets:
       SETTINGS_TOKEN:
-        description: A fine-grained PAT holding this repository's Administration read-only, for the
-          settings-drift reads, plus Contents read and write and Variables: read (GitHub returns the
-          merge settings only to a caller with push access). The GITHUB_TOKEN cannot hold the first
-          scope; an organization secret named SETTINGS_TOKEN covers every crate repository at once.
+        description: >-
+          A fine-grained PAT holding this repository's Administration read-only, for the
+          settings-drift reads, plus Contents read and write and Variables: read (GitHub returns
+          the merge settings only to a caller with push access). The GITHUB_TOKEN cannot hold the
+          first scope; an organization secret named SETTINGS_TOKEN covers every crate repository
+          at once.
         required: false
 
 # No top-level permissions: every job below names its own, contents: read, except compared-crates and
