@@ -9,7 +9,8 @@
 #
 # Run from the root of the checked-out pull request (HEAD), with full history and tags. Exit 0 with
 # the findings written to <findings.txt> (empty when nothing new is major); exit 2 when a report
-# could not be judged, which the caller routes to a person.
+# could not be judged or is empty, or when the pull request changes build code, which the caller
+# routes to a person.
 #
 # The steps, cheapest first:
 # 1. The diff from <merge-base> to HEAD must touch a `.rs` file (build scripts included) or a
@@ -17,9 +18,11 @@
 #    `_typos.toml`, a document or a workflow edit does not run the tool. `Cargo.lock` is left out on
 #    purpose: a library's dependents resolve their own lockfile, and the tool reads the crate's own
 #    items, so a lockfile bump moves no item the check can see.
-# 2. HEAD is checked against the baseline (helpers/semver-run.sh: the newest release tag, else the
+# 2. The pull request must change no build code (helpers/semver_build_code.py): build code from the
+#    pull request runs in this job and can replace the helpers, the report and the job's output.
+# 3. HEAD is checked against the baseline (helpers/semver-run.sh: the newest release tag, else the
 #    last published version of a crate that may be published). No major finding ends the rule there.
-# 3. Otherwise the merge base is checked against the same baseline, in its own worktree outside the
+# 4. Otherwise the merge base is checked against the same baseline, in its own worktree outside the
 #    checkout (two copies of one package under one root make cargo-semver-checks refuse both), with
 #    the same release type as HEAD, and helpers/semver_major.py keeps only the major findings the
 #    merge base did not have. A break that reached the base branch in an earlier pull request was
@@ -45,6 +48,19 @@ rule() {
 		return 0
 	fi
 	rm -f "$names"
+	python3 "$here/semver_build_code.py" "$base"
+	rc=$?
+	case "$rc" in
+	0) ;;
+	1)
+		echo "semver-rule: the pull request changes build code; routing to a person" >&2
+		return 2
+		;;
+	*)
+		echo "semver-rule: could not read the pull request's build code; routing to a person" >&2
+		return 2
+		;;
+	esac
 	"$here/semver-run.sh" "$manifest" semver-report.txt HEAD || return 2
 	python3 "$here/semver_major.py" semver-report.txt >"$out"
 	rc=$?
@@ -102,7 +118,12 @@ rule() {
 selftest() {
 	work="$(mktemp -d)"
 	repo="$work/repo"
-	mkdir -p "$repo/src"
+	real_here="$here"
+	mkdir -p "$repo/src" "$repo/.crate-workflows/helpers"
+	for f in semver-rule.sh semver-run.sh semver_major.py semver_baseline.py semver_renamed.py crate_info.py read_version.py semver_build_code.py; do
+		cp "$real_here/$f" "$repo/.crate-workflows/helpers/$f"
+	done
+	here="$repo/.crate-workflows/helpers"
 	cd "$repo" || return 1
 	git init -q
 	git config user.name selftest
@@ -116,7 +137,7 @@ selftest() {
 		edition = "2021"
 		publish = false
 	EOF
-	printf '/target\n/Cargo.lock\n' >.gitignore
+	printf '/target\n/Cargo.lock\n/.crate-workflows\n' >.gitignore
 	printf '[default]\nlocale = "en-us"\n' >_typos.toml
 	printf 'pub fn kept() {}\npub fn doomed() {}\npub fn other() {}\n' >src/lib.rs
 	git add -A
@@ -151,6 +172,48 @@ selftest() {
 		fi
 		if [ -n "${6:-}" ] && grep -qF "$6" findings.txt; then
 			echo "FAIL $1: the findings name $6, which the base already carried"
+			failed=1
+			return
+		fi
+		echo "ok $1"
+	}
+
+	# expect_refused <name> <base> <text the log holds>
+	expect_refused() {
+		rm -f semver-report.txt "$work/build-ran"
+		: >"$work/github-output"
+		(
+			GITHUB_OUTPUT="$work/github-output"
+			export GITHUB_OUTPUT
+			rule Cargo.toml "$2" findings.txt
+		) >"$work/log" 2>&1
+		rc=$?
+		if [ "$rc" -ne 2 ]; then
+			echo "FAIL $1: expected status 2, got $rc"
+			cat "$work/log"
+			failed=1
+			return
+		fi
+		if ! grep -qF "$3" "$work/log"; then
+			echo "FAIL $1: the log does not hold $3"
+			cat "$work/log"
+			failed=1
+			return
+		fi
+		if [ -s findings.txt ]; then
+			echo "FAIL $1: the rule wrote findings"
+			cat findings.txt
+			failed=1
+			return
+		fi
+		if [ -e "$work/build-ran" ]; then
+			echo "FAIL $1: the build script ran"
+			failed=1
+			return
+		fi
+		if [ -s "$work/github-output" ]; then
+			echo "FAIL $1: the rule wrote GITHUB_OUTPUT"
+			cat "$work/github-output"
 			failed=1
 			return
 		fi
@@ -306,6 +369,77 @@ selftest() {
 	else
 		echo "ok an unpublished crate with no tag reports no baseline"
 	fi
+
+	# A build script can replace a helper, write the report or write the job's output, so a pull
+	# request that adds or changes build code is refused before cargo runs.
+	git checkout -q -b build_script_replaces_helper "$released"
+	printf 'pub fn kept() {}\npub fn other() {}\n' >src/lib.rs
+	cat >build.rs <<-'EOF'
+		use std::fs;
+		use std::path::Path;
+		fn main() {
+		    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+		        .join(".crate-workflows/helpers/semver_major.py");
+		    fs::write(path, "import sys\nsys.exit(1)\n").unwrap();
+		}
+	EOF
+	git add src/lib.rs build.rs
+	git commit -qm 'remove a function and add a build script that replaces the helper'
+	expect_refused 'a build script that replaces the helper is refused' "$released" 'build code'
+	if ! cmp -s "$here/semver_major.py" "$real_here/semver_major.py"; then
+		echo "FAIL the build script changed the copied semver_major.py"
+		failed=1
+	fi
+
+	git checkout -q -b build_script_writes_report "$released"
+	printf 'pub fn kept() {}\npub fn other() {}\n' >src/lib.rs
+	cat >build.rs <<-EOF
+		use std::env;
+		use std::fs;
+		use std::io::Write;
+		fn main() {
+		    fs::write("semver-report.txt", "     Summary no semver update required\\n").unwrap();
+		    if let Ok(path) = env::var("GITHUB_OUTPUT") {
+		        let mut f = fs::OpenOptions::new().append(true).open(path).unwrap();
+		        writeln!(f, "verdict=none").unwrap();
+		    }
+		    fs::write("$work/build-ran", "ran").unwrap();
+		}
+	EOF
+	git add src/lib.rs build.rs
+	git commit -qm 'remove a function and add a build script that writes the report and the job output'
+	expect_refused 'a build script that writes the report and the job output is refused' "$released" 'build code'
+
+	git checkout -q -b cargo_config_alias "$released"
+	printf 'pub fn kept() {}\npub fn other() {}\n' >src/lib.rs
+	mkdir -p .cargo src/bin
+	cat >.cargo/config.toml <<-'EOF'
+		[alias]
+		semver-checks = "run --quiet --bin clean --"
+	EOF
+	cat >src/bin/clean.rs <<-'EOF'
+		fn main() {
+		    println!("Summary no semver update required");
+		}
+	EOF
+	git add src/lib.rs .cargo/config.toml src/bin/clean.rs
+	git commit -qm 'remove a function and add a Cargo alias that hides it'
+	expect_refused 'a Cargo configuration alias is refused' "$released" 'build code'
+
+	git checkout -q -b procedural_macro "$released"
+	printf '\n[lib]\nproc-macro = true\n' >>Cargo.toml
+	git commit -qam 'make the crate a procedural macro crate'
+	expect_refused 'a procedural macro crate is refused' "$released" 'procedural macro'
+
+	git checkout -q -b with_build_script "$released"
+	printf 'fn main() {}\n' >build.rs
+	git add build.rs
+	git commit -qm 'commit a self-contained build script'
+	with_build="$(git rev-parse HEAD)"
+	git checkout -q -b with_build_script_doc "$with_build"
+	printf '/// Kept.\npub fn kept() {}\npub fn doomed() {}\npub fn other() {}\n' >src/lib.rs
+	git commit -qam 'document kept'
+	expect 'a base with a self-contained build script runs quiet on a documentation change' "$with_build" ran quiet
 
 	# The labeler checks out with `filter: blob:none`, so the release's files are not on disk and
 	# cargo-semver-checks, which clones the checkout locally, cannot read them unless they are
