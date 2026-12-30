@@ -48,7 +48,7 @@ command -v shellcheck >/dev/null 2>&1 ||
 shellcheck_version="$(shellcheck --version | awk '/^version:/ {print $2}')"
 [ "$shellcheck_version" = "$pinned_shellcheck" ] ||
 	fail "shellcheck $shellcheck_version is installed but the pin is $pinned_shellcheck; run: sh helpers/install_shellcheck.sh \"\$HOME/.local/bin\" and put that directory first on PATH"
-scripts="script/lint script/record-ruling script/stranger-due script/stranger-recorded script/sync-labels helpers/*.sh scaffold/.githooks/*"
+scripts="script/lint script/record-ruling script/sync-labels helpers/*.sh scaffold/.githooks/*"
 shellcheck --severity=warning $scripts
 for f in $scripts; do
 	case "$(head -1 "$f")" in
@@ -58,22 +58,15 @@ done
 echo "ok"
 
 echo "==> stranger-recorded gate"
-# The release gate must fail on 'Last run: none' and pass on a dated line.
+# The selftest builds throwaway repositories and covers the record, the ancestry, the README
+# and public interface comparison and the named corrections, with no cargo and no network.
 fixtures="$(mktemp -d)"
 trap 'rm -rf "$fixtures"' EXIT
-printf 'Last run: none\n' >"$fixtures/none.md"
-printf 'Last run: 2026-11-01\n' >"$fixtures/dated.md"
-printf 'prose only\n' >"$fixtures/absent.md"
-script/stranger-recorded "$fixtures/dated.md" >/dev/null || fail "stranger-recorded refused a dated line"
-script/stranger-recorded "$fixtures/scaffold-copy.md" >/dev/null 2>&1 && fail "stranger-recorded passed a missing file"
-for bad in none absent; do
-	if script/stranger-recorded "$fixtures/$bad.md" >/dev/null 2>&1; then
-		fail "stranger-recorded passed $bad"
-	fi
-done
-if script/stranger-recorded scaffold/docs/stranger-test.md >/dev/null 2>&1; then
-	fail "the scaffold's stranger record must start at none, and the gate must refuse it"
-fi
+python3 script/stranger-recorded --selftest
+grep -qx 'Last run: none' scaffold/docs/stranger-test.md ||
+	fail "the scaffold's stranger record must start at none"
+grep -qx 'Tested: none' scaffold/docs/stranger-test.md ||
+	fail "the scaffold's stranger record must start with no tested tag or commit"
 echo "ok"
 
 echo "==> the semver rule's trigger filter"
@@ -1113,7 +1106,7 @@ def needs(job):
 weekly = yaml.safe_load(open('.github/workflows/weekly.yml'))['jobs']
 weekly_needs = needs(weekly['weekly-issue'])
 assert weekly_needs == ['lag', 'shared-copies', 'drift', 'msrv', 'semver', 'miri',
-                        'settings-drift', 'crates-io-badges', 'stranger'], weekly_needs
+                        'settings-drift', 'crates-io-badges'], weekly_needs
 shared_job = weekly['shared-copies']
 assert 'if' not in shared_job, shared_job.get('if')
 shared_steps = shared_job['steps']
