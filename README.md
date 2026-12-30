@@ -221,8 +221,9 @@ A job takes its default from `helpers/job_budget.py`, which is 20 minutes for a 
 not name. A job measured above its default takes one line with its reason in
 `.github/ci-job-budgets`. `.github/mutants-exempts` is optional; without it one survivor fails
 `mutation / mutation`. Before the first release, run the stranger test with `script/stranger_run`
-from [nifeos/agent_workflow](https://github.com/nifeos/agent_workflow), and record its date as
-`Last run: YYYY-MM-DD` in `docs/stranger-test.md`. Until then the release gate and the weekly
+from [nifeos/agent_workflow](https://github.com/nifeos/agent_workflow), write the assessment that
+`docs/stranger-test.md` describes, and then record the run's date there as
+`Last run: YYYY-MM-DD`. Until then the release gate and the weekly
 `stranger cadence` job fail.
 
 ### Applying and checking settings

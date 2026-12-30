@@ -86,9 +86,10 @@ done
 echo "ok"
 
 echo "==> the trusted apps and the judging owner come from the workflow and the setting"
-# The arm workflow names no app login: it reads helpers/organization.py app-logins from the setting,
-# and the labeler passes the running repository's owner. A literal login here would silently arm
-# nothing in a repository in another organization.
+# The arm workflow names no app login: it reads helpers/organization.py app-logins, which answers
+# from the organization variable or the legacy setting, and the labeler passes the running
+# repository's owner. A literal login here would silently arm nothing in a repository in another
+# organization.
 py="$(command -v python3)"
 "$py" - <<'PY' || fail "a workflow names an app login from the setting instead of reading it"
 import json
@@ -290,6 +291,53 @@ PY
 fi
 echo "ok"
 
+echo "==> the remaining workflows pass the organization variables to the helper steps"
+if ! "$py" -c 'import yaml' 2>/dev/null; then
+	echo "skipped: $py has no PyYAML, so the remaining workflows' organization variables are not checked"
+else
+	"$py" - <<'PY' || fail "the remaining workflows do not pass the organization variables to the helper steps"
+import yaml
+
+part_c = ('.github/workflows/arm.yml', '.github/workflows/release-weekly.yml',
+          '.github/workflows/recut.yml', '.github/workflows/selftest.yml',
+          '.github/workflows/canary-adopt.yml', '.github/workflows/kani-bump.yml')
+for path in part_c:
+    text = open(path).read()
+    assert 'CRATE_WORKFLOWS_OWN_REPOSITORIES' not in text, \
+        f'{path} names CRATE_WORKFLOWS_OWN_REPOSITORIES'
+
+arm_path = '.github/workflows/arm.yml'
+arm_text = open(arm_path).read()
+for name in ('HEAD_IS_FORK', 'HEAD_FROM_FORK'):
+    assert name not in arm_text, f'{arm_path} names {name}'
+arm_jobs = yaml.safe_load(arm_text)['jobs']
+for job, variables in (
+        ('judge', ('CRATE_WORKFLOWS_APP_SLUG', 'CRATE_WORKFLOWS_CRATES_IO_OWNERS')),
+        ('disarm-after-failure', ('CRATE_WORKFLOWS_APP_SLUG',))):
+    env = arm_jobs[job].get('env') or {}
+    for name in variables:
+        value = '${{ vars.' + name + ' }}'
+        assert env.get(name) == value, f'{arm_path} job {job} does not set {name} to {value}'
+
+for path in ('.github/workflows/release-weekly.yml', '.github/workflows/recut.yml',
+             '.github/workflows/selftest.yml'):
+    jobs = yaml.safe_load(open(path))['jobs']
+    for job, body in jobs.items():
+        for step in body.get('steps', []):
+            run = step.get('run', '')
+            if 'changelog-pull-request.sh' not in run and 'recut_pull_requests.py' not in run:
+                continue
+            env = step.get('env') or {}
+            assert env.get('CRATE_WORKFLOWS_APP_SLUG') == '${{ vars.CRATE_WORKFLOWS_APP_SLUG }}', \
+                f'{path} job {job} step {step.get("name", "")!r} does not pass CRATE_WORKFLOWS_APP_SLUG'
+
+for path in ('.github/workflows/canary-adopt.yml', '.github/workflows/kani-bump.yml'):
+    assert 'nife-smelter[bot]' not in open(path).read(), \
+        f'{path} still names nife-smelter[bot]'
+PY
+fi
+echo "ok"
+
 echo "==> the labeler's write grant and the pull request's code are in separate jobs"
 "$py" - <<'PY' || fail "label.yml or label-comment.sh: the labeler's write grant is not kept apart from the pull request"
 import os
@@ -332,6 +380,16 @@ assert len(adds) == 1, f'{len(adds)} steps of label add the label'
 assert label['steps'][adds[0]].get('if') == hold, 'the if of the step that adds the label is wrong'
 [rule] = [s for s in dependency['steps'] if s.get('id') == 'rule']
 assert rule.get('env', {}).get('RUSTUP_TOOLCHAIN') == 'stable', 'rule 1 does not set RUSTUP_TOOLCHAIN to stable'
+[semver_rule] = [s for s in semver['steps'] if s.get('id') == 'rule']
+assert semver_rule.get('env', {}).get('RUSTUP_TOOLCHAIN') == 'stable', 'rule 2 does not set RUSTUP_TOOLCHAIN to stable'
+run_lines = [line for line in semver_rule.get('run', '').splitlines()
+             if not line.lstrip().startswith('#')]
+build_at = next((i for i, line in enumerate(run_lines) if 'semver_build_code.py' in line), None)
+rustup_at = next((i for i, line in enumerate(run_lines) if 'rustup ' in line), None)
+cargo_at = next((i for i, line in enumerate(run_lines) if 'cargo ' in line), None)
+assert build_at is not None, 'rule 2 does not name semver_build_code.py'
+assert rustup_at is not None and build_at < rustup_at, 'rule 2 names semver_build_code.py after its first rustup command'
+assert cargo_at is not None and build_at < cargo_at, 'rule 2 names semver_build_code.py after its first cargo command'
 for target in re.findall(r'>+\s*(?!&)"?([^\s"\'|;&)<>]*)', rule['run']):
     assert re.match(r'\$RUNNER_TEMP/|\$GITHUB_OUTPUT$', target), f'rule 1 writes {target}, outside $RUNNER_TEMP'
 releases = [s for s in label['steps'] if 'label-release.sh' in s.get('run', '')]
@@ -415,7 +473,7 @@ echo "==> python selftests"
 # gap in this list rather than an invisible gap in a grep.
 for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names error_names british_spelling stranger_reports service_model contract_names question_shape ordinals organization organization_variables standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
 	base_token_head_check clippy_record issue_forms native_priority memory_fence organization_rename workflow_checkout_retry workflow_parses observed_failing counted_claims stdlib_imports cache_save_scope \
-	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions agent_review kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies own_dependency_owners existing_tag newest_tag semver_baseline semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage settings_labels repository_settings scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on selftest_jobs shared_copies; do
+	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions agent_review kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies own_dependency_owners existing_tag newest_tag semver_baseline semver_build_code semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage settings_labels repository_settings scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on selftest_jobs shared_copies; do
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest

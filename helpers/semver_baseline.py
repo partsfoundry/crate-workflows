@@ -9,7 +9,7 @@ among the tags named `<prefix><major>.<minor>.<patch>`, with or without a pre-re
 (`v0.1.0-pre.2`), that are ancestors of REV (default HEAD), leave out a tag that points at REV
 itself, and take the highest by semver precedence. Exit 1 and print nothing when no tag qualifies;
 the caller then falls back to the last published version, which is what `cargo semver-checks` picks
-by default.
+by default, or to no baseline for a crate that may not be published.
 
 A pre-release tag is a baseline because a crate held from crates.io carries only pre-release tags,
 and the semver rule exists to hold a break against them. Precedence follows the semver

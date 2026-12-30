@@ -37,7 +37,7 @@ jobs:
       contents: read
     steps:
       # A push or pull request made with github.token triggers no workflows, so the proposed pull
-      # request would never run its selftest. The nife-smelter app's token does. There is no
+      # request would never run its selftest. The release App's token does. There is no
       # fallback to github.token: a missing secret is a red job that names what to create.
       - name: the app credentials exist
         run: |
@@ -55,7 +55,7 @@ jobs:
         env:
           APP_ID: ${{ secrets.SMELTER_APP_ID }}
           APP_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
-      - name: mint a nife-smelter installation token
+      - name: mint a release App installation token
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
@@ -78,6 +78,7 @@ jobs:
         if: steps.plan.outputs.bump == 'true'
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
           CURRENT: ${{ steps.plan.outputs.current }}
           NEWEST: ${{ steps.plan.outputs.newest }}
         run: |
@@ -90,8 +91,8 @@ jobs:
             "Release notes: https://github.com/model-checking/kani/releases/tag/kani-$NEWEST" \
             "" \
             "\`selftest (proofs) / kani\` and \`/ falsify\` are the verification. Merge when green; hold it only if a proof or falsification result changed. Crate repositories get this Kani when they next bump their pin of this template.")"
-          git config user.name 'nife-smelter[bot]'
-          git config user.email 'nife-smelter[bot]@users.noreply.github.com'
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
           git switch -C "$branch"
           printf '%s\n' "$NEWEST" > .kani-version
           git add .kani-version
