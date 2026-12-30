@@ -94,7 +94,8 @@ expansion; either change keeps its selftest green.
 
 The README's badge row is held by `helpers/readme_badges.py` in `check / standalone`, where a finding
 fails, and by `weekly / crates.io badges`
-for the crates.io and docs.rs pair. `check` also asks crates.io whether the crate is published, so
+for the crates.io and docs.rs pair. The row may link the repository the crate's `Cargo.toml` names
+as well as the repository running the check. `check` also asks crates.io whether the crate is published, so
 the pair is required once it is and refused before it; trouble reaching crates.io prints a notice and
 skips that one judgment. A change to the row changes `scaffold/README-crate.md`,
 `sample/README.md` and the helper's header together.
