@@ -49,9 +49,10 @@ the same way, with the existing per-caller body and title. Each new issue has it
 field set to Medium, and its text carries no Priority level. A refused caller whose repository
 already has an open issue with this check's marker, opened by an owner, member or collaborator, is
 handled as if `--own-issue` named it. A caller whose own issue cannot be read or filed stays on
-the checklist, and the run exits 1. A full census (one with no `--repo`) that refuses no caller
-closes the checklist issue; a run narrowed with `--repo` changes or removes only the named
-callers' lines and leaves the other lines. A rerun whose lines differ rewrites the checklist
+the checklist, and the run exits 1. A full census (one with no `--repo` and no `--org`) that
+refuses no caller closes the checklist issue; a run narrowed with `--repo` or `--org` changes or
+removes only the lines of the callers it censused and leaves the others, and it never closes the
+issue for the others. A rerun whose lines differ rewrites the checklist
 issue and adds a comment; a rerun whose lines are unchanged but whose title or body differs
 refreshes it without a comment; an unchanged issue is left as it is. A caller the census cannot
 judge files or closes nothing at all.
@@ -960,7 +961,7 @@ def census(args, api, fetch, today, out=None, err=None):
                 own.discard(repo.lower())
                 continue
             refused.append((repo, number, 'own', False))
-        complete = not args.repo
+        complete = not args.repo and not args.org
         checklist_number = None
         if results:
             try:
@@ -1810,6 +1811,45 @@ def selftest():
                  and 'This census refuses no caller; closing.'
                  in merge_api.comments.get('partsfoundry/template', []),
                  f'the merge checklist must close once every caller passes, got {merged[0]}')
+
+        # 8b2. A run narrowed with --org keeps the other organizations' checklist lines.
+        reset(api)
+        write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn second_boot() {}\n')
+        write_fixture('nifeos/elsewhere', 'src/lib.rs', 'pub fn second_boot() {}\n')
+        org_api = FakeApi()
+        org_api.repos = api.repos
+        org_api.workflows = api.workflows
+        org_api.orgs = {
+            'partsfoundry': [
+                {'full_name': 'partsfoundry/caller', 'default_branch': 'main',
+                 'private': False, 'archived': False}],
+            'nifeos': [
+                {'full_name': 'nifeos/elsewhere', 'default_branch': 'main',
+                 'private': False, 'archived': False}],
+        }
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue'],
+                                   org_api, fetch, root)
+        want(code == 0, f'a full --org census setup must exit 0, got {code}: {errored}')
+        checklist = org_api.issues.get('partsfoundry/template', [])
+        want(len(checklist) == 1, f'one full checklist must be opened, got {checklist}')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue',
+                                    '--org', 'nifeos'], org_api, fetch, root)
+        want(code == 0, f'a --org nifeos census must exit 0, got {code}: {errored}')
+        lines = scope_bullets(checklist[0]['body'])
+        want(any(line.startswith('- [ ] `partsfoundry/caller`: ') for line in lines),
+             f'a --org narrowed run must keep the partsfoundry/caller line, got {lines}')
+        want(checklist[0]['state'] == 'open',
+             f'a --org narrowed run must leave the checklist open, got {checklist[0]}')
+        write_fixture('nifeos/elsewhere', 'src/lib.rs', 'pub fn start() {}\n')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue',
+                                    '--org', 'nifeos'], org_api, fetch, root)
+        want(code == 0, f'a passing --org nifeos census must exit 0, got {code}: {errored}')
+        lines = scope_bullets(checklist[0]['body'])
+        want(any(line.startswith('- [ ] `partsfoundry/caller`: ') for line in lines),
+             f'a passing --org run must keep the partsfoundry/caller line, got {lines}')
+        want(checklist[0]['state'] == 'open',
+             f'a passing --org run must leave the checklist open, got {checklist[0]}')
+        write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn start() {}\n')
 
         # 8c. The design-or-decision exception: --own-issue files the caller's own triaged issue.
         write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn second_boot() {}\n')
