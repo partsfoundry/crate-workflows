@@ -25,12 +25,16 @@ blank line, then the summary. Markdown joins the lines into one row.
 **What it reads.** The README at the crate root; the crate's `Cargo.toml` (`name`, `license`,
 `rust-version`); and the workflows under `--workflows-dir`, to find which file calls the shared
 `check.yml` and which calls `proofs.yml`. The repository is `--repository`, else
-`$GITHUB_REPOSITORY`, else the `repository` URL in `Cargo.toml`.
+`$GITHUB_REPOSITORY`, else the `repository` URL in `Cargo.toml`. The badge row may link either
+that repository or the repository in the manifest's `package.repository`, so a repository that
+declares its new home before a transfer passes before and after it; a row that links any other
+repository is a finding.
 
 **What it reports.** No row directly under the title; a badge that is not in the table (images
 come only from the repository's own Actions badges and img.shields.io, so no tracking service);
-a badge whose image or link is not the exact form above for this repository, which catches a link
-to another repository and a minimum-Rust-version badge that disagrees with `rust-version`; a
+a badge whose image or link is not the exact form above for one of the crate's repositories (the
+workflow's or the manifest's), which catches a link to another repository and a
+minimum-Rust-version badge that disagrees with `rust-version`; a
 required badge that is missing; one listed twice or out of order; a badge line elsewhere in the
 README; and the two crates.io badges alone without each other.
 
@@ -74,6 +78,8 @@ FENCE = re.compile(r'\s*(`{3,}|~{3,})')
 PUBLISHED = ('crates.io', 'docs.rs')
 ORDER = PUBLISHED + ('check', 'proofs', 'license', 'minimum Rust version')
 ALLOWED_IMAGE = re.compile(r'^https://(img\.shields\.io/|github\.com/[^/]+/[^/]+/actions/workflows/)')
+# The owner and repository of a GitHub URL (name provisional).
+GITHUB_URL = re.compile(r'^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$')
 
 
 class Unreadable(Exception):
@@ -100,20 +106,37 @@ def callers(workflows_dir, reusable):
                   if p.is_file() and call.search(p.read_text(encoding='utf-8', errors='replace')))
 
 
-def expected(repository, name, license_, rust_version, check_files, proofs_files, manifest_path='Cargo.toml'):
-    """{alt: [(image, link)]}: every form this repository's row may take for each badge."""
-    site = f'https://github.com/{repository}'
+def manifest_repository(manifest):
+    """`owner/name` from the manifest's `repository` URL, or None (name provisional)."""
+    value = manifest.get('repository')
+    if not isinstance(value, str):
+        return None
+    match = GITHUB_URL.match(value)
+    return f'{match.group(1)}/{match.group(2)}' if match else None
+
+
+def expected(repositories, name, license_, rust_version, check_files, proofs_files, manifest_path='Cargo.toml'):
+    """{alt: [(image, link)]}: every form this crate's row may take for each badge."""
+    if isinstance(repositories, str):
+        repositories = [repositories]
     out = {
         'crates.io': [(f'https://img.shields.io/crates/v/{name}.svg', f'https://crates.io/crates/{name}')],
         'docs.rs': [(f'https://img.shields.io/docsrs/{name}', f'https://docs.rs/{name}')],
-        'license': [(f'https://img.shields.io/badge/license-{shields(license_ or "")}-blue.svg',
-                     f'{site}#license')],
-        'minimum Rust version': [(f'https://img.shields.io/badge/rust-{shields(rust_version or "")}%2B-blue.svg',
-                                  f'{site}/blob/main/{manifest_path}')],
+        'license': [],
+        'minimum Rust version': [],
+        'check': [],
+        'proofs': [],
     }
-    for alt, files in (('check', check_files), ('proofs', proofs_files)):
-        out[alt] = [(f'{site}/actions/workflows/{f}/badge.svg?branch=main',
-                     f'{site}/actions/workflows/{f}?query=branch%3Amain') for f in files]
+    for repository in repositories:
+        site = f'https://github.com/{repository}'
+        out['license'].append((f'https://img.shields.io/badge/license-{shields(license_ or "")}-blue.svg',
+                               f'{site}#license'))
+        out['minimum Rust version'].append(
+            (f'https://img.shields.io/badge/rust-{shields(rust_version or "")}%2B-blue.svg',
+             f'{site}/blob/main/{manifest_path}'))
+        for alt, files in (('check', check_files), ('proofs', proofs_files)):
+            out[alt] += [(f'{site}/actions/workflows/{f}/badge.svg?branch=main',
+                          f'{site}/actions/workflows/{f}?query=branch%3Amain') for f in files]
     return out
 
 
@@ -171,7 +194,13 @@ def findings(text, manifest, repository, check_files, proofs_files, published='u
             out.append((title + 1, 'the crate is on crates.io: add the crates.io and docs.rs badges '
                                    '(readme_badges.py --add-published)'))
         return sorted(out)
-    forms = expected(repository or '', name or '', license_, rust_version, check_files, proofs_files, manifest_path)
+    repositories = [repository] if repository else []
+    from_manifest = manifest_repository(manifest)
+    if from_manifest and from_manifest not in repositories:
+        repositories.append(from_manifest)
+    if not repositories:
+        repositories = [repository or '']
+    forms = expected(repositories, name or '', license_, rust_version, check_files, proofs_files, manifest_path)
     seen, last = {}, -1
     for line, alt, image, link in row:
         if published_only and alt not in PUBLISHED:
@@ -193,15 +222,21 @@ def findings(text, manifest, repository, check_files, proofs_files, published='u
         if not forms[alt]:
             continue
         want_image, want_link = forms[alt][0]
+        images = [i for i, _ in forms[alt]]
+        links = [k for _, k in forms[alt]]
         if (image, link) in forms[alt]:
+            continue
+        if image in images and link in links:
+            out.append((line, f'the `{alt}` badge\'s image and link do not match; write '
+                              f'{want_image} and {want_link}'))
             continue
         if alt == 'minimum Rust version' and image != want_image:
             shown = re.search(r'/rust-(.*?)%2B-', image)
             out.append((line, f'the minimum Rust version badge says {shown.group(1) if shown else image!r} '
                               f'but Cargo.toml\'s rust-version is {rust_version!r}: write {want_image}'))
-        elif image not in [i for i, _ in forms[alt]]:
+        elif image not in images:
             out.append((line, f'the `{alt}` badge\'s image is {image}; write {want_image}'))
-        if link not in [k for _, k in forms[alt]]:
+        if link not in links:
             out.append((line, f'the `{alt}` badge links {link}; write {want_link}'))
     if not published_only:
         for alt in ORDER[len(PUBLISHED):]:
@@ -374,6 +409,30 @@ def selftest():
     expect('another repository\'s image', GOOD.replace(f'{SITE}/actions/workflows/proofs.yml/badge',
                                                        'https://github.com/other/repo/actions/workflows/proofs.yml/badge'),
            ['the `proofs` badge\'s image is https://github.com/other/repo/'])
+    new_site = 'https://github.com/new/example'
+    other_site = 'https://github.com/other/example'
+    new_good = GOOD.replace(SITE, new_site)
+    expect('the manifest repository in the badge row', new_good, [],
+           manifest={**MANIFEST, 'repository': new_site})
+    got = [m for _, m in findings(new_good, MANIFEST, REPO, ['ci.yml'], ['proofs.yml'])]
+    if not got or not all(new_site in m for m in got):
+        failed.append(f'the manifest is needed for the new repository: {got}')
+    got = [m for _, m in findings(GOOD.replace(SITE, other_site),
+                                  {**MANIFEST, 'repository': new_site},
+                                  REPO, ['ci.yml'], ['proofs.yml'])]
+    if not got or not all(other_site in m for m in got):
+        failed.append(f'a third repository is not refused: {got}')
+    malformed = {**MANIFEST, 'repository': 'https://example.com/new/example'}
+    got = [m for _, m in findings(new_good, malformed, REPO, ['ci.yml'], ['proofs.yml'])]
+    if not got or not all(new_site in m for m in got):
+        failed.append(f'a malformed manifest repository is not ignored: {got}')
+    mixed = GOOD.replace(f']({SITE}/actions/workflows/ci.yml?query=branch%3Amain)',
+                         f']({new_site}/actions/workflows/ci.yml?query=branch%3Amain)')
+    expect('a badge whose image and link name different repositories', mixed,
+           ["the `check` badge's image and link do not match; write "
+            f'{SITE}/actions/workflows/ci.yml/badge.svg?branch=main and '
+            f'{SITE}/actions/workflows/ci.yml?query=branch%3Amain'],
+           manifest={**MANIFEST, 'repository': new_site})
     expect('a stale minimum Rust version', GOOD.replace('rust-1.88%2B', 'rust-1.85%2B'),
            ["says '1.85' but Cargo.toml's rust-version is '1.88'"])
     expect('a missing badge', GOOD.replace(ROW.split('\n')[1] + '\n', ''), ['the row has no `proofs` badge'])
@@ -449,6 +508,15 @@ def selftest():
         run(base + ['--add-published'])
         if run(base + ['--published', 'yes']) != 0:
             failed.append('--add-published does not satisfy --published yes')
+        moved = Path(scratch, 'moved')
+        moved.mkdir()
+        (moved / 'Cargo.toml').write_text('[package]\nname = "example"\nlicense = "MIT OR Apache-2.0"\n'
+                                           'rust-version = "1.88"\n'
+                                           'repository = "https://github.com/new/example"\n')
+        (moved / 'README.md').write_text(GOOD.replace(SITE, 'https://github.com/new/example'))
+        moved_base = ['--crate-dir', str(moved), '--workflows-dir', str(flows), '--repository', REPO]
+        if run(moved_base) != 0:
+            failed.append(f'a crate whose manifest names its new repository fails: {out.getvalue()!r}')
         (flows / 'ci.yml').unlink()
         if run(base) != 1:
             failed.append('a repository without a caller of check.yml passes')

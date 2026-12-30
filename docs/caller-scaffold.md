@@ -16,7 +16,7 @@ workspace, `settings_members.py` expands the checks to `check-<crate> / ...` and
 adopter in another organization edits three files after copying. `CODEOWNERS` names its own
 `@<org>/<team>`, `deny.toml` sets `github = ["<org>"]`, and it creates `README.md` from
 [scaffold/README-crate.md](../scaffold/README-crate.md) with its organization in place of
-`partsfoundry`. The badge gate refuses a badge that points at another repository.
+`partsfoundry`. The badge gate accepts a badge that points at the repository running the check or at the repository the crate's `Cargo.toml` names, and refuses any other.
 
 The release carries the shared copies that `shared-copies.toml` lists: the whole files, the part
 of `docs/stranger-test.md` before `Last run:`, and the listed `CONTRIBUTING.md` sections. The

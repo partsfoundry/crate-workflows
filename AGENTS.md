@@ -14,7 +14,9 @@ from nife's own CI.
   provisional. Say so beside anything you mint.
 - A crate repository that calls these workflows must never carry nife's vocabulary: no roadmap
   citations, no `design/` paths, and no `Name:` provenance block beyond a crate's own record, which
-  is the one nife form a crate carries (see "Comments and names").
+  is the one nife form a crate carries (see "Comments and names"). The login of the owner of the
+  crate's own repository (from its `Cargo.toml` `repository` URL or `GITHUB_REPOSITORY`) is not
+  nife's vocabulary.
   `sample/` is the template's own fixture and may name nife; `scaffold/`
   is copied into every crate repository and may not (`helpers/scaffold_alone.sh` refuses it, and
   `script/lint` runs the typos gate over `scaffold/`).
@@ -92,7 +94,8 @@ expansion; either change keeps its selftest green.
 
 The README's badge row is held by `helpers/readme_badges.py` in `check / standalone`, where a finding
 fails, and by `weekly / crates.io badges`
-for the crates.io and docs.rs pair. `check` also asks crates.io whether the crate is published, so
+for the crates.io and docs.rs pair. The row may link the repository the crate's `Cargo.toml` names
+as well as the repository running the check. `check` also asks crates.io whether the crate is published, so
 the pair is required once it is and refused before it; trouble reaching crates.io prints a notice and
 skips that one judgment. A change to the row changes `scaffold/README-crate.md`,
 `sample/README.md` and the helper's header together.
