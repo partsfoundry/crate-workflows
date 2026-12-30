@@ -15,9 +15,16 @@
   a crate that may be published is compared against the last published version; a crate that may
   not be published has no baseline, so nothing counts as major. A pre-release is checked as minor
   (`helpers/semver-run.sh`).
-- `weekly / semver` and `weekly / stranger` are reports: a semver break between releases is
-  deliberate waiting, and the stranger run needs a person, so neither fails a release. The release gate refuses only a record that still reads `none`. The
-  per-pull-request semver rule in the labeler is the one that holds a merge.
+- `weekly / semver` is a report: a semver break between releases is deliberate waiting, so it
+  never fails a release. The per-pull-request semver rule in the labeler is the one that holds a
+  merge.
+- The stranger-test release gate compares the public interface through the rustdoc JSON census:
+  each public name with a fingerprint of its declaration. It does not see a change to an auto
+  trait, or to an implementation of a trait of this crate for a type of another crate. It cannot
+  tell apart two local types of one name that both sit behind private modules. An item whose value
+  comes from `env!("CARGO_PKG_VERSION")` changes its fingerprint with the version, and a constant
+  computed by a private `const fn` does not show a change to that function's result. The census
+  builds the library target, so the release of a crate with only `src/main.rs` fails.
 - The semver rule reads build code from tracked manifests and `.cargo` configuration files.
   `.cargo/mutants.toml` is not read as Cargo configuration. A file that unchanged build code reads
   or includes from elsewhere is not detected. Unchanged build code, and an unchanged configuration
@@ -52,6 +59,14 @@
   a public repository with the weekly job's `github.token` fallback (contents: read) was measured.
   When a read is refused, the run prints the notice and skips the comparison for that workflow's
   required checks.
+- `script/settings-list` (provisional name) needs `gh` and a token that reads every named
+  repository. Member names come from the directory names in the root `Cargo.toml`, while the weekly
+  job uses package names, so a repository where they differ is put apart. The required checks of a
+  missing or disabled ruleset are read from the release's settings file with this checkout's
+  helpers. Only the newest 100 completed runs on the default branch are searched. Workspace members
+  that are a glob need `--members`. A repository put apart needs a person or a later list. The
+  consumer's tools own the one issue. The apply command and the release-notes section are later
+  parts.
 - Publishing for real needs the trusted publisher configured on crates.io for the crate and
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.

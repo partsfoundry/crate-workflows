@@ -1,0 +1,2 @@
+profile = "not-rust"
+description = "Shared CI for Rust crate repositories: reusable check, proofs, weekly, mutation, fuzz and release workflows, caller scaffolds, and settings apply/check; the reference host is partsfoundry, and its canary is partsfoundry/crate-workflows-test"

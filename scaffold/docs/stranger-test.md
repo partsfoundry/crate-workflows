@@ -1,8 +1,19 @@
-# The stranger cadence
+# The stranger test
 
 The release's whole claim is that a stranger, given this repository and nothing else, can build
-the crate and run its proofs from the README alone. A stranger run checks that claim, and the
-weekly `stranger cadence` job fails when the last run is past 28 days.
+the crate and run its proofs from the README alone. A stranger run checks that claim. The run
+belongs to a release: run it on the pre-release tag, during the soak. The record at the end of this
+page names the date of the run and the tag or commit that it tested. A real publish's release gate
+refuses when the record has no run, when the tested commit is no ancestor of the release, or when
+the README or the public interface changed since that commit. It allows a change that answers a
+finding of the run when the record names the change and its finding on a
+`Correction: <path> answers <finding>` line. `<path>` is the repository-relative path of the
+changed file. `<finding>` is `finding <number> of YYYY-MM-DD`, with the date of the report, or an
+issue such as `owner/repository#<number>`. A `Correction:` line covers its file until a release
+ships it. When a release tag (`v<version>` or `<crate>-v<version>`, without a pre-release suffix)
+before the release commit has a record that holds the line, the line covers the file only as that
+release shipped it. And a later change needs a new line or a new run. A release whose README and
+public interface equal those of the last tested version needs no new run.
 
 ## The two steps
 
@@ -71,8 +82,10 @@ checks at the same commit by its URL, or says it found no such run.
 
 Commit the stranger's report unchanged as `docs/stranger-test-runs/YYYY-MM-DD.md`. Record the
 assessment in the pull request that records the run, or after the `Result of that run:` paragraph
-of this page. Set the date in the line at the end of this page to the run's date after the second
-step, and add a paragraph after that line that begins `Result of that run:`, states the outcome in
+of this page. After the second step, set the date in the line at the end of this page to the run's
+date, put the tag or commit tested on the `Tested:` line, and write each correction of a finding
+on a `Correction:` line. When you record a new run, remove the `Correction:` lines of the earlier
+run. Add a paragraph after the date line that begins `Result of that run:`, states the outcome in
 a sentence and links the report. File each `missed` or `went wrong` point that the report does not
 hold as a finding.
 
@@ -85,6 +98,8 @@ fix, or until the default branch does when the crate has no release. Set the dat
 for the fix. Link each public issue from that paragraph. The report sits in
 its own folder because the prose gates read `docs/*.md` only, and the vocabulary, spelling,
 service-model and link checks of `check / standalone` skip a report of that name there; a report
-kept unchanged is not written to pass them.
+kept unchanged is not written to pass them. A record without a tag or commit counts as no run at
+the next release.
 
 Last run: none
+Tested: none

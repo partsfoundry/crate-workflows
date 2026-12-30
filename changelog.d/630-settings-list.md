@@ -1,0 +1,1 @@
+- `script/settings-list` (provisional name) lists each repository's settings differences at the release it pins and puts apart what must not be applied yet.
