@@ -260,7 +260,13 @@ dispatch = on['workflow_dispatch']['inputs']['pull-request']
 assert dispatch.get('type') == 'number', dispatch
 assert dispatch.get('required') is True, dispatch
 three = {'contents': 'read', 'pull-requests': 'read', 'statuses': 'write'}
-assert caller.get('permissions') == three, caller.get('permissions')
+caller_grant = caller.get('permissions') or {}
+if caller_grant != three:
+    wrong = [f'{name}: {level}' for name, level in sorted(three.items())
+             if caller_grant.get(name) != level]
+    wrong += [f'{name}: {level}' for name, level in sorted(caller_grant.items())
+              if name not in three]
+    raise AssertionError('the caller grants ' + ', '.join(wrong) + f', not exactly {three}')
 caller_jobs = caller['jobs']
 assert list(caller_jobs) == ['agent-review'], list(caller_jobs)
 caller_job = caller_jobs['agent-review']
