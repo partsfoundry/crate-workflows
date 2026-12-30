@@ -41,11 +41,12 @@ LEVEL = {'none': 0, 'read': 1, 'write': 2}
 # The workflows a caller must grant enough for. A new permission a job in one of them names needs no
 # change here or anywhere else: the requirement is read from the workflow itself.
 CHECKED = ('release.yml', 'weekly.yml', 'mutation.yml', 'hold.yml', 'label.yml',
-           'stale-pull-requests.yml')
+           'stale-pull-requests.yml', 'agent-review.yml')
 
 # {workflow: {permission: level}}: what the jobs that name no permission need from the caller's
 # grant (helpers/workflow_shape.py, INHERITS_CALLER, lists those jobs).
 INHERITED = {
+    'agent-review.yml': {'contents': 'read', 'pull-requests': 'read', 'statuses': 'write'},
     'hold.yml': {'actions': 'write'},
     'label.yml': {'actions': 'write', 'pull-requests': 'write'},
     'mutation.yml': {'issues': 'write'},
@@ -329,6 +330,27 @@ def selftest():
         expect('a label caller that omits pull-requests: write fails', len(got), 1)
         expect('the label finding names the job and the permission',
                bool(got) and "the 'label' job grants pull-requests: nothing" in got[0], True)
+
+        # The agent review job posts the `agent review` commit status with the caller's inherited
+        # token.
+        review_uses = ('partsfoundry/crate-workflows/.github/workflows/agent-review.yml@'
+                       + '0' * 40)
+        review_good = ('name: agent review\non:\n  pull_request:\npermissions:\n  contents: read\n'
+                       '  pull-requests: read\n  statuses: write\njobs:\n  agent-review:\n'
+                       '    uses: ' + review_uses + '\n')
+        review_bad = review_good.replace('  statuses: write\n', '')
+        review_callers = root / 'review-callers'
+        review_callers.mkdir()
+        write(review_callers, 'good.yml', review_good)
+        write(review_callers, 'bad.yml', review_bad)
+        write(wf, 'agent-review.yml', 'on:\n  workflow_call:\njobs:\n  report:\n    runs-on: x\n')
+        review_found = check((str(review_callers),), wf)
+        expect('an agent-review caller that grants statuses: write passes',
+               [f for f in review_found if 'good.yml' in f], [])
+        got = [f for f in review_found if 'bad.yml' in f]
+        expect('an agent-review caller that omits statuses: write fails', len(got), 1)
+        expect('the agent-review finding names the job and the permission',
+               bool(got) and "the 'agent-review' job grants statuses: nothing" in got[0], True)
 
         # The stale sweep labels and comments with the caller's inherited token.
         stale_uses = 'partsfoundry/crate-workflows/.github/workflows/stale-pull-requests.yml@' + '0' * 40

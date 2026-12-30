@@ -27,7 +27,8 @@ from pathlib import Path
 
 # Which files are reusable at all, and which must open with the lag job.
 LAG_FIRST = ('check.yml', 'proofs.yml', 'weekly.yml', 'fuzz.yml', 'mutation.yml')
-REUSABLE = LAG_FIRST + ('release.yml', 'label.yml', 'hold.yml', 'ruled.yml', 'arm.yml', 'stale-pull-requests.yml')
+REUSABLE = LAG_FIRST + ('release.yml', 'label.yml', 'hold.yml', 'ruled.yml', 'arm.yml',
+                        'stale-pull-requests.yml', 'agent-review.yml')
 
 # {workflow: {job: reason}}: the jobs that take the caller's token as granted.
 INHERITS_CALLER = {
@@ -55,6 +56,11 @@ INHERITS_CALLER = {
         'stale': 'labels and comments with issues: write and pull-requests: write when the caller '
                  'sweeps; the dry run of selftest.yml grants read only, so asking by name would '
                  'fail it at startup',
+    },
+    'agent-review.yml': {
+        'report': 'it takes the caller\'s grant; the dry-run selftest grants read only and names no '
+                  'write permission, so a job asking for statuses: write by name would fail it at '
+                  'startup',
     },
 }
 
