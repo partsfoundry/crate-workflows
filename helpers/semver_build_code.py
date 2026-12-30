@@ -21,14 +21,16 @@ Per revision, two sets are built, script files and build directories:
   build directory.
 - Procedural macro package: its library table has `proc-macro = true`, `proc_macro = true`, or a
   `crate-type` or `crate_type` list holding `proc-macro`. The whole package directory is a build
-  directory.
+  directory; when `path` of that table is a string that resolves outside the package directory,
+  that file's directory is too.
 - Path packages: every `path` entry of every `[build-dependencies]` and `[build_dependencies]`
   table, `[target.<...>]` ones included, and every dependency table of a procedural macro package,
   names a package whose directory is a build directory. From each package so added, the `path`
   entries of all its dependency tables are followed transitively. A `workspace = true` entry
-  resolves against `[workspace.dependencies]` of the nearest manifest at or above the package that
-  has a `[workspace]` table, with its path relative to that manifest's directory. A path outside
-  the repository is skipped.
+  resolves against `[workspace.dependencies]` of the manifest named by a string `workspace` in the
+  package table (resolved from the package directory), or else of the nearest manifest at or above
+  the package that has a `[workspace]` table, with its path relative to that manifest's directory.
+  A path outside the repository is skipped.
 - Patches: the directory of every `path` entry in a `[patch.<...>]` or `[replace]` table of any
   tracked manifest is a build directory.
 
@@ -36,8 +38,9 @@ The diff (`git diff -z --name-only --no-renames <base> HEAD`) changes build code
 these holds; a reason is printed for each:
 1. A changed path is a script file of either revision, or is under a build directory of either
    revision.
-2. A changed path matches `(^|/)\\.cargo(/|$)`: Cargo reads its configuration from that directory,
-   including files that a configuration file includes.
+2. A changed path matches `(^|/)\\.cargo(/(?!mutants\\.toml$)|$)`: Cargo reads its configuration from
+   that directory, including files that a configuration file includes. `mutants.toml` there is the
+   settings file of cargo-mutants and is excepted.
 3. A build script of either revision contains `mod `, `#[path` or `include!`, and a changed `.rs`
    file is under that script's package directory.
 4. The script files or the build directories differ between the two revisions (a manifest added,
@@ -59,7 +62,7 @@ import tomllib
 DEP_KEYS = ('dependencies', 'dev-dependencies', 'dev_dependencies',
             'build-dependencies', 'build_dependencies')
 BUILD_DEP_KEYS = ('build-dependencies', 'build_dependencies')
-CARGO_CONFIG = re.compile(r'(^|/)\.cargo(/|$)')
+CARGO_CONFIG = re.compile(r'(^|/)\.cargo(/(?!mutants\.toml$)|$)')
 SCRIPT_MARKERS = (b'mod ', b'#[path', b'include!')
 
 
@@ -136,8 +139,17 @@ def dep_tables(manifest, build_only=False):
 
 
 def nearest_workspace(manifest_path, manifests):
-    """The nearest manifest at or above the package that has a `[workspace]` table."""
+    """The workspace manifest of the package: `package.workspace`, else the nearest above."""
     directory = dir_of(manifest_path)
+    manifest = manifests.get(manifest_path)
+    package = package_table(manifest) if isinstance(manifest, dict) else {}
+    explicit = package.get('workspace')
+    if isinstance(explicit, str):
+        candidate = join_norm(join_norm(directory, explicit), 'Cargo.toml')
+        data = manifests.get(candidate)
+        if isinstance(data, dict):
+            return candidate, data
+        return None
     while True:
         candidate = join_norm(directory, 'Cargo.toml')
         data = manifests.get(candidate)
@@ -244,6 +256,11 @@ def build_revision(top, rev):
         if procedural:
             proc_macro_packages.add(path)
             add_build_dir(build_dirs, pkg_dir, 'procedural macro')
+            lib_path = library.get('path')
+            if isinstance(lib_path, str):
+                lib_dir = dir_of(join_norm(pkg_dir, lib_path))
+                if not under(lib_dir, pkg_dir):
+                    add_build_dir(build_dirs, lib_dir, 'procedural macro')
 
     for path, manifest in manifests.items():
         manifest_dir = dir_of(path)
@@ -509,6 +526,11 @@ def selftest():
     change(repo, {'.cargo/extra.toml': 'x = 2\n'})
     reason('a changed .cargo/extra.toml', repo, base)
 
+    repo, base = make_repo({'Cargo.toml': package, 'src/lib.rs': library,
+                            '.cargo/mutants.toml': 'exclude_globs = []\n'})
+    change(repo, {'.cargo/mutants.toml': 'exclude_globs = ["src/lib.rs"]\n'})
+    quiet('a changed .cargo/mutants.toml', repo, base)
+
     repo, base = make_repo({
         'Cargo.toml': package + '\n[build-dependencies]\nhelper = { path = "helper" }\n',
         'src/lib.rs': library,
@@ -529,6 +551,27 @@ def selftest():
         'helper/src/lib.rs': library})
     change(repo, {'helper/src/lib.rs': library + 'pub fn added() {}\n'})
     reason('a source change in a path package reached through workspace = true', repo, base)
+
+    repo, base = make_repo({
+        'app/Cargo.toml': package.replace('fixture', 'app')
+                          + 'workspace = "../ws"\n'
+                          + '\n[build-dependencies]\nhelper = { workspace = true }\n',
+        'app/src/lib.rs': library,
+        'ws/Cargo.toml': '[workspace]\nmembers = []\n\n'
+                         '[workspace.dependencies]\nhelper = { path = "../helper" }\n',
+        'helper/Cargo.toml': '[package]\nname = "helper"\nversion = "0.1.0"\n'
+                             'edition = "2021"\n',
+        'helper/src/lib.rs': library})
+    change(repo, {'helper/src/lib.rs': library + 'pub fn added() {}\n'})
+    reason('a source change in a path package reached through package.workspace', repo, base)
+
+    proc_outside = ('[package]\nname = "mac"\nversion = "0.1.0"\nedition = "2021"\n\n'
+                    '[lib]\nproc-macro = true\npath = "../shared/lib.rs"\n')
+    repo, base = make_repo({'mac/Cargo.toml': proc_outside,
+                            'shared/lib.rs': library})
+    change(repo, {'shared/lib.rs': library + 'pub fn added() {}\n'})
+    reason('a change to a procedural macro source outside its package directory', repo, base,
+           'procedural macro')
 
     repo, base = make_repo({
         'Cargo.toml': package + '\n[patch.crates-io]\n'
