@@ -12,11 +12,20 @@
 - The semver baseline is the newest `v<x>.<y>.<z>` tag before the commit, pre-release tags
   included (`helpers/semver_baseline.py`), so a crate not yet on crates.io has one; a package
   renamed since that tag is compared under its new name (`helpers/semver_renamed.py`). With no tag
-  the tool uses the last published version; with neither, nothing counts as major. A pre-release
-  is checked as minor (`helpers/semver-run.sh`).
+  a crate that may be published is compared against the last published version; a crate that may
+  not be published has no baseline, so nothing counts as major. A pre-release is checked as minor
+  (`helpers/semver-run.sh`).
 - `weekly / semver` and `weekly / stranger` are reports: a semver break between releases is
   deliberate waiting, and the stranger run needs a person, so neither fails a release. The release gate refuses only a record that still reads `none`. The
   per-pull-request semver rule in the labeler is the one that holds a merge.
+- The semver rule reads build code from tracked manifests and `.cargo` configuration files.
+  `.cargo/mutants.toml` is not read as Cargo configuration. A file that unchanged build code reads
+  or includes from elsewhere is not detected. Unchanged build code, and an unchanged configuration
+  file or a program it names, still takes effect in the `semver` job. A dependency from outside the
+  repository is not read, so a new or moved one can run its own build code in the `semver` job. A
+  configuration file or program outside a `.cargo` directory is not detected.
+  cargo-semver-checks applies the lint levels that the pull request's manifests set, so a level of
+  `allow` there hides that break from this rule.
 - `check / standalone` skips a stranger run report in four checks only. The vocabulary and spelling
   checks skip all of `docs/stranger-test-runs/`. The service-model prose and link checks skip only
   `docs/stranger-test-runs/YYYY-MM-DD.md`, so another file name there is still read. A report with a

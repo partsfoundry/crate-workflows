@@ -8,8 +8,10 @@
 # The baseline is the newest release tag of this crate before <ref> (default HEAD): `v<x>.<y>.<z>`
 # in a repository of one crate, `<crate>-v<x>.<y>.<z>` in a repository of several
 # (helpers/crate_info.py tag-prefix), named by helpers/semver_baseline.py and passed as --baseline-rev, so a crate that has never been
-# published has a baseline too. With no such tag the tool is left to its default, the last version
-# on crates.io; a crate with neither has no baseline and the report says so. A package renamed
+# published has a baseline too. With no such tag a crate that may be published falls back to the
+# last published version on crates.io, while a crate that may not be published (`publish = false`
+# or an empty registry list, helpers/crate_info.py, PUBLISHED) has no version of its own there
+# and no baseline, so the tool does not run and the report says so. A package renamed
 # since its tag is compared under its new name against the tag's files (helpers/semver_renamed.py),
 # so a rename alone is no break and a rename that also drops an item is that break.
 #
@@ -25,9 +27,10 @@
 # The report is the text the tool prints, progress and findings together (it has no JSON output),
 # also copied to semver.err for the callers' failure paths; the exit status of the tool is swallowed here on purpose,
 # because a finding is the caller's to judge (helpers/semver_major.py), and this script says so on
-# stderr. The baseline chosen goes to stdout as `baseline: <tag>`, or `baseline: last published`,
-# one line, followed by `, checked as a <release-type> release` when a pre-release manifest or a
-# fourth argument chose one.
+# stderr. The baseline chosen goes to stdout as `baseline: <tag>`, `baseline: last published`, or
+# `baseline: none` when the crate may not be published and has no release tag; the first two are
+# followed by `, checked as a <release-type> release` when a pre-release manifest or a fourth
+# argument chose one.
 # Needs full history with tags (checkout fetch-depth 0). A blobless checkout (`filter: blob:none`)
 # is fine: the baseline's files are fetched here first, because cargo-semver-checks clones the
 # checkout locally and a local clone cannot fetch a file the checkout lacks.
@@ -102,8 +105,25 @@ else
 		echo "semver-run: could not choose a baseline tag (exit $rc)" >&2
 		exit 1
 	fi
-	echo "baseline: last published$as"
-	cargo semver-checks --manifest-path "$manifest" "$@" --color never >"$report" 2>&1
+	python3 "$here/crate_info.py" published "$manifest" >/dev/null
+	published=$?
+	case "$published" in
+	0)
+		echo "baseline: last published$as"
+		cargo semver-checks --manifest-path "$manifest" "$@" --color never >"$report" 2>&1
+		;;
+	1)
+		echo "baseline: none"
+		echo "no baseline (the crate may not be published and has no release tag)" >"$report"
+		cp "$report" semver.err
+		echo "semver-run: the crate may not be published and has no release tag; no baseline" >&2
+		exit 0
+		;;
+	*)
+		echo "semver-run: could not read whether $manifest may be published" >&2
+		exit 1
+		;;
+	esac
 fi
 rc=$?
 cp "$report" semver.err
