@@ -5,7 +5,11 @@
   `docs/stranger-test.md` has no run, when the tested commit is no ancestor of the release, or
   when the README or the public interface changed since it; a named correction of a finding
   passes, and a release whose README and public interface equal those of the last tested version
-  needs no new run. The record names the date as `Last run: YYYY-MM-DD`, the tag or commit tested
+  needs no new run. A `Correction:` line covers its file until a release ships it. When a release
+  tag (`v<version>` or `<crate>-v<version>`, without a pre-release suffix) before the release commit
+  has a record that holds the line, the line covers the file only as that release shipped it, and a
+  later change needs a new line or a new run. The record names the date as `Last run: YYYY-MM-DD`,
+  the tag or commit tested
   as `Tested: <tag or commit>`, and each correction as `Correction: <path> answers <finding>`, where a
   numbered finding reads `finding <number> of YYYY-MM-DD`. A
   record without a tag or commit counts as no run at the next release.

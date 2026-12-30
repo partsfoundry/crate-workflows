@@ -228,6 +228,10 @@ as `Tested: <tag or commit>`. A real publish's release gate refuses when the rec
 the tested commit is no ancestor of the release. It also refuses when the README or the public
 interface changed since that commit. It passes a change that the record names as
 `Correction: <path> answers <finding>`.
+A `Correction:` line covers its file until a release ships it. When a release tag (`v<version>` or
+`<crate>-v<version>`, without a pre-release suffix) before the release commit has a record that
+holds the line, the line covers the file only as that release shipped it, and a later change needs
+a new line or a new run.
 A numbered finding reads `finding <number> of YYYY-MM-DD`, with the date of the report.
 [docs/release-path.md](docs/release-path.md) has the gate's rule.
 

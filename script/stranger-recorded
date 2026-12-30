@@ -13,7 +13,10 @@ since the tested commit. A change that answers a finding passes when the record 
 repository-relative path and its finding on a `Correction: <path> answers <finding>` line, where
 `<finding>` is `finding <number> of YYYY-MM-DD`, `#<number>` or `owner/repository#<number>`. A
 `Correction:` line that the record at the tested commit also holds belongs to an earlier run and is
-ignored.
+ignored. A `Correction:` line covers its file until a release ships it. When a release tag
+(`v<version>` or `<crate>-v<version>`, without a pre-release suffix) before the release commit has a
+record that holds the line, the line covers the file only as that release shipped it, and a later
+change needs a new line or a new run.
 
 The public interface is the rustdoc JSON census of the crate at the tested commit and at the
 release commit (`helpers/name_census_json.py`), each public name with a fingerprint of its
@@ -158,17 +161,23 @@ def is_ancestor(repo, tested, release):
                       f'{release[:12]}')
 
 
-def readme_paths(repo, release, manifest):
-    """The repository-relative README paths the release's manifest names."""
+def _manifest_at(repo, release, manifest):
+    """The parsed manifest at `release`; unreadable is exit 2."""
     manifest = normalize(manifest)
     done = _run_git(repo, 'show', f'{release}:{manifest}')
     if done.returncode != 0:
         raise CannotJudge(f'the manifest {manifest} cannot be read at {release}: '
                           f'{(done.stderr or done.stdout).strip()}')
     try:
-        data = tomllib.loads(done.stdout)
+        return tomllib.loads(done.stdout)
     except tomllib.TOMLDecodeError as error:
         raise CannotJudge(f'the manifest {manifest} at {release} is not TOML: {error}')
+
+
+def readme_paths(repo, release, manifest):
+    """The repository-relative README paths the release's manifest names."""
+    manifest = normalize(manifest)
+    data = _manifest_at(repo, release, manifest)
     package = data.get('package') or {}
     readme = package.get('readme')
     directory = posixpath.dirname(manifest)
@@ -180,6 +189,46 @@ def readme_paths(repo, release, manifest):
     if directory:
         paths.add('README.md')
     return sorted(paths)
+
+
+def release_tags(repo, release, manifest):
+    """Release tags merged into `release` and not on it, newest version first."""
+    data = _manifest_at(repo, release, manifest)
+    name = (data.get('package') or {}).get('name')
+    if not isinstance(name, str) or not name:
+        raise CannotJudge(f'the manifest {normalize(manifest)} at {release} names no package, '
+                          'so no release tag can be matched')
+    pattern = re.compile(rf'^(?:{re.escape(name)}-)?v(\d+)\.(\d+)\.(\d+)$')
+    found = []
+    for tag in git(repo, 'tag', '--merged', release).splitlines():
+        tag = tag.strip()
+        if not tag:
+            continue
+        match = pattern.match(tag)
+        if not match:
+            continue
+        tag_sha = git(repo, 'rev-parse', '--verify', f'{tag}^{{commit}}').strip()
+        if tag_sha == release:
+            continue
+        version = tuple(int(part) for part in match.groups())
+        found.append((version, tag, tag_sha))
+    found.sort(key=lambda entry: (entry[0], entry[1]), reverse=True)
+    return [(tag, sha) for _, tag, sha in found]
+
+
+def _corrections_at(repo, rev, record):
+    """The `(normalized path, finding)` pairs in the record at `rev`."""
+    done = _run_git(repo, 'show', f'{rev}:{normalize(record)}')
+    if done.returncode != 0:
+        return set()
+    pairs = set()
+    for line in done.stdout.splitlines():
+        if not line.startswith('Correction:'):
+            continue
+        match = CORRECTION_LINE.match(line.rstrip())
+        if match:
+            pairs.add((normalize(match.group(1)), match.group(2)))
+    return pairs
 
 
 def _blob(repo, rev, path):
@@ -268,49 +317,90 @@ def check(repo, record, manifest, release, rows_provider=None):
     tested_sha, tested_desc = resolve_tested(repo, tested_value)
     is_ancestor(repo, tested_sha, release_sha)
     changed_readme = readme_changed(repo, tested_sha, release_sha, manifest)
-    if rows_provider is not None:
-        tested_rows = rows_provider(tested_sha)
-        release_rows = rows_provider(release_sha)
-    else:
-        with tempfile.TemporaryDirectory(prefix='stranger-recorded-') as workdir:
-            tested_rows = rows_at(repo, tested_sha, manifest, workdir)
-            release_rows = rows_at(repo, release_sha, manifest, workdir)
-    changed_files, _ = interface_changes(tested_rows, release_rows)
+    tags = release_tags(repo, release_sha, manifest)
+    tag_shas = {tag: sha for tag, sha in tags}
 
     earlier = correction_lines_at(repo, tested_sha, record)
-    remaining = {}
+    remaining = []
     for line in raw_corrections:
         if line in earlier:
             continue
         match = CORRECTION_LINE.match(line)
         if match:
-            path = normalize(match.group(1))
-            remaining.setdefault(path, []).append(match.group(2))
+            remaining.append((normalize(match.group(1)), match.group(2)))
 
-    if not changed_readme and not changed_files:
-        print(f'==> stranger-recorded: the release keeps the README and public interface of the '
-              f'tested {tested_desc} ({tested_sha[:12]})')
+    tag_corrections = [(tag, _corrections_at(repo, tag, record)) for tag, _ in tags]
+    spent = {}
+    for pair in remaining:
+        for tag, corrections in tag_corrections:
+            if pair in corrections:
+                spent[pair] = tag
+                break
+    tag_order = {tag: index for index, (tag, _) in enumerate(tags)}
+
+    workdir_ctx = (tempfile.TemporaryDirectory(prefix='stranger-recorded-')
+                   if rows_provider is None else contextlib.nullcontext(None))
+    with workdir_ctx as workdir:
+        rows_cache = {}
+
+        def rows_for(commit):
+            if commit not in rows_cache:
+                if rows_provider is not None:
+                    rows_cache[commit] = rows_provider(commit)
+                else:
+                    rows_cache[commit] = rows_at(repo, commit, manifest, workdir)
+            return rows_cache[commit]
+
+        tested_rows = rows_for(tested_sha)
+        release_rows = rows_for(release_sha)
+        changed_files, _ = interface_changes(tested_rows, release_rows)
+
+        if not changed_readme and not changed_files:
+            print(f'==> stranger-recorded: the release keeps the README and public interface of '
+                  f'the tested {tested_desc} ({tested_sha[:12]})')
+            return 0
+
+        uncovered = sorted(set(changed_readme) | set(changed_files))
+        refused = False
+        for path in uncovered:
+            if path in changed_readme and path in changed_files:
+                what = f'the README and the public interface changed in {path}'
+            elif path in changed_readme:
+                what = f'the README changed in {path}'
+            else:
+                what = f'the public interface changed in {path}'
+            path_pairs = [pair for pair in remaining if pair[0] == path]
+            if any(pair not in spent for pair in path_pairs):
+                continue
+            if not path_pairs:
+                refused = True
+                print(f'stranger-recorded: {what} since the tested {tested_desc} '
+                      f'({tested_sha[:12]}); record `Correction: {path} answers <finding>` '
+                      f'in {record}')
+                continue
+            newest_tag = min((spent[pair] for pair in path_pairs),
+                             key=lambda tag: tag_order[tag])
+            covered = True
+            if path in changed_readme:
+                if _blob(repo, tag_shas[newest_tag], path) != _blob(repo, release_sha, path):
+                    covered = False
+            if covered and path in changed_files:
+                tag_files, _ = interface_changes(rows_for(tag_shas[newest_tag]), release_rows)
+                if path in tag_files:
+                    covered = False
+            if covered:
+                continue
+            refused = True
+            print(f'stranger-recorded: {what} since the tested {tested_desc} '
+                  f'({tested_sha[:12]}), and the `Correction:` line for {path} shipped in '
+                  f'{newest_tag}, so it covers the file only as that release shipped it; '
+                  f'record a new `Correction: {path} answers <finding>` in {record}, or run '
+                  f'the stranger test again')
+        if refused:
+            return 1
+        print(f'==> stranger-recorded: the record names the corrections since the tested '
+              f'{tested_desc} ({tested_sha[:12]})')
         return 0
-
-    uncovered = sorted(set(changed_readme) | set(changed_files))
-    refused = False
-    for path in uncovered:
-        if path in remaining:
-            continue
-        refused = True
-        if path in changed_readme and path in changed_files:
-            what = f'the README and the public interface changed in {path}'
-        elif path in changed_readme:
-            what = f'the README changed in {path}'
-        else:
-            what = f'the public interface changed in {path}'
-        print(f'stranger-recorded: {what} since the tested {tested_desc} ({tested_sha[:12]}); '
-              f'record `Correction: {path} answers <finding>` in {record}')
-    if refused:
-        return 1
-    print(f'==> stranger-recorded: the record names the corrections since the tested '
-          f'{tested_desc} ({tested_sha[:12]})')
-    return 0
 
 
 # ---- the selftest -----------------------------------------------------------------------------
@@ -409,6 +499,39 @@ def _history(root, name, tested_record=None, release_record=None, readme1=README
     if extra2:
         for relative, content in extra2.items():
             _write(repo, relative, content)
+    _commit(repo, 'release')
+    return repo, tested
+
+
+def _shipped(root, name, tag_name, tag_readme=README, tag_interface=INTERFACE,
+             release_readme=None, release_interface=None, tag_record=None,
+             release_record=None, release_extra=None):
+    """A tested commit, a tagged release commit, and a later release commit."""
+    repo = _new_repo(root, name)
+    _write(repo, 'Cargo.toml', MANIFEST)
+    _write(repo, 'README.md', README)
+    _write(repo, 'interface.txt', INTERFACE)
+    tested = _commit(repo, 'tested')
+    _write(repo, 'README.md', tag_readme)
+    _write(repo, 'interface.txt', tag_interface)
+    if callable(tag_record):
+        tag_record = tag_record(tested)
+    if tag_record is not None:
+        _write(repo, 'docs/stranger-test.md', tag_record)
+    _commit(repo, 'tagged release')
+    if tag_name:
+        _git_run(repo, 'tag', tag_name)
+    if release_readme is not None:
+        _write(repo, 'README.md', release_readme)
+    if release_interface is not None:
+        _write(repo, 'interface.txt', release_interface)
+    if release_extra:
+        for relative, content in release_extra.items():
+            _write(repo, relative, content)
+    if callable(release_record):
+        release_record = release_record(tested)
+    if release_record is not None:
+        _write(repo, 'docs/stranger-test.md', release_record)
     _commit(repo, 'release')
     return repo, tested
 
@@ -561,6 +684,69 @@ def selftest():
                            release_record=lambda sha: f'Last run: 2026-12-30\nTested: {sha}\n')
         code, output = _outcome(repo, rows_provider=_provider(repo))
         expect('package.readme', code, output, 1, 'docs/README.md')
+
+        # A correction shipped in a release covers only what that release shipped.
+        shipped_readme = 'Correction: README.md answers finding 1 of 2026-12-30'
+        repo, _ = _shipped(root, 'shipped-readme', 'v0.1.0',
+                           tag_readme='# two\n', release_readme='# three\n',
+                           tag_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n'
+                               'Correction: ./README.md answers finding 1 of 2026-12-30\n'),
+                           release_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{shipped_readme}\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a shipped README correction', code, output, 1, 'shipped in v0.1.0')
+
+        shipped_interface = 'Correction: src/lib.rs answers finding 2 of 2026-12-30'
+        repo, _ = _shipped(root, 'shipped-interface', 'v0.1.0',
+                           tag_interface='item\tfixture::thing\tdigest2\tsrc/lib.rs\n',
+                           release_interface='item\tfixture::thing\tdigest3\tsrc/lib.rs\n',
+                           tag_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{shipped_interface}\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a shipped interface correction', code, output, 1, 'shipped in v0.1.0')
+
+        repo, _ = _shipped(root, 'shipped-unchanged', 'v0.1.0',
+                           tag_readme='# two\n',
+                           tag_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{shipped_readme}\n'),
+                           release_extra={'Cargo.toml': MANIFEST + '# changed\n'})
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('unchanged since the tag', code, output, 0)
+
+        repo, _ = _shipped(root, 'shipped-new-line', 'v0.1.0',
+                           tag_readme='# two\n', release_readme='# three\n',
+                           tag_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{shipped_readme}\n'),
+                           release_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{shipped_readme}\n'
+                               'Correction: README.md answers finding 2 of 2026-12-30\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a new line for a later change', code, output, 0)
+
+        repo, _ = _shipped(root, 'shipped-tag-on-release', 'v0.1.0',
+                           tag_readme='# two\n', release_readme='# three\n',
+                           tag_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{shipped_readme}\n'))
+        _git_run(repo, 'tag', 'v0.2.0')
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a release tag on the release commit', code, output, 1,
+               'shipped in v0.1.0')
+
+        repo, _ = _shipped(root, 'shipped-prerelease-tag', 'v0.1.0-pre.1',
+                           tag_readme='# two\n', release_readme='# three\n',
+                           tag_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{shipped_readme}\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a pre-release tag does not spend', code, output, 0)
+
+        repo, _ = _shipped(root, 'shipped-named-tag', 'fixture-v0.1.0',
+                           tag_readme='# two\n', release_readme='# three\n',
+                           tag_record=lambda sha: (
+                               f'Last run: 2026-12-30\nTested: {sha}\n{shipped_readme}\n'))
+        code, output = _outcome(repo, rows_provider=_provider(repo))
+        expect('a crate-named release tag', code, output, 1,
+               'shipped in fixture-v0.1.0')
 
         # export_tree extracts a commit's README.md byte for byte.
         repo = _new_repo(root, 'export-tree')

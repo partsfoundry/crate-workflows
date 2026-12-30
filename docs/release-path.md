@@ -11,10 +11,12 @@ manifest, and the repository's root `README.md` too in a repository of several c
 README path is refused. A change that answers a finding of the run passes when the record names it
 on a `Correction: <path> answers <finding>` line, where `<path>` is the repository-relative path of
 the changed file. `<finding>` is `finding <number> of YYYY-MM-DD`, with the date of the report,
-or an issue such as `owner/repository#<number>`. A `Correction:` line that the record at the tested commit also holds
-belongs to an earlier run and is ignored; a line still covers each later change to its file until
-the next run. A release whose README and public interface equal those of the last tested version
-needs no new run. The gate reads the public interface from the rustdoc JSON census at the tested
+or an issue such as `owner/repository#<number>`. A `Correction:` line that the record at the tested
+commit also holds belongs to an earlier run and is ignored. A `Correction:` line covers its file
+until a release ships it. When a release tag (`v<version>` or `<crate>-v<version>`, without a
+pre-release suffix) before the release commit has a record that holds the line, the line covers the
+file only as that release shipped it, and a later change needs a new line or a new run. A release
+whose README and public interface equal those of the last tested version needs no new run. The gate reads the public interface from the rustdoc JSON census at the tested
 commit and the release commit, each public name with a fingerprint of its declaration. A tag-only
 run creates the pre-release tag that the run tests, and a dry run publishes nothing, so neither
 refuses on the record. `gate` refuses unless the check and proof runs at that exact commit are
