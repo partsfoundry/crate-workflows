@@ -3,12 +3,15 @@
 
     python3 shared_copies.py check --repo DIR --template DIR
     python3 shared_copies.py sync --repo DIR --template DIR [--notes FILE]
+    python3 shared_copies.py bump-plan --repository OWNER/REPO --pull-request N --template-repo OWNER/REPO --head SHA [--github-output FILE]
     python3 shared_copies.py --selftest
 
 The template manifest `shared-copies.toml` names whole files copied from `scaffold/`, the text of a
 page before a separator line (`before`), and listed Markdown sections. `check` reports each
 difference or missing item and exits 1, or exits 0 when every copy matches. `sync` rewrites the
 shared copies and leaves repository-owned text alone; it exits 0 even when nothing changed.
+`bump-plan` (provisional name) reads a Dependabot template bump and prints the release only for a
+clean pin bump, so that the arm workflow's sync job pushes nothing for another pull request.
 
 `<repo>/.github/shared-copy-exceptions` is optional. A line `<key> # <reason>` keeps a shared copy
 different, where `<key>` is a path, or `<path>:<heading>` for a section. A malformed line, a missing
@@ -23,17 +26,30 @@ repository copy has no separator line.
 Name: provisional, from the shared-copies lane (2026-12-26).
 """
 
+import base64
+import collections
+import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import tomllib
+import urllib.parse
 from pathlib import Path
 
 
 class ManifestError(Exception):
     """A manifest or template fault that exits 2."""
+
+
+class PlanError(Exception):
+    """A bump plan that cannot be read or is not a clean template pin bump (name provisional)."""
+
+
+class ApiError(Exception):
+    """A gh api call failed (name provisional)."""
 
 
 class ExceptionError(Exception):
@@ -603,6 +619,257 @@ def sync(repo, template, notes_path=None):
     return 0, []
 
 
+def TEMPLATE_PIN_LINE(template_repository):
+    """The regex for a template pin line, from its prefix through its line ending (name provisional)."""
+    return re.compile(
+        r'^([ \t]*(?:-[ \t]+)?uses:[ \t]*)('
+        + re.escape(template_repository)
+        + r'/\.github/workflows/[^@\s]+@[0-9a-f]{40} # v[0-9]+)(\r?\n)?$')
+
+
+def parse_template_pin(value, template_repository):
+    """(workflow_file, sha, tag) for a template pin value, or None (name provisional)."""
+    match = re.fullmatch(
+        re.escape(template_repository)
+        + r'/\.github/workflows/([^@\s]+)@([0-9a-f]{40}) # (v[0-9]+)', value)
+    if not match:
+        return None
+    return match.group(1), match.group(2), match.group(3)
+
+
+def template_pins(text, template_repository):
+    """Every (value, workflow_file, sha, tag) on a template pin line (name provisional)."""
+    pattern = TEMPLATE_PIN_LINE(template_repository)
+    found = []
+    for line in text.splitlines(keepends=True):
+        match = pattern.match(line)
+        if not match:
+            continue
+        parsed = parse_template_pin(match.group(2), template_repository)
+        if parsed is not None:
+            found.append((match.group(2), *parsed))
+    return found
+
+
+def pin_line_changed(old, new, template_repository):
+    """[] for equal texts, the changed (old_value, new_value) pairs when only pin lines changed,
+    else None (name provisional)."""
+    if old == new:
+        return []
+    old_lines = old.splitlines(keepends=True)
+    new_lines = new.splitlines(keepends=True)
+    if len(old_lines) != len(new_lines):
+        return None
+    pattern = TEMPLATE_PIN_LINE(template_repository)
+    pairs = []
+    for old_line, new_line in zip(old_lines, new_lines):
+        if old_line == new_line:
+            continue
+        old_match = pattern.match(old_line)
+        new_match = pattern.match(new_line)
+        if old_match is None or new_match is None:
+            return None
+        if (old_match.group(1) != new_match.group(1)
+                or old_match.group(3) != new_match.group(3)
+                or old_match.group(2) == new_match.group(2)):
+            return None
+        old_value, new_value = old_match.group(2), new_match.group(2)
+        old_parsed = parse_template_pin(old_value, template_repository)
+        new_parsed = parse_template_pin(new_value, template_repository)
+        if old_parsed is None or new_parsed is None or old_parsed[0] != new_parsed[0]:
+            return None
+        pairs.append((old_value, new_value))
+    return pairs
+
+
+def template_pin_moved(old, new, template_repository):
+    """True when the multiset of template pin values differs between old and new (name provisional)."""
+    old_values = collections.Counter(value for value, *_ in template_pins(old, template_repository))
+    new_values = collections.Counter(value for value, *_ in template_pins(new, template_repository))
+    return old_values != new_values
+
+
+def gh_api(method, path, body=None, missing_ok=False):
+    """One `gh api` call, its parsed JSON answer, or ApiError with its first line (name provisional)."""
+    cmd = ['gh', 'api', '-X', method, path]
+    if body is not None:
+        cmd += ['--input', '-']
+    try:
+        done = subprocess.run(cmd, input=json.dumps(body) if body is not None else None,
+                              capture_output=True, text=True, check=False)
+    except OSError as error:
+        raise ApiError(f'gh did not start: {error}') from error
+    if done.returncode != 0:
+        output = (done.stderr or '') + (done.stdout or '')
+        if missing_ok and 'HTTP 404' in output:
+            return None
+        lines = (done.stderr or done.stdout or 'no output').strip().splitlines() or ['no output']
+        raise ApiError(f'{method} {path}: {lines[0]}')
+    return json.loads(done.stdout) if done.stdout.strip() else None
+
+
+def _contents_text(api, repository, path, ref):
+    quoted = urllib.parse.quote(path)
+    answer = api('GET', f'repos/{repository}/contents/{quoted}?ref={ref}', missing_ok=True)
+    if answer is None:
+        return ''
+    if (not isinstance(answer, dict) or answer.get('encoding') != 'base64'
+            or not isinstance(answer.get('content'), str)):
+        raise PlanError(f'repos/{repository}/contents/{path}?ref={ref}: unexpected answer shape')
+    try:
+        return base64.b64decode(answer['content']).decode('utf-8')
+    except (ValueError, UnicodeDecodeError) as error:
+        raise PlanError(f'repos/{repository}/contents/{path}?ref={ref}: {error}') from None
+
+
+def bump_plan(repository, number, template_repository, head, api=gh_api):
+    """The release a clean template pin bump names, or None (name provisional)."""
+    pull = api('GET', f'repos/{repository}/pulls/{number}')
+    if not isinstance(pull, dict):
+        raise PlanError(f'repos/{repository}/pulls/{number}: unexpected answer shape')
+    user = pull.get('user')
+    head_info = pull.get('head')
+    base_info = pull.get('base')
+    if not isinstance(user, dict) or not isinstance(user.get('login'), str):
+        raise PlanError(f'repos/{repository}/pulls/{number}: unexpected answer shape')
+    if not isinstance(head_info, dict) or not isinstance(head_info.get('sha'), str):
+        raise PlanError(f'repos/{repository}/pulls/{number}: unexpected answer shape')
+    head_repo = head_info.get('repo')
+    if not isinstance(head_repo, dict) or not isinstance(head_repo.get('full_name'), str):
+        raise PlanError(f'repos/{repository}/pulls/{number}: unexpected answer shape')
+    if not isinstance(base_info, dict) or not isinstance(base_info.get('sha'), str):
+        raise PlanError(f'repos/{repository}/pulls/{number}: unexpected answer shape')
+    if user['login'] != 'dependabot[bot]' or head_repo['full_name'] != repository:
+        return None
+    if head_info['sha'] != head:
+        print('shared-copies: not synced: the head moved', file=sys.stderr)
+        return None
+    head_sha = head_info['sha']
+    base_sha = base_info['sha']
+
+    compare = api('GET', f'repos/{repository}/compare/{base_sha}...{head_sha}')
+    if (not isinstance(compare, dict) or not isinstance(compare.get('merge_base_commit'), dict)
+            or not isinstance(compare['merge_base_commit'].get('sha'), str)):
+        raise PlanError(f'repos/{repository}/compare: unexpected answer shape')
+    merge_base_sha = compare['merge_base_commit']['sha']
+
+    changed = []
+    page = 1
+    while True:
+        entries = api('GET', f'repos/{repository}/pulls/{number}/files?per_page=100&page={page}')
+        if not isinstance(entries, list):
+            raise PlanError(f'repos/{repository}/pulls/{number}/files: unexpected answer shape')
+        for item in entries:
+            if not isinstance(item, dict) or not isinstance(item.get('filename'), str):
+                raise PlanError(f'repos/{repository}/pulls/{number}/files: unexpected answer shape')
+            changed.append(item['filename'])
+        if len(entries) < 100:
+            break
+        page += 1
+
+    not_clean = []
+    workflow_files = []
+    for filename in changed:
+        if re.fullmatch(r'\.github/workflows/[^/]+\.yml', filename):
+            workflow_files.append(filename)
+        else:
+            not_clean.append(f'a changed file is not .github/workflows/*.yml: {filename}')
+
+    moved_pins = []
+    any_pin_moved = False
+    for path in workflow_files:
+        old_text = _contents_text(api, repository, path, merge_base_sha)
+        new_text = _contents_text(api, repository, path, head_sha)
+        pairs = pin_line_changed(old_text, new_text, template_repository)
+        if pairs is None:
+            not_clean.append(f'a changed workflow changed more than a template pin line: {path}')
+        else:
+            moved_pins.extend(pairs)
+        if template_pin_moved(old_text, new_text, template_repository):
+            any_pin_moved = True
+
+    parsed_moved = []
+    new_shas = set()
+    tags = set()
+    old_shas = set()
+    for old_value, new_value in moved_pins:
+        old_parsed = parse_template_pin(old_value, template_repository)
+        new_parsed = parse_template_pin(new_value, template_repository)
+        if old_parsed is None or new_parsed is None:
+            raise PlanError('a moved pin is not a template pin line')
+        parsed_moved.append((old_value, new_value))
+        old_shas.add(old_parsed[1])
+        new_shas.add(new_parsed[1])
+        tags.add(new_parsed[2])
+
+    callers = api('GET', f'repos/{repository}/contents/.github/workflows?ref={head_sha}')
+    if not isinstance(callers, list):
+        raise PlanError(f'repos/{repository}/contents/.github/workflows: unexpected answer shape')
+    caller_shas = set()
+    for entry in callers:
+        if not isinstance(entry, dict) or not isinstance(entry.get('name'), str):
+            raise PlanError(f'repos/{repository}/contents/.github/workflows: unexpected answer shape')
+        if entry.get('type') != 'file':
+            continue
+        name = entry['name']
+        if not (name.endswith('.yml') or name.endswith('.yaml')):
+            continue
+        text = _contents_text(api, repository, f'.github/workflows/{name}', head_sha)
+        for _value, _workflow, sha, _tag in template_pins(text, template_repository):
+            caller_shas.add(sha)
+    if len(caller_shas) != 1:
+        if caller_shas:
+            not_clean.append("the head's callers name more than one template commit")
+        else:
+            not_clean.append("the head's callers do not name a template release")
+    elif len(new_shas) == 1 and next(iter(caller_shas)) != next(iter(new_shas)):
+        not_clean.append('a moved pin names another template release')
+
+    if moved_pins and (len(new_shas) != 1 or len(tags) != 1):
+        not_clean.append('the moved pins do not name one release')
+    if len(new_shas) == 1 and next(iter(new_shas)) in old_shas:
+        raise PlanError(f'the new pin {next(iter(new_shas))} equals an old pin')
+
+    if not_clean:
+        if any_pin_moved:
+            print(f'shared-copies: not synced: {not_clean[0]}', file=sys.stderr)
+        return None
+    if not any_pin_moved or not moved_pins:
+        return None
+
+    new_sha = next(iter(new_shas))
+    tag = next(iter(tags))
+
+    tag_ref = api('GET', f'repos/{template_repository}/git/ref/tags/{tag}')
+    if (not isinstance(tag_ref, dict) or not isinstance(tag_ref.get('object'), dict)
+            or not isinstance(tag_ref['object'].get('type'), str)
+            or not isinstance(tag_ref['object'].get('sha'), str)):
+        raise PlanError(f'repos/{template_repository}/git/ref/tags/{tag}: unexpected answer shape')
+    tag_object = tag_ref['object']
+    if tag_object['type'] == 'tag':
+        tag_answer = api('GET', f'repos/{template_repository}/git/tags/{tag_object["sha"]}')
+        if (not isinstance(tag_answer, dict) or not isinstance(tag_answer.get('object'), dict)
+                or not isinstance(tag_answer['object'].get('sha'), str)):
+            raise PlanError(
+                f'repos/{template_repository}/git/tags/{tag_object["sha"]}: unexpected answer shape')
+        commit_sha = tag_answer['object']['sha']
+    elif tag_object['type'] == 'commit':
+        commit_sha = tag_object['sha']
+    else:
+        raise PlanError(f'tag {tag} has object type {tag_object["type"]}')
+    if commit_sha != new_sha:
+        raise PlanError(f'tag {tag} names {commit_sha}, not {new_sha}')
+
+    compare_main = api('GET', f'repos/{template_repository}/compare/{new_sha}...main')
+    if not isinstance(compare_main, dict) or not isinstance(compare_main.get('status'), str):
+        raise PlanError(f'repos/{template_repository}/compare/{new_sha}...main: unexpected answer shape')
+    status = compare_main['status']
+    if status not in ('ahead', 'identical'):
+        raise PlanError(f'{template_repository}: {new_sha} is {status} of main')
+
+    return {'tag': tag, 'sha': new_sha, 'repository': template_repository}
+
+
 def _expect(failures, label, condition, detail=''):
     if not condition:
         failures.append(f'FAIL {label}' + (f': {detail}' if detail else ''))
@@ -1163,6 +1430,233 @@ def selftest():
                 (dir_repo / 'top.txt').read_text(encoding='utf-8') == 'old top\n'
                 and (real_dir / 'file.txt').read_text(encoding='utf-8') == 'old\n')
 
+        # The pin helpers and bump-plan over a fake API.
+        import contextlib
+        import io
+
+        plan_repo = 'partsfoundry/example'
+        plan_template = 'partsfoundry/crate-workflows'
+        plan_number = 12
+        plan_base = 'a' * 40
+        plan_merge_base = 'b' * 40
+        plan_head = 'c' * 40
+        plan_old_sha = '1' * 40
+        plan_new_sha = '2' * 40
+        plan_other_sha = '3' * 40
+        plan_workflow = '.github/workflows/ci.yml'
+
+        def plan_pin(sha, tag, workflow='check.yml'):
+            return f'{plan_template}/.github/workflows/{workflow}@{sha} # {tag}'
+
+        def plan_workflow_text(pin_value, extra=''):
+            return f'jobs:\n  ci:\n    uses: {pin_value}\n{extra}'
+
+        def plan_contents(text):
+            if isinstance(text, str):
+                text = text.encode('utf-8')
+            return {'type': 'file', 'encoding': 'base64',
+                    'content': base64.b64encode(text).decode('ascii')}
+
+        def clean_answers(old_text=None, new_text=None, old_sha=plan_old_sha,
+                          new_sha=plan_new_sha, tag='v40', tag_commit=None,
+                          main_status='ahead', pull_user='dependabot[bot]',
+                          head_repo=plan_repo, pull_head=plan_head,
+                          changed_files=None, callers=None, extra_answers=None):
+            old_value = plan_pin(old_sha, 'v39')
+            new_value = plan_pin(new_sha, tag)
+            if old_text is None:
+                old_text = plan_workflow_text(old_value)
+            if new_text is None:
+                new_text = plan_workflow_text(new_value)
+            if changed_files is None:
+                changed_files = [plan_workflow]
+            if tag_commit is None:
+                tag_commit = new_sha
+            answers = {
+                f'repos/{plan_repo}/pulls/{plan_number}': {
+                    'user': {'login': pull_user},
+                    'head': {'sha': pull_head, 'repo': {'full_name': head_repo}},
+                    'base': {'sha': plan_base}},
+                f'repos/{plan_repo}/compare/{plan_base}...{pull_head}': {
+                    'merge_base_commit': {'sha': plan_merge_base}},
+                f'repos/{plan_repo}/pulls/{plan_number}/files?per_page=100&page=1': [
+                    {'filename': name} for name in changed_files],
+                f'repos/{plan_repo}/contents/{plan_workflow}?ref={plan_merge_base}': (
+                    plan_contents(old_text)),
+                f'repos/{plan_repo}/contents/{plan_workflow}?ref={pull_head}': (
+                    plan_contents(new_text)),
+                f'repos/{plan_repo}/contents/.github/workflows?ref={pull_head}': (
+                    callers if callers is not None else [{'type': 'file', 'name': 'ci.yml'}]),
+                f'repos/{plan_template}/git/ref/tags/{tag}': {
+                    'object': {'type': 'commit', 'sha': tag_commit}},
+                f'repos/{plan_template}/compare/{new_sha}...main': {'status': main_status},
+            }
+            if extra_answers:
+                answers.update(extra_answers)
+            return answers
+
+        def fake_api(answers):
+            def api(method, path, body=None, missing_ok=False):
+                if path not in answers:
+                    raise AssertionError(f'no fixture for {method} {path}')
+                answer = answers[path]
+                if answer is None:
+                    if missing_ok:
+                        return None
+                    raise AssertionError(f'no answer for {method} {path}')
+                return answer
+            return api
+
+        def run_plan(answers, head=plan_head, extra_args=(), env=None):
+            out = io.StringIO()
+            err = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(['shared_copies.py', 'bump-plan',
+                             '--repository', plan_repo,
+                             '--pull-request', str(plan_number),
+                             '--template-repo', plan_template,
+                             '--head', head] + list(extra_args),
+                            api=fake_api(answers),
+                            environ={'GH_TOKEN': 'x'} if env is None else env)
+            return code, out.getvalue(), err.getvalue()
+
+        pin_text = f'jobs:\n  ci:\n    uses: {plan_pin(plan_old_sha, "v39")}\n'
+        _expect(failures, 'template_pins reads a template pin',
+                template_pins(pin_text, plan_template) == [(
+                    plan_pin(plan_old_sha, 'v39'), 'check.yml', plan_old_sha, 'v39')],
+                str(template_pins(pin_text, plan_template)))
+        _expect(failures, 'pin_line_changed returns the changed pin pair',
+                pin_line_changed(pin_text,
+                                 pin_text.replace(plan_old_sha, plan_new_sha), plan_template)
+                == [(plan_pin(plan_old_sha, 'v39'), plan_pin(plan_new_sha, 'v39'))], '')
+        for label, old_text, new_text in (
+                ('a non-pin line', pin_text, pin_text + '  extra: 1\n'),
+                ('an added line', pin_text, pin_text.replace('jobs:\n', 'jobs:\n  x: 1\n')),
+                ('a third-party pin', pin_text,
+                 pin_text.replace('jobs:\n  ci:\n',
+                                  'jobs:\n  ci:\n    uses: taiki-e/install-action@' + '4' * 40
+                                  + ' # v1\n')),
+                ('a prefix difference', pin_text, pin_text.replace('    uses:', '  uses:')),
+                ('a workflow swap', pin_text,
+                 pin_text.replace('check.yml', 'weekly.yml'))):
+            _expect(failures, f'pin_line_changed refuses {label}',
+                    pin_line_changed(old_text, new_text, plan_template) is None, '')
+        _expect(failures, 'pin_line_changed returns [] for equal texts',
+                pin_line_changed(pin_text, pin_text, plan_template) == [], '')
+        _expect(failures, 'template_pin_moved reads a changed pin',
+                template_pin_moved(pin_text, pin_text.replace(plan_old_sha, plan_new_sha),
+                                   plan_template) is True, '')
+        _expect(failures, 'template_pin_moved reads equal pins',
+                template_pin_moved(pin_text, pin_text, plan_template) is False, '')
+
+        got = bump_plan(plan_repo, plan_number, plan_template, plan_head,
+                        api=fake_api(clean_answers()))
+        _expect(failures, 'bump_plan reads a clean bump',
+                got == {'tag': 'v40', 'sha': plan_new_sha, 'repository': plan_template}, repr(got))
+        with tempfile.TemporaryDirectory() as outdir:
+            out_path = Path(outdir) / 'github-output'
+            code, stdout, stderr = run_plan(clean_answers(),
+                                            extra_args=['--github-output', str(out_path)])
+            want = f'tag=v40\nsha={plan_new_sha}\nrepository={plan_template}\n'
+            _expect(failures, 'bump-plan prints the three keys',
+                    code == 0 and stdout == want and stderr == '',
+                    f'{code} {stdout!r} {stderr!r}')
+            _expect(failures, 'bump-plan appends the three keys to --github-output',
+                    out_path.read_text(encoding='utf-8') == want,
+                    out_path.read_text(encoding='utf-8'))
+        _expect(failures, 'bump-plan refuses an empty GH_TOKEN',
+                run_plan(clean_answers(), env={'GH_TOKEN': ''})[0] == 2, '')
+
+        for label, answers in (
+                ('a non-Dependabot author', clean_answers(pull_user='calef')),
+                ('another head repository', clean_answers(head_repo='someone/example')),
+                ('a non-workflow file with no pin moved',
+                 clean_answers(old_text=plan_workflow_text(plan_pin(plan_old_sha, 'v39')),
+                               new_text=plan_workflow_text(plan_pin(plan_old_sha, 'v39')),
+                               changed_files=[plan_workflow, 'README.md'])),
+                ('an unchanged pin',
+                 clean_answers(old_text=plan_workflow_text(plan_pin(plan_old_sha, 'v39')),
+                               new_text=plan_workflow_text(plan_pin(plan_old_sha, 'v39'))))):
+            got = bump_plan(plan_repo, plan_number, plan_template, plan_head,
+                            api=fake_api(answers))
+            code, stdout, stderr = run_plan(answers)
+            _expect(failures, f'bump_plan returns None for {label} and prints nothing',
+                    got is None and code == 0 and stdout == '' and stderr == '',
+                    f'{got!r} {code} {stdout!r} {stderr!r}')
+
+        grouped_old = plan_workflow_text(
+            plan_pin(plan_old_sha, 'v39'),
+            '  j:\n    uses: taiki-e/install-action@' + '4' * 40 + ' # v1\n')
+        grouped_new = plan_workflow_text(
+            plan_pin(plan_new_sha, 'v40'),
+            '  j:\n    uses: taiki-e/install-action@' + '5' * 40 + ' # v2\n')
+        grouped_answers = clean_answers(old_text=grouped_old, new_text=grouped_new)
+        with contextlib.redirect_stderr(io.StringIO()):
+            got = bump_plan(plan_repo, plan_number, plan_template, plan_head,
+                            api=fake_api(grouped_answers))
+        code, stdout, stderr = run_plan(grouped_answers)
+        want = ('shared-copies: not synced: a changed workflow changed more than a template pin '
+                'line: .github/workflows/ci.yml\n')
+        _expect(failures, 'bump_plan refuses a grouped bump',
+                got is None and code == 0 and stdout == '' and stderr == want,
+                f'{got!r} {code} {stdout!r} {stderr!r}')
+
+        base_answers = clean_answers(extra_answers={
+            f'repos/{plan_repo}/contents/{plan_workflow}?ref={plan_base}': plan_contents(
+                plan_workflow_text(plan_pin(plan_old_sha, 'v39'), '    x: 1\n'))})
+        got = bump_plan(plan_repo, plan_number, plan_template, plan_head,
+                        api=fake_api(base_answers))
+        _expect(failures, 'bump_plan reads the merge base, not the base tip',
+                got == {'tag': 'v40', 'sha': plan_new_sha, 'repository': plan_template},
+                repr(got))
+
+        other_workflow = '.github/workflows/other.yml'
+        partial_answers = clean_answers(
+            callers=[{'type': 'file', 'name': 'ci.yml'},
+                     {'type': 'file', 'name': 'other.yml'}],
+            extra_answers={
+                f'repos/{plan_repo}/contents/{other_workflow}?ref={plan_head}': plan_contents(
+                    plan_workflow_text(plan_pin(plan_old_sha, 'v39')))})
+        with contextlib.redirect_stderr(io.StringIO()):
+            got = bump_plan(plan_repo, plan_number, plan_template, plan_head,
+                            api=fake_api(partial_answers))
+        code, stdout, stderr = run_plan(partial_answers)
+        want = "shared-copies: not synced: the head's callers name more than one template commit\n"
+        _expect(failures, 'bump_plan refuses a partial bump',
+                got is None and code == 0 and stdout == '' and stderr == want,
+                f'{got!r} {code} {stdout!r} {stderr!r}')
+
+        moved_answers = clean_answers(pull_head='d' * 40)
+        with contextlib.redirect_stderr(io.StringIO()):
+            got = bump_plan(plan_repo, plan_number, plan_template, plan_head,
+                            api=fake_api(moved_answers))
+        code, stdout, stderr = run_plan(moved_answers)
+        _expect(failures, 'bump_plan refuses a head that moved',
+                got is None and code == 0 and stdout == ''
+                and stderr == 'shared-copies: not synced: the head moved\n',
+                f'{got!r} {code} {stdout!r} {stderr!r}')
+
+        for label, answers in (
+                ('a tag whose commit is not the new sha',
+                 clean_answers(tag_commit=plan_other_sha)),
+                ('a tag commit off main', clean_answers(main_status='diverged')),
+                ('a new pin equal to an old pin',
+                 clean_answers(old_sha=plan_old_sha, new_sha=plan_old_sha, tag='v40')),
+                ('a malformed pull answer',
+                 {f'repos/{plan_repo}/pulls/{plan_number}': {'user': {'login': 'dependabot[bot]'}}})):
+            try:
+                bump_plan(plan_repo, plan_number, plan_template, plan_head,
+                          api=fake_api(answers))
+                _expect(failures, f'bump_plan raises PlanError for {label}', False, 'no error')
+            except PlanError:
+                pass
+            code, stdout, stderr = run_plan(answers)
+            _expect(failures, f'bump-plan exits 2 for {label}',
+                    code == 2 and stderr.startswith('shared-copies: '), f'{code} {stderr!r}')
+            if label == 'a tag commit off main':
+                _expect(failures, 'bump-plan names the off-main status',
+                        'diverged' in stderr, stderr)
+
     if failures:
         for failure in failures:
             print(failure, file=sys.stderr)
@@ -1171,14 +1665,54 @@ def selftest():
     return 0
 
 
-def main(argv):
+def main(argv, api=gh_api, environ=None):
+    environ = os.environ if environ is None else environ
     args = argv[1:]
     if args == ['--selftest']:
         return selftest()
-    if not args or args[0] not in ('check', 'sync'):
+    if not args or args[0] not in ('check', 'sync', 'bump-plan'):
         print(__doc__, file=sys.stderr)
         return 2
     command = args[0]
+    if command == 'bump-plan':
+        options = {}
+        names = ('--repository', '--pull-request', '--template-repo', '--head',
+                 '--github-output')
+        rest = args[1:]
+        while rest:
+            if len(rest) < 2 or rest[0] not in names or rest[0] in options:
+                print(__doc__, file=sys.stderr)
+                return 2
+            options[rest[0]] = rest[1]
+            rest = rest[2:]
+        repository = options.get('--repository', '')
+        number = options.get('--pull-request', '')
+        template_repo = options.get('--template-repo', '')
+        head = options.get('--head', '')
+        if (repository.count('/') != 1 or not all(repository.split('/'))
+                or template_repo.count('/') != 1 or not all(template_repo.split('/'))
+                or not number.isdigit() or not re.fullmatch(r'[0-9a-f]{40}', head)):
+            print(__doc__, file=sys.stderr)
+            return 2
+        if not environ.get('GH_TOKEN', ''):
+            print('GH_TOKEN is empty: bump-plan reads the pull request through the GitHub API',
+                  file=sys.stderr)
+            return 2
+        try:
+            result = bump_plan(repository, int(number), template_repo, head, api=api)
+        except (ApiError, PlanError) as error:
+            print(f'shared-copies: {error}', file=sys.stderr)
+            return 2
+        if result is None:
+            return 0
+        lines = [f"tag={result['tag']}", f"sha={result['sha']}",
+                 f"repository={result['repository']}"]
+        for line in lines:
+            print(line)
+        if '--github-output' in options:
+            with open(options['--github-output'], 'a', encoding='utf-8') as handle:
+                handle.write(''.join(line + '\n' for line in lines))
+        return 0
     repo = template = notes = None
     index = 1
     while index < len(args):
