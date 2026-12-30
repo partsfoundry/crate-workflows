@@ -4,7 +4,7 @@
 # helpers/arm-event-selftest.sh (name provisional): proves which events start the arm workflow, and
 # whose act counts on each. It takes the first step of the judge job out of
 # .github/workflows/arm.yml, runs it on made-up events, and gives the sender it prints to
-# helpers/bot_pull_request.py decide with the verdict `arm`. No network.
+# helpers/bot_pull_request.py decide with the verdict `arm` or `review`. No network.
 # Run it from the repository root: sh helpers/arm-event-selftest.sh
 
 set -eu
@@ -56,22 +56,27 @@ step() {
 		AUTHOR="$5" SENDER="$6" GITHUB_OUTPUT="$work/out" bash "$work/step.sh" >"$work/log" 2>&1
 }
 
-# case_ <name> <action> <author> <sender> <want sender> <want decision>
-case_() {
+# case_verdict <name> <action> <author> <sender> <want sender> <verdict> <want decision>
+case_verdict() {
 	if ! step 0 false 7 "$2" "$3" "$4"; then
 		fail "$1: the step exited non-zero: $(cat "$work/log")"
 		return
 	fi
 	grep -qx "sender=$5" "$work/out" || fail "$1: want sender=$5, got $(grep '^sender=' "$work/out")"
 	printf '{"user": {"login": "%s"}, "labels": [], "auto_merge": null}' "$3" >"$work/pull.json"
-	set -- "$1" "$6" "$(sed -n 's/^sender=//p' "$work/out")"
-	decision="$(python3 helpers/bot_pull_request.py decide --verdict arm --head "$head" \
-		--event-head "$head" --pull-request-json "$work/pull.json" ${3:+--sender "$3"})"
+	actual="$(sed -n 's/^sender=//p' "$work/out")"
+	decision="$(python3 helpers/bot_pull_request.py decide --verdict "$6" --head "$head" \
+		--event-head "$head" --pull-request-json "$work/pull.json" ${actual:+--sender "$actual"})"
 	case "$decision" in
-	"action: $2
+	"action: $7
 "*) ;;
-	*) fail "$1: want action: $2, got $decision" ;;
+	*) fail "$1: want action: $7, got $decision" ;;
 	esac
+}
+
+# case_ <name> <action> <author> <sender> <want sender> <want decision>
+case_() {
+	case_verdict "$1" "$2" "$3" "$4" "$5" arm "$6"
 }
 
 app="$(python3 helpers/organization.py app-logins | head -n 1)"
@@ -91,6 +96,11 @@ case_ "a person pushes to Dependabot's" synchronize "$dependabot" someone someon
 case_ "a person reopens Dependabot's" reopened "$dependabot" someone '' arm
 case_ "a person marks Dependabot's ready" ready_for_review "$dependabot" someone '' arm
 case_ "a person marks a person's ready" ready_for_review someone someone someone none
+case_ "our app pushes to Dependabot's" synchronize "$dependabot" "$app" "$(quoted "$app")" arm
+case_verdict "our app pushes a forged commit to Dependabot's" synchronize "$dependabot" "$app" \
+	"$(quoted "$app")" review review
+case_verdict "a person reopens after a forged commit on Dependabot's" reopened "$dependabot" \
+	someone '' review review
 
 if ! step 9 true 7 ready_for_review "$app" someone || ! grep -qx 'number=9' "$work/out" ||
 	! grep -qx 'sender=' "$work/out"; then

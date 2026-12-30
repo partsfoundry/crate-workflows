@@ -22,12 +22,17 @@ not be armed):
 
 - A pull request whose author is neither Dependabot nor one of our apps is left alone.
 - Our app's pull request is `arm` when our app wrote and committed every commit, every changed path
-  matches a bot path, and each workflow reference a changed workflow file adds names a commit on the
-  default branch of a repository that is ours for the judging organization. Otherwise it is left
-  alone.
+  matches a bot path or is a shared copy that matches what `sync` produces from the merge base and
+  the template at the pinned release, and each workflow reference a changed workflow file adds names
+  a commit on the default branch of a repository that is ours for the judging organization.
+  Otherwise it is left alone.
 - Dependabot's pull request is `arm` when Dependabot wrote every commit, GitHub committed and signed
   it, it changes only the files Dependabot changes, and every dependency it adds is ours; at least
-  one must be judged. Otherwise it needs a dependency review.
+  one must be judged. An app commit on Dependabot's pull request is trusted by content, not by who
+  wrote it: each changed shared copy at the head equals what `sync` produces from the merge base and
+  the template at the pinned release, no `Cargo.toml` or `Cargo.lock` is changed by an app commit,
+  and changed workflows move only template pin lines, each naming the pinned release. Otherwise it
+  needs a dependency review.
 - A crates.io version is ours when every owner is one of ours (crates-io-owners.txt) and trusted
   publishing recorded a run of a repository that is ours, which was the release workflow's caller
   at a commit on that repository's default branch and called the template repository's release
@@ -48,7 +53,9 @@ not be armed):
 `decide` (name provisional) turns a verdict into what the arm workflow does, in this order:
 - A head that is not the event's: nothing (the later push's run decides).
 - An author that is not Dependabot or one of our apps: nothing.
-- A `--sender` that is not the author: Dependabot's becomes a review, our app's is not ours.
+- A `--sender` that is not the author turns Dependabot's into a review and our app's into `leave`,
+  except that when the author is Dependabot and the sender is one of our apps, `decide` keeps the
+  verdict `classify` gave.
 - `arm` with the dependency-review label on: disarm when armed, otherwise nothing (the review arms
   it).
 - `arm`: arm. `review`: review (disarm, label, comment). Otherwise: disarm when armed.
@@ -83,6 +90,7 @@ that a shell can act on the state without reading prose. It needs GH_TOKEN, exit
 request or its queue entry cannot be read, and 2 for bad usage.
 """
 
+import base64
 import collections
 import contextlib
 import fnmatch
@@ -97,10 +105,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, here)
 import crates_io_owners  # noqa: E402
 import organization  # noqa: E402
+import shared_copies  # noqa: E402
 
+TEMPLATE_ROOT = os.path.dirname(here)  # the .crate-workflows checkout root
+LOCAL_MANIFEST = os.path.join(TEMPLATE_ROOT, 'shared-copies.toml')
 DEPENDABOT = 'dependabot[bot]'  # the login Dependabot's pull requests and commits carry
 CRATES_IO_SOURCES = ('registry+https://github.com/rust-lang/crates.io-index',
                      'sparse+https://index.crates.io/')  # the Cargo.lock sources that mean crates.io
@@ -136,6 +148,10 @@ class ReadError(Exception):
 
 class NotFound(ReadError):
     """The server answered 404."""
+
+
+class ModeError(Exception):
+    """A file's mode is not a regular file mode this helper accepts."""
 
 
 class HttpReader:
@@ -229,6 +245,202 @@ def read_file(reader, repository, path, sha):
                              raw=True)
     except NotFound:
         return ''
+
+
+def read_file_bytes(reader, repository, path, sha):
+    """A file's bytes at a commit, or None on NotFound (name provisional)."""
+    try:
+        answer = reader.github(
+            f'/repos/{repository}/contents/{urllib.parse.quote(path)}?ref={sha}')
+    except NotFound:
+        return None
+    if (not isinstance(answer, dict) or answer.get('type') != 'file'
+            or answer.get('encoding') != 'base64' or not isinstance(answer.get('content'), str)):
+        raise ReadError(f'{path}: unexpected contents answer')
+    try:
+        return base64.b64decode(answer['content'])
+    except ValueError as error:
+        raise ReadError(f'{path}: {error}') from None
+
+
+def tree_modes(reader, repository, sha, cache):
+    """{path: mode} for a commit, cached under (repository, sha) (name provisional)."""
+    key = (repository, sha)
+    if key in cache:
+        return cache[key]
+    answer = reader.github(f'/repos/{repository}/git/trees/{sha}?recursive=1')
+    if (not isinstance(answer, dict) or answer.get('truncated') is not False
+            or not isinstance(answer.get('tree'), list)):
+        raise ReadError(f'{repository}@{sha}: unexpected tree answer')
+    modes = {}
+    for entry in answer['tree']:
+        if (not isinstance(entry, dict) or not isinstance(entry.get('path'), str)
+                or not isinstance(entry.get('mode'), str)):
+            raise ReadError(f'{repository}@{sha}: unexpected tree entry')
+        modes[entry['path']] = entry['mode']
+    cache[key] = modes
+    return modes
+
+
+def read_contents(reader, repository, path, sha, cache):
+    """(bytes, executable) at a commit, or None; another mode raises ModeError."""
+    data = read_file_bytes(reader, repository, path, sha)
+    if data is None:
+        return None
+    mode = tree_modes(reader, repository, sha, cache).get(path)
+    if mode == '100755':
+        return data, True
+    if mode == '100644':
+        return data, False
+    raise ModeError(f'{path}: mode {mode}')
+
+
+def read_text_at(reader, repository, path, sha):
+    """A file's text at a commit, or None; non-UTF-8 raises ReadError."""
+    data = read_file_bytes(reader, repository, path, sha)
+    if data is None:
+        return None
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError as error:
+        raise ReadError(f'{path}: {error}') from None
+
+
+def local_manifest(manifest=None):
+    """The manifest at the workflow's own commit, never reading scaffold/ (name provisional)."""
+    if manifest is not None:
+        return manifest
+    try:
+        with open(LOCAL_MANIFEST, encoding='utf-8') as handle:
+            text = handle.read()
+        return shared_copies.parse_manifest(text)
+    except (OSError, UnicodeDecodeError, shared_copies.ManifestError) as error:
+        raise ReadError(str(error)) from None
+
+
+def shared_copy_paths(manifest):
+    return set(manifest['files']) | set(manifest['parts'])
+
+
+def head_template_pin(reader, repository, pull_request, template):
+    """(sha, error): the one template pin the head's callers name, on the template's default
+    branch (name provisional)."""
+    head_sha = pull_request['head_sha']
+    try:
+        entries = reader.github(
+            f'/repos/{repository}/contents/.github/workflows?ref={head_sha}')
+    except NotFound:
+        entries = []
+    if not isinstance(entries, list):
+        raise ReadError(f'{repository}: unexpected .github/workflows answer')
+    shas = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get('name'), str):
+            raise ReadError(f'{repository}: unexpected .github/workflows entry')
+        if entry.get('type') != 'file':
+            continue
+        name = entry['name']
+        if not (name.endswith('.yml') or name.endswith('.yaml')):
+            continue
+        text = read_file(reader, repository, f'.github/workflows/{name}', head_sha)
+        for _value, _workflow, sha, _tag in shared_copies.template_pins(
+                text, template['repository']):
+            shas.add(sha)
+    if len(shas) != 1:
+        return None, ('template pin', "the head's callers do not name one template release")
+    sha = next(iter(shas))
+    if not on_default_branch(reader, template['repository'], sha):
+        return None, ('template pin', "the pinned commit is not on the template's default branch")
+    return sha, None
+
+
+def check_shared_copies(reader, repository, pull_request, paths, manifest, template):
+    """(findings, failed) for the changed shared copies (name provisional)."""
+    paths = list(dict.fromkeys(paths))
+    if not paths:
+        return [], False
+    pin_sha, pin_error = head_template_pin(reader, repository, pull_request, template)
+    if pin_error is not None:
+        return [pin_error], True
+    manifest_bytes = read_file_bytes(reader, template['repository'], 'shared-copies.toml',
+                                     pin_sha)
+    if manifest_bytes is None:
+        pinned_manifest = {'files': (), 'parts': {}}
+    else:
+        try:
+            pinned_manifest = shared_copies.parse_manifest(manifest_bytes.decode('utf-8'))
+        except UnicodeDecodeError as error:
+            raise ReadError(f'shared-copies.toml: {error}') from None
+        except shared_copies.ManifestError as error:
+            raise ReadError(str(error)) from None
+    head_sha = pull_request['head_sha']
+    exceptions_bytes = read_file_bytes(reader, repository,
+                                       '.github/shared-copy-exceptions', head_sha)
+    if exceptions_bytes is None:
+        exceptions_text = ''
+    else:
+        try:
+            exceptions_text = exceptions_bytes.decode('utf-8')
+        except UnicodeDecodeError as error:
+            raise ReadError(f'.github/shared-copy-exceptions: {error}') from None
+    entries, errors = shared_copies.parse_exceptions_text(
+        exceptions_text, '.github/shared-copy-exceptions', pinned_manifest)
+    if errors:
+        return [('.github/shared-copy-exceptions', errors[0])], True
+    exceptions = set(entries)
+    findings = []
+    failed = False
+    tree_cache = {}
+    merge_base_sha = pull_request['merge_base_sha']
+    for path in paths:
+        path_failed = False
+        try:
+            old = read_contents(reader, repository, path, merge_base_sha, tree_cache)
+            new = read_contents(reader, repository, path, head_sha, tree_cache)
+            template_content = read_contents(reader, template['repository'], f'scaffold/{path}',
+                                             pin_sha, tree_cache)
+        except ModeError:
+            findings.append((path, "differs from the release's copy"))
+            failed = True
+            continue
+        old_bytes = None if old is None else old[0]
+        old_exec = None if old is None else old[1]
+        template_bytes = None if template_content is None else template_content[0]
+        template_exec = None if template_content is None else template_content[1]
+        if path in pinned_manifest['files'] or path in pinned_manifest['parts']:
+            if template_content is None:
+                path_failed = True
+            else:
+                expected_bytes, _changed, error = shared_copies.synced_path(
+                    pinned_manifest, path, old_bytes, template_bytes, exceptions)
+                if error is not None:
+                    path_failed = True
+                else:
+                    if path in pinned_manifest['files']:
+                        expected_exec = old_exec if path in exceptions else template_exec
+                    else:
+                        expected_exec = old_exec if old is not None else False
+                    if expected_bytes is None:
+                        matches = new is None
+                    elif new is None:
+                        matches = False
+                    else:
+                        matches = new[0] == expected_bytes and new[1] == expected_exec
+                    if not matches:
+                        path_failed = True
+        else:
+            if old_bytes is None:
+                matches = new is None
+            elif new is None:
+                matches = False
+            else:
+                matches = new[0] == old_bytes and new[1] == old_exec
+            if not matches:
+                path_failed = True
+        if path_failed:
+            findings.append((path, "differs from the release's copy"))
+            failed = True
+    return findings, failed
 
 
 def read_pull_request(reader, repository, number):
@@ -465,7 +677,7 @@ def is_workflow(path):
     return matches_any(path, ('.github/workflows/*.yml', '.github/workflows/*.yaml'))
 
 
-def check_own_app(reader, repository, pull_request, bot_paths, apps, judging, template):
+def check_own_app(reader, repository, pull_request, bot_paths, apps, judging, template, manifest):
     findings = []
     failed = False
     if not bot_paths:
@@ -478,13 +690,18 @@ def check_own_app(reader, repository, pull_request, bot_paths, apps, judging, te
         elif committer not in apps:
             failed = True
             findings.append((f'commit {n}', f'committed by {committer}, not by our app'))
+    shared_paths = shared_copy_paths(manifest)
     inside = []
+    shared_changed = []
     for path in pull_request['files']:
         if matches_any(path, bot_paths):
             inside.append(path)
+        elif path in shared_paths:
+            shared_changed.append(path)
         else:
             failed = True
             findings.append((path, 'outside the paths this repository lets its own apps change'))
+    shared_changed = list(dict.fromkeys(shared_changed))
     references = []
     for path in inside:
         if is_workflow(path):
@@ -494,32 +711,91 @@ def check_own_app(reader, repository, pull_request, bot_paths, apps, judging, te
                 if not ours:
                     failed = True
                     findings.append((subject, text))
+    shared_findings, shared_failed = check_shared_copies(
+        reader, repository, pull_request, shared_changed, manifest, template)
+    findings.extend(shared_findings)
+    if shared_failed:
+        failed = True
     if failed:
         return 'leave', findings
-    findings = [(path, 'within the bot paths') for path in inside] + references
+    findings = ([(path, 'within the bot paths') for path in inside]
+                + [(path, 'within the shared copies') for path in shared_changed] + references)
     return 'arm', findings
 
 
-def check_dependabot(reader, repository, pull_request, owners, judging, template):
+def check_dependabot(reader, repository, pull_request, owners, judging, template, apps, manifest):
     findings = []
     failed = False
     ours_count = 0
     judged = 0
+    shared_paths = shared_copy_paths(manifest)
+    has_app_commit = False
     for n, (author, committer, verified) in enumerate(pull_request['commits'], 1):
-        if author != DEPENDABOT:
+        if author == DEPENDABOT:
+            if committer != 'web-flow':
+                failed = True
+                findings.append((f'commit {n}',
+                                 f'committed by {committer}, not by GitHub for Dependabot'))
+            elif not verified:
+                failed = True
+                findings.append((f'commit {n}', 'not signed by GitHub'))
+        elif author not in apps:
             failed = True
             findings.append((f'commit {n}', f'authored by {author}'))
-        elif committer != 'web-flow':
+        elif committer not in apps:
             failed = True
-            findings.append((f'commit {n}', f'committed by {committer}, not by GitHub for Dependabot'))
-        elif not verified:
-            failed = True
-            findings.append((f'commit {n}', 'not signed by GitHub'))
+            findings.append((f'commit {n}', f'committed by {committer}, not by our app'))
+        else:
+            has_app_commit = True
     files = list(dict.fromkeys(pull_request['files']))
     for path in files:
-        if not matches_any(path, DEPENDABOT_PATHS):
-            failed = True
-            findings.append((path, 'Dependabot does not change this file'))
+        if matches_any(path, DEPENDABOT_PATHS):
+            continue
+        if has_app_commit and path in shared_paths:
+            continue
+        failed = True
+        findings.append((path, 'Dependabot does not change this file'))
+    shared_changed = [path for path in files if path in shared_paths]
+    if has_app_commit:
+        for path in files:
+            if path.split('/')[-1] in ('Cargo.toml', 'Cargo.lock'):
+                failed = True
+                findings.append((path, 'an app commit changes a dependency file'))
+        moved_by_path = {}
+        for path in files:
+            if not is_workflow(path):
+                continue
+            old = read_file(reader, repository, path, pull_request['merge_base_sha'])
+            new = read_file(reader, repository, path, pull_request['head_sha'])
+            pairs = shared_copies.pin_line_changed(old, new, template['repository'])
+            if pairs is None:
+                failed = True
+                findings.append((path, 'a workflow changed beyond a template pin line'))
+            else:
+                moved_by_path[path] = pairs
+        moved_any = any(moved_by_path.values())
+        if moved_any or shared_changed:
+            pin_sha, pin_error = head_template_pin(reader, repository, pull_request, template)
+            if pin_error is not None:
+                failed = True
+                findings.append(pin_error)
+            for path, pairs in moved_by_path.items():
+                for _old_value, new_value in pairs:
+                    parsed = shared_copies.parse_template_pin(new_value, template['repository'])
+                    if pin_error is not None or parsed is None or parsed[1] != pin_sha:
+                        failed = True
+                        findings.append((path, 'a moved pin names another template release'))
+            if shared_changed:
+                if pin_error is None:
+                    shared_findings, shared_failed = check_shared_copies(
+                        reader, repository, pull_request, shared_changed, manifest, template)
+                    findings.extend(shared_findings)
+                    if shared_failed:
+                        failed = True
+                else:
+                    for path in shared_changed:
+                        failed = True
+                        findings.append((path, "differs from the release's copy"))
     changed = set(files)
     for path in files:
         if path.split('/')[-1] == 'Cargo.toml':
@@ -585,21 +861,25 @@ def check_dependabot(reader, repository, pull_request, owners, judging, template
     return ('arm' if not failed and ours_count else 'review'), findings
 
 
-def classify(reader, repository, pull_request, bot_paths, owners, template=None, apps=None):
+def classify(reader, repository, pull_request, bot_paths, owners, template=None, apps=None,
+             manifest=None):
     """(verdict, findings), findings a list of (subject, text)."""
     if template is None or apps is None:
         settings = organization.read_settings()
         template = template or organization.template_from(settings)
         apps = organization.app_logins(settings) if apps is None else apps
+    manifest = local_manifest(manifest)
     judging = repository.split('/', 1)[0]
     notice = organization.mismatch_notice('bot_pull_request', judging, template)
     if notice:
         print(notice, file=sys.stderr)
     author = pull_request['author']
     if author == DEPENDABOT:
-        return check_dependabot(reader, repository, pull_request, owners, judging, template)
+        return check_dependabot(reader, repository, pull_request, owners, judging, template,
+                                apps, manifest)
     if author in apps:
-        return check_own_app(reader, repository, pull_request, bot_paths, apps, judging, template)
+        return check_own_app(reader, repository, pull_request, bot_paths, apps, judging, template,
+                             manifest)
     return 'leave', [('author', f'{author} is not a bot of ours')]
 
 
@@ -635,7 +915,7 @@ def decide(verdict, head, author, labels, armed, event_head='', sender='', queue
     if author != DEPENDABOT and author not in apps:
         return 'none', f'{author} is not a bot this workflow arms'
     why = ''
-    if sender and sender != author:
+    if sender and sender != author and not (author == DEPENDABOT and sender in apps):
         verdict = 'review' if author == DEPENDABOT else 'leave'
         event = 'push' if author == DEPENDABOT else 'event'  # Dependabot's sender is only ever a push's
         why = f'the {event} was sent by {sender}, not {author}'
@@ -1236,6 +1516,135 @@ def selftest():
                    workflow_text(f'{check_yml}@{pin_old}', f'taiki-e/install-action@{pin_old}'),
                    workflow_text(f'{check_yml}@{pin_new}', f'taiki-e/install-action@{pin_new}'))
 
+    # Shared copies: the content rule for an app commit on Dependabot's pull request and for our
+    # app's own shared-copy change.
+    def contents(data):
+        if isinstance(data, str):
+            data = data.encode('utf-8')
+        return {'type': 'file', 'encoding': 'base64',
+                'content': base64.b64encode(data).decode('ascii')}
+
+    def tree(entries):
+        items = list(entries.items()) if isinstance(entries, dict) else list(entries)
+        return {'tree': [{'path': path, 'mode': mode, 'type': 'blob'}
+                         for path, mode in items],
+                'truncated': False}
+
+    def add_tree(g, repository, sha, entries):
+        g[f'/repos/{repository}/git/trees/{sha}?recursive=1'] = tree(entries)
+
+    shared_path = '.githooks/pre-commit'
+    shared_bytes = b'#!/bin/sh\necho shared\n'
+    shared_template_manifest = 'files = [".githooks/pre-commit"]\n'
+
+    def pin_text(sha, tag='v39', workflow='check.yml'):
+        return f'{workflows}/.github/workflows/{workflow}@{sha} # {tag}'
+
+    def pin_workflow(*values, extra=''):
+        return 'jobs:\n' + ''.join(
+            f'  j{i}:\n    uses: {value}\n' for i, value in enumerate(values)) + extra
+
+    def add_template_shared(g, pin=pin_new, template_bytes=shared_bytes,
+                            template_mode='100755', manifest_text=None,
+                            template_repo=workflows):
+        if manifest_text is None:
+            manifest_text = shared_template_manifest
+        g[f'/repos/{template_repo}/contents/shared-copies.toml?ref={pin}'] = contents(manifest_text)
+        g[f'/repos/{template_repo}/contents/scaffold/{shared_path}?ref={pin}'] = contents(
+            template_bytes)
+        add_tree(g, template_repo, pin, {f'scaffold/{shared_path}': template_mode})
+
+    def shared_world(author, commits, files, old_bytes=shared_bytes, head_bytes=shared_bytes,
+                     old_mode='100755', head_mode='100755', template_bytes=shared_bytes,
+                     template_mode='100755', old_workflow=None, new_workflow=None,
+                     callers=None, main_status='ahead', pin=pin_new, caller_name='ci.yml',
+                     caller_text=None, manifest_text=None):
+        if old_workflow is None:
+            old_workflow = pin_workflow(pin_text(pin_old, 'v39'))
+        if new_workflow is None:
+            new_workflow = pin_workflow(pin_text(pin, 'v40'))
+        if caller_text is None:
+            caller_text = new_workflow
+        contents_pairs = [(shared_path, contents(old_bytes), contents(head_bytes))]
+        if workflow_path in files:
+            contents_pairs.append((workflow_path, old_workflow, new_workflow))
+        g = world(author, commits, files, contents_pairs)
+        add_template_shared(g, pin=pin, template_bytes=template_bytes,
+                            template_mode=template_mode, manifest_text=manifest_text)
+        add_tree(g, repo, merge_base, {shared_path: old_mode})
+        add_tree(g, repo, head, {shared_path: head_mode})
+        g[f'/repos/{repo}/contents/.github/shared-copy-exceptions?ref={head}'] = NOT_FOUND
+        if callers is None:
+            callers = [{'type': 'file', 'name': caller_name}]
+        g[f'/repos/{repo}/contents/.github/workflows?ref={head}'] = callers
+        if caller_name:
+            g[contents_key(f'.github/workflows/{caller_name}', head)] = caller_text
+        on_main(g, workflows, pin, main_status)
+        return g
+
+    case('Dependabot, a true sync app commit', 'arm', default_branch_text,
+         shared_world(DEPENDABOT, [dependabot, smelter], [workflow_path, shared_path]))
+    case('Dependabot commits only, changing a shared copy', 'review',
+         'Dependabot does not change this file',
+         shared_world(DEPENDABOT, [dependabot], [workflow_path, shared_path]))
+    forged_world = shared_world(DEPENDABOT, [dependabot, smelter],
+                                [workflow_path, shared_path], head_bytes=b'forged\n')
+    case('Dependabot, a forged app commit', 'review', "differs from the release's copy",
+         forged_world)
+    case('Dependabot, the wrong executable bit', 'review', "differs from the release's copy",
+         shared_world(DEPENDABOT, [dependabot, smelter], [workflow_path, shared_path],
+                      template_mode='100755', head_mode='100644'))
+    case('Dependabot, the wrong executable bit the other way', 'review',
+         "differs from the release's copy",
+         shared_world(DEPENDABOT, [dependabot, smelter], [workflow_path, shared_path],
+                      template_mode='100644', head_mode='100755'))
+    case('Dependabot, a symbolic link shared copy', 'review',
+         "differs from the release's copy",
+         shared_world(DEPENDABOT, [dependabot, smelter], [workflow_path, shared_path],
+                      head_mode='120000'))
+    case('Dependabot, a symbolic link template source', 'review',
+         "differs from the release's copy",
+         shared_world(DEPENDABOT, [dependabot, smelter], [workflow_path, shared_path],
+                      template_mode='120000'))
+    case('Dependabot, an app commit changing a workflow beyond a pin line', 'review',
+         'a workflow changed beyond a template pin line',
+         shared_world(DEPENDABOT, [dependabot, smelter], [workflow_path],
+                      old_workflow=pin_workflow(pin_text(pin_old, 'v39')),
+                      new_workflow=pin_workflow(pin_text(pin_new, 'v40'),
+                                                extra='  extra:\n    run: echo hi\n')))
+    case('Dependabot, a moved pin changing one workflow for another', 'review',
+         'a workflow changed beyond a template pin line',
+         shared_world(DEPENDABOT, [dependabot, smelter], [workflow_path],
+                      old_workflow=pin_workflow(pin_text(pin_old, 'v1', workflow='arm.yml')),
+                      new_workflow=pin_workflow(pin_text(pin_new, 'v2', workflow='weekly.yml'))))
+    dependabot_case('Dependabot, an app commit changing Cargo.lock', 'review',
+                    'an app commit changes a dependency file',
+                    commits=[dependabot, smelter])
+    case('Dependabot, a pinned commit off the template main', 'review',
+         "not on the template's default branch",
+         shared_world(DEPENDABOT, [dependabot, smelter], [workflow_path, shared_path],
+                      main_status='diverged'))
+    case('Dependabot, a shared copy with no caller pin', 'review',
+         'do not name one template release',
+         shared_world(DEPENDABOT, [dependabot, smelter], [shared_path], callers=[]))
+    two_pin_world = shared_world(
+        DEPENDABOT, [dependabot, smelter], [shared_path],
+        callers=[{'type': 'file', 'name': 'ci.yml'},
+                 {'type': 'file', 'name': 'other.yml'}])
+    two_pin_world[contents_key('.github/workflows/ci.yml', head)] = pin_workflow(
+        pin_text(pin_old, 'v39'))
+    two_pin_world[contents_key('.github/workflows/other.yml', head)] = pin_workflow(
+        pin_text(pin_new, 'v40'))
+    case('Dependabot, a shared copy whose callers name two pins', 'review',
+         'do not name one template release', two_pin_world)
+    case('our app, a true sync shared copy', 'arm', 'within the shared copies',
+         shared_world('partsfoundry-smelter[bot]', [smelter], [shared_path]),
+         bot_paths=['CHANGELOG.md'])
+    case('our app, a forged shared copy', 'leave', "differs from the release's copy",
+         shared_world('partsfoundry-smelter[bot]', [smelter], [shared_path],
+                      head_bytes=b'forged\n'),
+         bot_paths=['CHANGELOG.md'])
+
     # direct assertions first, so that a broken path rule is the first failure
     direct = [
         ('path_matches a workflow', path_matches('.github/workflows/ci.yml', '.github/workflows/*.yml'), True),
@@ -1327,6 +1736,13 @@ def selftest():
          'calef is not a bot'),
         ('decide, Dependabot pushed by a person', ('arm', H, DEP, [], False, H, 'calef'), 'review',
          f'the push was sent by calef, not {DEP}'),
+        ('decide, Dependabot pushed by our app', ('arm', H, DEP, [], False, H, OURS), 'arm',
+         'every change is ours'),
+        ('decide, Dependabot pushed by our app, review',
+         ('review', H, DEP, [], False, H, OURS), 'review',
+         'a change needs a dependency review'),
+        ('decide, review, no sender', ('review', H, DEP, [], False), 'review',
+         'a change needs a dependency review'),
         ('decide, our app pushed by a person', ('arm', H, OURS, [], True, H, 'calef'), 'disarm',
          'the event was sent by calef'),
         ('decide, our app marked ready by a person', ('arm', H, OURS, [], False, H, 'calef'), 'none',
@@ -1555,6 +1971,20 @@ def selftest():
                                          ['CHANGELOG.md'], ours_owners, template, frozenset())
         if got_verdict != 'leave' or not any('is not a bot of ours' in t for _, t in findings):
             fail('empty app logins', f'{login} should be left, got {got_verdict}: {findings}')
+        checked += 1
+    # local_manifest reads only shared-copies.toml, never scaffold/.
+    with tempfile.TemporaryDirectory() as d:
+        manifest_path = os.path.join(d, 'shared-copies.toml')
+        with open(manifest_path, 'w') as f:
+            f.write('files = [".githooks/pre-commit"]\n')
+        saved = globals()['LOCAL_MANIFEST']
+        try:
+            globals()['LOCAL_MANIFEST'] = manifest_path
+            got = local_manifest()
+        finally:
+            globals()['LOCAL_MANIFEST'] = saved
+        if got != {'files': ('.githooks/pre-commit',), 'parts': {}}:
+            fail('local_manifest in a temporary root', f'got {got!r}')
         checked += 1
     print(f'bot_pull_request selftest: {checked} cases passed')
     return 0
