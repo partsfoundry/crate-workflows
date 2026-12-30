@@ -18,7 +18,7 @@
 #    purpose: a library's dependents resolve their own lockfile, and the tool reads the crate's own
 #    items, so a lockfile bump moves no item the check can see.
 # 2. HEAD is checked against the baseline (helpers/semver-run.sh: the newest release tag, else the
-#    last published version). No major finding ends the rule there.
+#    last published version of a crate that may be published). No major finding ends the rule there.
 # 3. Otherwise the merge base is checked against the same baseline, in its own worktree outside the
 #    checkout (two copies of one package under one root make cargo-semver-checks refuse both), with
 #    the same release type as HEAD, and helpers/semver_major.py keeps only the major findings the
@@ -281,6 +281,30 @@ selftest() {
 		echo "FAIL a pre-release ran no checks against v0.1.0-pre.1"
 		grep -E 'Checked|Summary' semver-report.txt
 		failed=1
+	fi
+
+	# An unpublished crate with no release tag has no baseline: another crate may hold its name on
+	# crates.io, so the rule does not run cargo-semver-checks against it.
+	git checkout -q --orphan unpublished
+	cat >Cargo.toml <<-'EOF'
+		[package]
+		name = "compositor"
+		version = "0.1.0"
+		edition = "2021"
+		publish = false
+	EOF
+	printf 'pub fn kept() {}\npub fn doomed() {}\n' >src/lib.rs
+	git add Cargo.toml src/lib.rs
+	git commit -qm 'unpublished crate'
+	unpublished="$(git rev-parse HEAD)"
+	printf '/// Kept.\npub fn kept() {}\npub fn doomed() {}\n' >src/lib.rs
+	git commit -qam 'document kept'
+	expect 'an unpublished crate with no tag has no baseline' "$unpublished" ran quiet
+	if ! grep -qF 'baseline: none' "$work/log" || ! grep -qF 'no baseline' semver-report.txt; then
+		echo "FAIL an unpublished crate with no tag did not report no baseline"
+		failed=1
+	else
+		echo "ok an unpublished crate with no tag reports no baseline"
 	fi
 
 	# The labeler checks out with `filter: blob:none`, so the release's files are not on disk and
