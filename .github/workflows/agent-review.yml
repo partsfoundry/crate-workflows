@@ -1,0 +1,77 @@
+# The shared agent review workflow (provisional name) posts one commit status, `agent review`, on
+# the pull request's head commit or the merge queue's commit. The state is `success` only when the
+# pull request is open, its base is the default branch, the newest submitted review by the reviewer
+# App (`nifeos-reviewer` Bot) is `APPROVED` on the head commit, that approval is strictly newer than
+# the last base change (a person's base ref change or GitHub's automatic base change), and two
+# readings made one after the other agree; otherwise the state is `pending`, never `failure`. On a
+# merge group every pull request of the group must qualify, the status goes on
+# `merge_group.head_sha`, and the job retries up to five pairs ten seconds apart while the queue
+# moves, still posting one status. Concurrency serializes runs for one pull request without
+# cancelling, and gives a fork event or a dry run its own group. A pull request from a fork cannot
+# post a status from its events, so a maintainer starts the caller by hand with
+# `pull-request: <number>`; a dry run posts nothing. The job checks out only this repository's
+# helpers at `job.workflow_sha` and runs none of the pull request's code. It names no permission of
+# its own and takes the caller's grant. A failed read posts a `pending` status on the commit it
+# knows. Every name here is provisional until the naming pass.
+
+name: agent review
+
+on:
+  workflow_call:
+    inputs:
+      pull-request:
+        description: The pull request to report on; 0 means the one the event names.
+        type: number
+        default: 0
+      dry-run:
+        description: Read and print the decision, and post no status.
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ (inputs.dry-run || (github.event.pull_request && inputs.pull-request == 0 && github.event.pull_request.head.repo.full_name != github.repository)) && format('agent-review-no-status-{0}', github.run_id) || format('agent-review-{0}', github.event.pull_request.number || github.event.merge_group.head_ref || inputs.pull-request) }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  report:
+    name: report the review
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: helpers
+          persist-credentials: false
+      - name: report the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_PR: ${{ github.event.pull_request.number }}
+          EVENT_HEAD: ${{ github.event.pull_request.head.sha }}
+          HEAD_FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+          MERGE_GROUP_HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+          MERGE_GROUP_BASE_REF: ${{ github.event.merge_group.base_ref }}
+          MERGE_GROUP_HEAD_REF: ${{ github.event.merge_group.head_ref }}
+          INPUT_PR: ${{ inputs.pull-request }}
+          DRY_RUN: ${{ inputs.dry-run }}
+          TARGET_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 .crate-workflows/helpers/agent_review.py report \
+            --repository "$GITHUB_REPOSITORY" \
+            --event "$EVENT_NAME" \
+            --pull-request "${INPUT_PR:-0}" \
+            --event-pull-request "${EVENT_PR:-0}" \
+            --event-head "${EVENT_HEAD:-}" \
+            --head-from-fork "${HEAD_FROM_FORK:-false}" \
+            --merge-group-head-sha "${MERGE_GROUP_HEAD_SHA:-}" \
+            --merge-group-base-ref "${MERGE_GROUP_BASE_REF:-}" \
+            --merge-group-head-ref "${MERGE_GROUP_HEAD_REF:-}" \
+            --target-url "${TARGET_URL:-}" \
+            --dry-run "${DRY_RUN:-false}"

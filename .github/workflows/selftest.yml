@@ -671,7 +671,8 @@ jobs:
       proofs-contract, proofs-fixture, weekly-contract, mutation-contract, mutation-fixture,
       mutation-diff, mutation-history, semver-rule, fuzz-clean, fuzz-default, fuzz-crash,
       proofs-loom, proofs-shards, falsify-targets, loom-broken, tests-32-bit-broken,
-      arm-ours, arm-person, arm-dependabot, arm-fold, arm-fold-archive, stale-dry-run, recut-plan]
+      arm-ours, arm-person, arm-dependabot, arm-fold, arm-fold-archive, stale-dry-run, recut-plan,
+      agent-review-dry-run]
     if: ${{ (github.event_name == 'merge_group' || !cancelled()) && (github.event_name != 'push' || contains(needs.lint.outputs.jobs, ',release,')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -848,6 +849,20 @@ jobs:
       exempt-labels: |
         needs-bench, bump-blocked
         held
+
+  # The agent review workflow, dry: it reads this repository's pull request #202 and posts no
+  # status, proving the shared workflow and its helper run with the grant a caller gives.
+  agent-review-dry-run:
+    name: selftest (agent review, dry run)
+    needs: lint
+    if: contains(needs.lint.outputs.jobs, ',agent-review-dry-run,')
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/agent-review.yml
+    with:
+      dry-run: true
+      pull-request: 202
 
   # The recut plan, live and read-only: it reads this repository's own open pull requests, prints
   # what it would dispatch for each armed app pull request that is behind main, and dispatches
