@@ -6,6 +6,9 @@ weekly `stranger cadence` job fails when the last run is past 28 days.
 
 ## The two steps
 
+The calling lane is the piece of work that asked for the run, and its `senior-engineer` is the
+maintainer or agent who leads it.
+
 1. **The stranger runs with a purpose and no checklist.** The calling lane starts a fresh agent
    with no memory, instructions or other context about the project, on a clean stock Ubuntu host,
    cloning the repository from GitHub. It gives the stranger a purpose, such as using the crate in
@@ -33,7 +36,8 @@ The README must name:
 - the build and test commands, with any feature a test target needs;
 - the bare-metal build with `rustup target add`;
 - the Kani install before the first `cargo kani`;
-- how long the proofs take and how to run one harness;
+- how long the proofs take;
+- how to run one harness;
 - what a passing run prints that looks alarming;
 - how to run and revert one falsification patch;
 - how to check the minimum Rust version.
@@ -77,9 +81,10 @@ other work, and otherwise goes on the repository's cleanup issue, the one open i
 `Cleanup: small findings` (open it if there is none). Report a vulnerability privately, as
 `SECURITY.md` says, never in a public issue. When the report describes one, hold back the report,
 its link and each assessment row that describes the vulnerability until a release carries the
-fix, or until the default branch does when the crate has no release. Link each public issue from
-that paragraph. The report sits in its own folder because the prose gates read `docs/*.md` only, and
-the vocabulary, spelling, service-model and link checks of `check / standalone` skip a report of
-that name there; a report kept unchanged is not written to pass them.
+fix, or until the default branch does when the crate has no release. Set the date without waiting
+for the fix. Link each public issue from that paragraph. The report sits in
+its own folder because the prose gates read `docs/*.md` only, and the vocabulary, spelling,
+service-model and link checks of `check / standalone` skip a report of that name there; a report
+kept unchanged is not written to pass them.
 
 Last run: none
