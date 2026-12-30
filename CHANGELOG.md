@@ -11,7 +11,42 @@ are in [CHANGELOG-v15-and-earlier.md](CHANGELOG-v15-and-earlier.md).
 
 ## Unreleased
 
-Changes for the next release are in changelog.d/.
+Nothing yet.
+
+## v41 (2026-12-30)
+
+- `arm.yml` counts a repository whose owner is in `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` as
+  ours. It takes a `withhold` input that withholds arming without adding the dependency-review
+  label. It takes an `environment` input, under which a caller also passes the environment's
+  `AUTOMATION_APP_ID` and `AUTOMATION_APP_KEY` secrets by name. An adopter sets
+  `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` before it takes this release, or `arm.yml` fails and
+  names it.
+
+- `helpers/name_census_json.py` reads rustdoc JSON format 62, which nightly 2026-12-30 writes, so
+  the census selftest and the release gate's census pass on that nightly.
+
+- The label palette names `needs-orchestrator` (`aa7700`) and moves `needs-maintainer` to `cc5500`:
+  `script/check-settings` reports neither as unnamed, and a labels-only repair recolors each where a
+  repository already has it (#614).
+
+- The architect label rules allow a tag pin on a repository of the organization's
+  `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` or one `organization.owns` counts. An organization the
+  legacy settings do not name sets that variable, or the labeler holds the pull request. A fork
+  pull request there is judged with empty own organizations.
+
+- The crates.io owner and sibling organization readers in the release workflow come from the
+  organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` and `CRATE_WORKFLOWS_OWN_ORGANIZATIONS`
+  variables, with legacy fallback for an organization the legacy settings name.
+
+- A Dependabot template bump to a release on main brings the shared copies with it. They arrive in
+  one app commit on the bump branch. `shared-copies.toml` names them. That commit is judged by
+  content. Each changed shared copy must equal what `sync` produces for the pinned release. A
+  changed workflow may move only template pin lines. A difference goes to dependency review. A
+  failed `sync` job leaves the pull request unarmed. `weekly / shared copies` now fails on a
+  finding. partsfoundry/crate-workflows#642 lists the callers that must run `sync` by hand once.
+
+- `scaffold/` and `shared-copies.toml` no longer carry the Work and escaped-defect issue forms.
+  Agents use the forms of nifeos/agent_workflow (nifeos/agent_workflow#922).
 
 ## v40 (2026-12-28)
 
@@ -36,15 +71,6 @@ Changes for the next release are in changelog.d/.
   for the organizations the legacy settings name. It refuses a missing, empty or malformed variable
   with the variable, organization and documentation page named, and reads repository overrides
   over organization values through the API; no workflow or script uses the reader yet.
-
-## v39 (2026-12-27)
-
-### Shared copies in a release bump
-
-- `shared-copies.toml` lists the whole files and page parts a release carries, and `helpers/shared_copies.py` checks or syncs them.
-- `.github/shared-copy-exceptions` lets a repository keep a shared copy different with a reason.
-- `weekly / shared copies` warns when a shared copy differs from the pinned release.
-- `canary adopt` moves the shared copies with its adoption pull request; a Dependabot template bump does not yet.
 
 ## BUGS
 

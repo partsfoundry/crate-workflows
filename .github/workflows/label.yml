@@ -231,10 +231,11 @@ jobs:
           fi
           rustup toolchain install stable --profile minimal
           cargo +stable semver-checks --version >/dev/null 2>&1 || cargo install --locked cargo-semver-checks
-          # The baseline is the newest release tag before this commit, else the last published
-          # version; a crate with neither has no baseline, which is "nothing major yet". The rule
-          # holds only a major break the merge base did not already carry: a break that reached
-          # main in an earlier pull request was ruled there and waits for its release.
+          # The baseline is the newest release tag before this commit, else, for a crate that may
+          # be published, the last published version; a crate with neither has no baseline, which
+          # is "nothing major yet". The rule holds only a major break the merge base did not already
+          # carry: a break that reached main in an earlier pull request was ruled there and waits
+          # for its release.
           # helpers/semver-rule.sh says how. Its trigger filter is the one above, repeated here so a
           # pull request that runs no tool installs none; script/lint keeps the two the same.
           # Every crate that has releases to compare against (helpers/crate_info.py, RELEASE
