@@ -74,6 +74,12 @@ post failed, 2 for a usage error.
 - The status is on the commit: two open pull requests with one head share it, and the last run
   wins, so a `success` can show on a pull request into another branch. Require the check on the
   default branch only.
+- The status is only as strong as the workflow files on every branch, so a role that can write
+  code must not be able to change workflow files. Do not rely on the check for such a role until
+  the guard in nifeos/agent_workflow#901 is in place.
+- The reviewer App's login is fixed to `nifeos-reviewer` in the helper and is not read from a
+  variable, because a repository variable could override an organization variable. An adopter in
+  another organization with another App gets `pending`.
 """
 
 import datetime
@@ -386,12 +392,21 @@ def read_queue(repository, branch, run):
             pull = node.get('pullRequest')
             head_commit = node.get('headCommit')
             number = pull.get('number') if isinstance(pull, dict) else None
-            head = head_commit.get('oid') if isinstance(head_commit, dict) else None
             if (not isinstance(position, int) or isinstance(position, bool)
-                    or not isinstance(number, int) or isinstance(number, bool)
-                    or not isinstance(head, str) or not head):
+                    or not isinstance(number, int) or isinstance(number, bool)):
                 raise ReadError(
                     f'merge queue of {repository} branch {branch}: an entry is missing a field')
+            if head_commit is None:
+                head = None
+            elif isinstance(head_commit, dict):
+                head = head_commit.get('oid')
+                if not isinstance(head, str) or not head:
+                    raise ReadError(
+                        f'merge queue of {repository} branch {branch}: '
+                        'an entry has no headCommit oid')
+            else:
+                raise ReadError(
+                    f'merge queue of {repository} branch {branch}: an entry has a malformed headCommit')
             entries.append({'position': position, 'number': number, 'head': head})
         page_info = connection.get('pageInfo') or {}
         if not page_info.get('hasNextPage'):
@@ -447,7 +462,8 @@ def read_merge_group(arguments, run):
     if branch != default:
         snapshot['group_error'] = 'the merge group is not on the default branch'
         return snapshot
-    entry = next((item for item in entries if item['head'] == head_sha), None)
+    entry = next((item for item in entries
+                  if item['head'] is not None and item['head'] == head_sha), None)
     if entry is None:
         snapshot['group_error'] = 'the merge group commit is not in the queue'
         return snapshot
@@ -666,10 +682,14 @@ def report(arguments, run=gh, sleep=time.sleep):
         pairs = 0
         while pairs < 5:
             pairs += 1
+            first = None
             try:
                 first = read_merge_group(arguments, run)
                 last = read_merge_group(arguments, run)
             except (ReadError, subprocess.TimeoutExpired) as error:
+                if pairs < 5:
+                    sleep(10)
+                    continue
                 target = _error_target(mode, arguments, first)
                 return _report_read_failure(run, repository, error, dry_run, target, target_url)
             decision = decide_merge(last)
@@ -1212,6 +1232,34 @@ def selftest():
     expect_one_post('group with first unapproved', runner, 'pending', MG_HEAD)
     expect('group with first unapproved sleeps never', sleeps, [])
 
+    null_behind_queue = json.dumps({'data': {'repository': {
+        'defaultBranchRef': {'name': 'main'},
+        'mergeQueue': {'entries': {
+            'pageInfo': {'hasNextPage': False, 'endCursor': None},
+            'nodes': [
+                {'position': 2, 'pullRequest': {'number': PR},
+                 'headCommit': {'oid': MG_HEAD}},
+                {'position': 3, 'pullRequest': {'number': 43},
+                 'headCommit': None},
+            ],
+        }},
+    }}})
+
+    def queue_for_null_behind(count, after, is_after):
+        return null_behind_queue
+
+    def pr_for_null_behind(number, count):
+        return approved(number, MG_HEAD)
+
+    code, out, err, runner, sleeps = run_report(
+        merge_arguments(), merge_runner(queue_for_null_behind, pr_for_null_behind))
+    expect('null headCommit behind the group exit', code, 0)
+    expect('null headCommit behind the group sleeps never', sleeps, [])
+    expect_one_post('null headCommit behind the group', runner, 'success', MG_HEAD)
+    numbers = sorted({int(variable_of(call, 'number'))
+                      for call in runner.calls if query_of(call) == PR_QUERY})
+    expect('null headCommit behind the group reads only the group', numbers, [PR])
+
     unknown = read_merge_group(
         merge_arguments(),
         Runner(merge_runner(lambda count, after, is_after: queue_answer([entry(1, PR, OTHER)]),
@@ -1281,9 +1329,30 @@ def selftest():
 
     code, out, err, runner, sleeps = run_report(merge_arguments(), null_queue_handler)
     expect('null merge queue exit', code, 1)
-    expect('null merge queue sleeps never', sleeps, [])
+    expect('null merge queue sleeps', sleeps, [10, 10, 10, 10])
     check('null merge queue prints an error', bool(err), err)
     expect_one_post('null merge queue', runner, 'pending', MG_HEAD)
+
+    failure_state = {'queues': 0}
+
+    def handler_failure_then_success(arguments):
+        if is_post(arguments):
+            return '{}'
+        query = query_of(arguments)
+        if query == QUEUE_QUERY:
+            failure_state['queues'] += 1
+            if failure_state['queues'] == 1:
+                raise ReadError('the first merge group read failed')
+            return queue_answer([entry42])
+        if query == PR_QUERY:
+            return approved(int(variable_of(arguments, 'number')), MG_HEAD)
+        raise AssertionError(('unexpected retry-after-failure call', arguments))
+
+    code, out, err, runner, sleeps = run_report(
+        merge_arguments(), handler_failure_then_success)
+    expect('merge group read failure retries exit', code, 0)
+    expect('merge group read failure retries sleeps', sleeps, [10])
+    expect_one_post('merge group read failure retries', runner, 'success', MG_HEAD)
 
     # Merge group retries.
     def queue_for_retry_a(count, after, is_after):
@@ -1336,6 +1405,31 @@ def selftest():
     check('never settling merge group prints changed',
           'the merge group changed during the reading' in out, out)
 
+    def queue_for_not_in_queue(count, after, is_after):
+        if count <= 2:
+            return queue_answer([entry(1, PR, OTHER)])
+        return queue_answer([entry42])
+
+    def pr_for_simple(number, count):
+        return approved(number, MG_HEAD)
+
+    code, out, err, runner, sleeps = run_report(
+        merge_arguments(), merge_runner(queue_for_not_in_queue, pr_for_simple))
+    expect('not in queue retry exit', code, 0)
+    expect('not in queue retry sleeps', sleeps, [10])
+    expect_one_post('not in queue retry', runner, 'success', MG_HEAD)
+
+    def queue_for_other_pr(count, after, is_after):
+        if count <= 2:
+            return queue_answer([entry(1, 43, MG_HEAD)])
+        return queue_answer([entry42])
+
+    code, out, err, runner, sleeps = run_report(
+        merge_arguments(), merge_runner(queue_for_other_pr, pr_for_simple))
+    expect('other pull request retry exit', code, 0)
+    expect('other pull request retry sleeps', sleeps, [10])
+    expect_one_post('other pull request retry', runner, 'success', MG_HEAD)
+
     # Read errors name what could not be read.
     def raises_read_error(case, function, needle=None):
         try:
@@ -1375,14 +1469,36 @@ def selftest():
         lambda: read_queue(REPO, 'main', Runner(lambda arguments: queue_answer(
             [entry42], has_next=True, end_cursor=None))))
     raises_read_error(
-        'read_queue with an entry missing a field raises',
+        'read_queue with an entry missing position raises',
         lambda: read_queue(REPO, 'main', Runner(lambda arguments: json.dumps({
             'data': {'repository': {
                 'defaultBranchRef': {'name': 'main'},
                 'mergeQueue': {'entries': {
                     'pageInfo': {'hasNextPage': False, 'endCursor': None},
-                    'nodes': [{'position': 1, 'pullRequest': {'number': PR}}]}},
+                    'nodes': [{'pullRequest': {'number': PR},
+                               'headCommit': {'oid': MG_HEAD}}]}},
             }}}))))
+    raises_read_error(
+        'read_queue with a malformed headCommit raises',
+        lambda: read_queue(REPO, 'main', Runner(lambda arguments: json.dumps({
+            'data': {'repository': {
+                'defaultBranchRef': {'name': 'main'},
+                'mergeQueue': {'entries': {
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                    'nodes': [{'position': 1, 'pullRequest': {'number': PR},
+                               'headCommit': 'not-an-object'}]}},
+            }}}))))
+    null_head_answer = json.dumps({'data': {'repository': {
+        'defaultBranchRef': {'name': 'main'},
+        'mergeQueue': {'entries': {
+            'pageInfo': {'hasNextPage': False, 'endCursor': None},
+            'nodes': [{'position': 1, 'pullRequest': {'number': PR},
+                       'headCommit': None}],
+        }},
+    }}})
+    expect('read_queue accepts a null headCommit',
+           read_queue(REPO, 'main', Runner(lambda arguments: null_head_answer)),
+           ('main', [{'position': 1, 'number': PR, 'head': None}]))
 
     # The command-line exits.
     def run_main(argv):
