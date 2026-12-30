@@ -24,7 +24,7 @@ owner decides what counts as ours: a repository counts when its owner is the org
 the job, when it is `template.repository`, or when it appears in `repositories_elsewhere`. A
 repository also counts when its owner is in `CRATE_WORKFLOWS_OWN_ORGANIZATIONS`, which
 [docs/organization-variables.md](organization-variables.md) documents. An adopter sets
-`CRATE_WORKFLOWS_OWN_ORGANIZATIONS` before it takes this release, or `arm.yml` fails and names it.
+`CRATE_WORKFLOWS_OWN_ORGANIZATIONS` before it calls `arm.yml`, or `arm.yml` fails and names it.
 
 ### The owners entry
 

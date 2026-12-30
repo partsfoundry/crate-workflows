@@ -2,7 +2,7 @@
 """Read one bot pull request and say whether it is ours to arm (name provisional).
 
     python3 helpers/bot_pull_request.py classify --repository OWNER/REPO --pull-request N [--bot-paths TEXT] [--github-output PATH] [--settings PATH]
-    python3 helpers/bot_pull_request.py decide --verdict WORD --head SHA --pull-request-json PATH [--merge-queue-json PATH] [--event-head SHA] [--sender LOGIN] [--github-output PATH] [--settings PATH]
+    python3 helpers/bot_pull_request.py decide --verdict WORD --head SHA --pull-request-json PATH [--merge-queue-json PATH] [--event-head SHA] [--sender LOGIN] [--github-output PATH] [--settings PATH] [--withhold true|false]
     python3 helpers/bot_pull_request.py state --repository OWNER/REPO --pull-request N [--github-output PATH]
     python3 helpers/bot_pull_request.py --selftest
 
@@ -52,6 +52,8 @@ not be armed):
 - A head that is not the event's: nothing (the later push's run decides).
 - An author that is not Dependabot or one of our apps: nothing.
 - A `--sender` that is not the author: Dependabot's becomes a review, our app's is not ours.
+- `arm` with `--withhold true`: disarm when armed or queued, otherwise nothing; no label and no
+  comment.
 - `arm` with the dependency-review label on: disarm when armed, otherwise nothing (the review arms
   it).
 - `arm`: arm. `review`: review (disarm, label, comment). Otherwise: disarm when armed.
@@ -1731,6 +1733,72 @@ def selftest():
     if not ok_crate:
         fail('own organizations trusted publisher', f'expected ours, got {crate_text}')
     checked += 1
+    # `main` resolves own_organizations for the judging organization before it makes a reader.
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(['bot_pull_request.py', 'classify', '--repository', 'example/example',
+                     '--pull-request', '1', '--bot-paths', ''], environ={'GH_TOKEN': 'x'})
+    if code != 2 or 'CRATE_WORKFLOWS_OWN_ORGANIZATIONS' not in err.getvalue():
+        fail('main classify, an outside organization has no own organizations',
+             f'expected exit 2 naming the variable, got {code}: {err.getvalue()!r}')
+    checked += 1
+    # `main` passes the resolved own organizations through classify.
+    saved_http_reader = globals()['HttpReader']
+    try:
+        for own, verdict in (('nifeos,partsfoundry', 'arm'), ('nifeos', 'review')):
+            globals()['HttpReader'] = lambda token, repository=None: FixtureReader(
+                nife_git_world('partsfoundry', 'jh7110_entropy'), {})
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = main(['bot_pull_request.py', 'classify', '--repository', nife_repo,
+                             '--pull-request', '1', '--bot-paths', ''],
+                            environ={'GH_TOKEN': 'x',
+                                     'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': own})
+            if code != 0 or f'verdict: {verdict}' not in out.getvalue():
+                fail('main classify, own organizations variable',
+                     f'expected verdict {verdict} for {own!r}, got exit {code}: '
+                     f'{out.getvalue()!r} {err.getvalue()!r}')
+            checked += 1
+    finally:
+        globals()['HttpReader'] = saved_http_reader
+    # classify judges a trusted publisher in another own organization as ours.
+    def nife_crate_world():
+        g = {}
+        pull = f'/repos/{nife_repo}/pulls/1'
+        g[pull] = {'user': {'login': DEPENDABOT}, 'head': {'sha': head},
+                   'base': {'sha': base_sha}, 'commits': 1, 'changed_files': 1}
+        g[f'/repos/{nife_repo}/compare/{base_sha}...{head}'] = {
+            'merge_base_commit': {'sha': merge_base}}
+        g[f'{pull}/commits?per_page=100&page=1'] = [commit_entry(*dependabot)]
+        g[f'{pull}/files?per_page=100&page=1'] = [{'filename': 'Cargo.lock'}]
+        g[f'/repos/{nife_repo}/contents/Cargo.lock?ref={merge_base}'] = old_lock
+        g[f'/repos/{nife_repo}/contents/Cargo.lock?ref={head}'] = new_lock
+        on_main(g, repo, published)
+        g[f'/repos/{repo}/actions/runs/7'] = {
+            'path': RELEASE_CALLER, 'head_sha': published,
+            'referenced_workflows': [{'path': release_workflow + caller_pin}]}
+        return g
+
+    nife_crate_answers = {
+        f'/crates/ours/owners': {'users': [{'login': x} for x in ours_owners]},
+        '/crates/ours/0.2.0': {'version': {'trustpub_data': {
+            'provider': 'github', 'repository': repo, 'run_id': '7', 'sha': published}}}}
+    for own_organizations, verdict in ((('nifeos', 'partsfoundry'), 'arm'),
+                                       (('nifeos',), 'review')):
+        reader = FixtureReader(nife_crate_world(), nife_crate_answers)
+        try:
+            pull_request = read_pull_request(reader, nife_repo, 1)
+            with contextlib.redirect_stderr(io.StringIO()):
+                got_verdict, findings = classify(
+                    reader, nife_repo, pull_request, [], ours_owners, template, apps,
+                    own_organizations=own_organizations)
+        except ReadError as e:
+            fail('classify, trusted publisher in another own organization',
+                 f'unexpected ReadError: {e}')
+        if got_verdict != verdict:
+            fail('classify, trusted publisher in another own organization',
+                 f'expected {verdict} for {own_organizations!r}, got {got_verdict}: {findings}')
+        checked += 1
     # Empty app logins disarm both apps rather than permitting them.
     for login in ('nife-smelter[bot]', 'partsfoundry-smelter[bot]'):
         g = world(login, [(login, login, True)], ['CHANGELOG.md'])

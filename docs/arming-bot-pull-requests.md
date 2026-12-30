@@ -49,18 +49,16 @@ when it was judged for the same reason.
 
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
 `CHANGELOG.md` and `.github/workflows/*.yml`). `dry-run` and `pull-request` judge the named pull
-request and change nothing, as the selftest does. `withhold` (provisional name, default false):
-when a caller passes `withhold: true` and the verdict is `arm`, `decide` withholds arming. It
-returns `disarm` when the pull request is armed or queued and `none` otherwise, adds no label and
-no comment, and leaves the verdict `arm`. `environment` (provisional name, default empty): when
-given, the `act` and `disarm-after-failure` jobs use that environment and read `AUTOMATION_APP_ID`
-and `AUTOMATION_APP_KEY` secrets from it. A caller that passes `environment` also passes these two
+request and change nothing, as the selftest does. `withhold` (provisional name, default false): when
+a caller passes `withhold: true` and the verdict is `arm`, `decide` withholds arming. It returns
+`disarm` when the pull request is armed or queued and `none` otherwise, adds no label and no
+comment, and leaves the verdict `arm`. `environment` (provisional name, default empty): when given,
+the `act` and `disarm-after-failure` jobs use that environment and read `AUTOMATION_APP_ID` and
+`AUTOMATION_APP_KEY` secrets from it. A caller that passes `environment` also passes these two
 `workflow_call` secrets by name from that environment, never `secrets: inherit` and never
-`SMELTER_PRIVATE_KEY`. The caller sets
-the concurrency group, so
-that two pushes are judged one at a time (`scaffold/caller-workflows/arm.yml` does). Run
-`script/apply-settings` on a repository before it takes the caller: it creates the label, and
-without it a review fails naming the label.
+`SMELTER_PRIVATE_KEY`. The caller sets the concurrency group, so that two pushes are judged one at a
+time (`scaffold/caller-workflows/arm.yml` does). Run `script/apply-settings` on a repository before
+it takes the caller: it creates the label, and without it a review fails naming the label.
 
 This repository's own caller, `.github/workflows/arm-this-repository.yml`, names the paths the
 weekly fold writes: `CHANGELOG.md`, `CHANGELOG-archive.md`, and the fragments it deletes,
