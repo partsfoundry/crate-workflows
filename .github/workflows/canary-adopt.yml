@@ -68,7 +68,7 @@ jobs:
             *) echo "::error::canary adopt runs from a commit on main only; this workflow is at $COMMIT, which is not on main"; exit 1 ;;
           esac
       # A pull request opened with github.token triggers no workflows, and github.token cannot
-      # write to another repository at all. The nife-smelter app's token does both; it needs
+      # write to another repository at all. The release App's token does both; it needs
       # workflows write on the canary because the adoption changes the callers, which are under
       # .github/workflows.
       # There is no fallback: a missing secret is a red job that names what to create.
@@ -149,7 +149,7 @@ jobs:
             cron="$(python3 template/helpers/mutation_plan.py schedule "$CANARY")"
           fi
           echo "cron=$cron" >> "$GITHUB_OUTPUT"
-      - name: mint a nife-smelter installation token for the canary
+      - name: mint a release App installation token for the canary
         id: app
         if: steps.tag.outputs.tag != ''
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -217,6 +217,7 @@ jobs:
         working-directory: canary
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
           SHA: ${{ steps.release.outputs.sha }}
           TAG: ${{ steps.tag.outputs.tag }}
           RELEASE_URL: ${{ github.server_url }}/${{ github.repository }}/releases/tag/${{ steps.tag.outputs.tag }}
@@ -232,8 +233,8 @@ jobs:
             "" \
             "$(if [ -s "$RUNNER_TEMP/adopt-notes" ]; then echo "Inputs the canary sets itself, kept or dropped:"; echo; sed 's/^/- /' "$RUNNER_TEMP/adopt-notes"; echo; fi)" \
             "Merge when the twelve required checks are green. A release whose notes rename a required check also needs \`script/apply-settings\` from that release before this can merge.")"
-          git config user.name 'nife-smelter[bot]'
-          git config user.email 'nife-smelter[bot]@users.noreply.github.com'
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
           git switch -C "$branch"
           git add -A
           git commit -m "$title"

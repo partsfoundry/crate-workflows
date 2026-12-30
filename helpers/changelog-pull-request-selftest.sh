@@ -125,9 +125,11 @@ refold_run() {
 	set +e
 	if [ -n "$commit" ]; then
 		out="$(CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" GITHUB_REPOSITORY=o/r \
+			CRATE_WORKFLOWS_APP_SLUG=partsfoundry-smelter \
 			sh "$helper" refold-check "$4" "$commit" 2>"$work/stderr")"
 	else
 		out="$(CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" GITHUB_REPOSITORY=o/r \
+			CRATE_WORKFLOWS_APP_SLUG=partsfoundry-smelter \
 			sh "$helper" refold-check "$4" 2>"$work/stderr")"
 	fi
 	rc=$?
@@ -223,7 +225,22 @@ refold_run "our app's pull request" 0 'refold 238' v24
 new_answers
 answer repos/o/r/releases/latest "$latest_v24"
 answer "$pulls_v24" '[{"number":238,"user":{"login":"nife-smelter[bot]"}}]'
-refold_run "the other app" 0 'refold 238' v24
+refold_run "the other app" 0 \
+	'skip: #238 from changelog-v24 was opened by nife-smelter[bot], not by one of our apps' v24
+
+# An empty variable counts as unset, and an organization the legacy settings do not name has no
+# fallback: the helper exits 2 naming the variable, the organization and the page.
+set +e
+out="$(CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" GITHUB_REPOSITORY=o/r \
+	CRATE_WORKFLOWS_APP_SLUG='' sh "$helper" refold-check v24 2>"$work/stderr")"
+rc=$?
+set -e
+err="$(cat "$work/stderr")"
+check 'a missing app slug' 2 ''
+case "$err" in
+*CRATE_WORKFLOWS_APP_SLUG*"organization o"*docs/organization-variables.md*) ;;
+*) fails 'a missing app slug' ;;
+esac
 
 new_answers
 answer repos/o/r/releases/latest "$latest_v24"
@@ -362,6 +379,7 @@ done
 new_answers
 set +e
 out="$(CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" GITHUB_REPOSITORY=o/r \
+	CRATE_WORKFLOWS_APP_SLUG=partsfoundry-smelter \
 	sh "$helper" 2>/dev/null)"
 rc=$?
 set -e
@@ -370,6 +388,7 @@ check 'no subcommand' 2 ''
 new_answers
 set +e
 out="$(CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" GITHUB_REPOSITORY=o/r \
+	CRATE_WORKFLOWS_APP_SLUG=partsfoundry-smelter \
 	sh "$helper" refold-check 2>/dev/null)"
 rc=$?
 set -e
@@ -424,11 +443,13 @@ open_run() {
 	set +e
 	if [ -n "$commit" ]; then
 		out="$(cd "$clone" && CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" \
-			GITHUB_REPOSITORY=o/r CHANGELOG_PULL_REQUEST_PUSH_URL="file://$open_origin" \
+			GITHUB_REPOSITORY=o/r CRATE_WORKFLOWS_APP_SLUG=partsfoundry-smelter \
+			CHANGELOG_PULL_REQUEST_PUSH_URL="file://$open_origin" \
 			sh "$helper" open v24 "$commit" 2>"$work/stderr")"
 	else
 		out="$(cd "$clone" && CHANGELOG_PULL_REQUEST_GH="$stub" FAKE_GH_DIR="$answer_dir" \
-			GITHUB_REPOSITORY=o/r CHANGELOG_PULL_REQUEST_PUSH_URL="file://$open_origin" \
+			GITHUB_REPOSITORY=o/r CRATE_WORKFLOWS_APP_SLUG=partsfoundry-smelter \
+			CHANGELOG_PULL_REQUEST_PUSH_URL="file://$open_origin" \
 			sh "$helper" open v24 2>"$work/stderr")"
 	fi
 	rc=$?

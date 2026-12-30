@@ -15,8 +15,9 @@ or `verdict: leave`; the second is `head: <sha>`, the commit judged; each later 
 `verdict=<word>` and `head_sha=<sha>` are also appended to PATH, so that a caller arms only the
 commit that was judged. The exit code is 0
 whatever the verdict, 1 when the pull request, its commits or its file list cannot be read, 2 for
-bad usage, a missing GH_TOKEN, or an unreadable or invalid settings file. `classify` resolves
-`own_organizations` for the repository owner, and exits 2 naming the variable when resolution fails.
+bad usage, a missing GH_TOKEN, or an unreadable or invalid settings file. `main` resolves the facts
+for the repository's owner and exits 2 naming the variable when resolution fails; `classify` takes
+`facts` and `template` and resolves nothing.
 
 The rules, which judge provenance and never a name (a dependency that takes one of our names must
 not be armed):
@@ -34,17 +35,20 @@ not be armed):
   the template at the pinned release, no `Cargo.toml` or `Cargo.lock` is changed by an app commit,
   and changed workflows move only template pin lines, each naming the pinned release. Otherwise it
   needs a dependency review.
-- A crates.io version is ours when every owner is one of ours (crates-io-owners.txt) and trusted
-  publishing recorded a run of a repository that is ours, which was the release workflow's caller
-  at a commit on that repository's default branch and called the template repository's release
-  workflow.
+- A crates.io version is ours when every owner is one of ours (the `CRATE_WORKFLOWS_CRATES_IO_OWNERS`
+  fact, `docs/organization-variables.md`, with the legacy fallback for a legacy organization) and
+  trusted publishing recorded a run of a repository that is ours, which was the release workflow's
+  caller at a commit on that repository's default branch and called the template repository's
+  release workflow.
 - A git source or a workflow reference is ours when it names a commit on the default branch of a
   repository that is ours: owned by one of the judging organization's own organizations
   (`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`, with the legacy fallback for a legacy organization), the
   template repository in settings/repository-settings.json, or a repository named in its
   repositories_elsewhere list.
-- The trusted logins are the `{slug}[bot]` Apps named by app.slug and every owners entry's app.slug
-  in settings/repository-settings.json; the settings are read in main, never imported.
+- The trusted login is `{facts['app_slug']}[bot]` from the `CRATE_WORKFLOWS_APP_SLUG` fact
+  (`docs/organization-variables.md`, with the legacy fallback for a legacy organization).
+- There is no fork guard: the author and content rules judge a pull request from a fork as any
+  other.
 - A changed Cargo.toml must be governed by a changed Cargo.lock: its own, or its workspace root's
   when the manifest is a member of that workspace.
 - A workflow line that has `uses` in a form this helper cannot read (flow style, a quoted key) is
@@ -81,8 +85,8 @@ unless the author is Dependabot: our app's pull request is armed only when the a
 passes none on `opened`. Standard output is `action: <word>` (`arm`, `review`, `disarm`
 or `none`), then `reason: <text>`; with `--github-output PATH`, `action=<word>` and `reason=<text>`
 are also appended to PATH. The exit code is 0 whatever the action, 1 when the JSON file cannot be
-read or lacks a field or the reason would hold a newline, 2 for bad usage or an unreadable or
-invalid settings file.
+read or lacks a field or the reason would hold a newline, 2 for bad usage, an unreadable or
+invalid settings file, or a missing organization fact.
 
 Two states are read, and they are named apart. `armed` is auto-merge set, `auto_merge` not null.
 `queued` is an entry in the base branch's merge queue, at a position. GitHub clears auto-merge when
@@ -115,7 +119,6 @@ import urllib.request
 
 here = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, here)
-import crates_io_owners  # noqa: E402
 import organization  # noqa: E402
 import organization_variables  # noqa: E402
 import shared_copies  # noqa: E402
@@ -908,15 +911,13 @@ def check_dependabot(reader, repository, pull_request, owners, judging, template
     return ('arm' if not failed and ours_count else 'review'), findings
 
 
-def classify(reader, repository, pull_request, bot_paths, owners, template=None, apps=None,
-             manifest=None, own_organizations=()):
+def classify(reader, repository, pull_request, bot_paths, facts, template):
     """(verdict, findings), findings a list of (subject, text)."""
-    if template is None or apps is None:
-        settings = organization.read_settings()
-        template = template or organization.template_from(settings)
-        apps = organization.app_logins(settings) if apps is None else apps
-    manifest = local_manifest(manifest)
+    manifest = local_manifest()
     judging = repository.split('/', 1)[0]
+    apps = {facts['app_slug'] + '[bot]'}
+    owners = facts['crates_io_owners']
+    own_organizations = facts.get('own_organizations', ())
     notice = organization.mismatch_notice('bot_pull_request', judging, template)
     if notice:
         print(notice, file=sys.stderr)
@@ -950,13 +951,13 @@ def decide(verdict, head, author, labels, armed, event_head='', sender='', queue
 
     ARMED is auto-merge set. QUEUE_POSITION is the pull request's place in the merge queue, or None.
     Either one means the pull request is already on its way to a merge, so neither is armed again.
-    APPS are the trusted `{slug}[bot]` logins; a direct caller that omits them gets the shipped
-    file's values, and main_decide reads them once from --settings.
+    APPS are the trusted `{slug}[bot]` logins, which main_decide takes from the app_slug fact; a
+    direct caller that omits them gets none.
     WITHHOLD withholds an `arm` verdict: armed or queued gets `disarm`, otherwise `none`, with no
     label and no comment, and the verdict line stays `arm`.
     """
     if apps is None:
-        apps = organization.app_logins(organization.read_settings())
+        apps = frozenset()
     state = state_phrase(armed, queue_position)
     holds = armed or queue_position is not None
     if event_head and event_head != head:
@@ -1052,7 +1053,8 @@ def read_decision_input(path, queue_path=''):
     return author, labels, armed, None if entry is None else int(entry['position'])
 
 
-def main_decide(argv):
+def main_decide(argv, environ=None):
+    environ = os.environ if environ is None else environ
     options = {}
     rest = argv[2:]
     names = ('--verdict', '--head', '--pull-request-json', '--merge-queue-json', '--event-head',
@@ -1076,10 +1078,19 @@ def main_decide(argv):
     try:
         settings = organization.read_settings(settings_path)
         organization.template_from(settings, settings_path)
-        apps = organization.app_logins(settings)
     except organization.OrganizationError as e:
         print(f'bot_pull_request: {e}', file=sys.stderr)
         return 2
+    try:
+        org = organization_variables.org_from(environ, settings=settings,
+                                              settings_path=settings_path)
+        facts = organization_variables.resolve(
+            org, keys=('app_slug',), settings=settings,
+            settings_path=settings_path, environ=environ).facts
+    except organization_variables.VariableError as e:
+        print(f'bot_pull_request: {e}', file=sys.stderr)
+        return 2
+    apps = {facts['app_slug'] + '[bot]'}
     try:
         author, labels, armed, queue_position = read_decision_input(
             options['--pull-request-json'], options.get('--merge-queue-json', ''))
@@ -1171,7 +1182,7 @@ def main(argv, environ=None):
     if argv[1:] == ['--selftest']:
         return selftest()
     if len(argv) >= 2 and argv[1] == 'decide':
-        return main_decide(argv)
+        return main_decide(argv, environ)
     if len(argv) >= 2 and argv[1] == 'state':
         return main_state(argv, environ)
     if len(argv) < 2 or argv[1] != 'classify':
@@ -1200,15 +1211,16 @@ def main(argv, environ=None):
     try:
         settings = organization.read_settings(settings_path)
         template = organization.template_from(settings, settings_path)
-        apps = organization.app_logins(settings)
     except organization.OrganizationError as e:
         print(f'bot_pull_request: {e}', file=sys.stderr)
         return 2
-    judging = repository.split('/', 1)[0]
     try:
-        own_organizations = organization_variables.resolve(
-            judging, keys=('own_organizations',), settings=settings,
-            settings_path=settings_path, environ=environ).facts['own_organizations']
+        org = organization_variables.org_from(
+            environ, explicit_owner=repository.split('/', 1)[0], settings=settings,
+            settings_path=settings_path)
+        facts = organization_variables.resolve(
+            org, keys=('app_slug', 'crates_io_owners', 'own_organizations'), settings=settings,
+            settings_path=settings_path, environ=environ).facts
     except organization_variables.VariableError as e:
         print(f'bot_pull_request: {e}', file=sys.stderr)
         return 2
@@ -1217,8 +1229,7 @@ def main(argv, environ=None):
         pull_request = read_pull_request(reader, repository, int(number))
         verdict, findings = classify(reader, repository, pull_request,
                                      parse_bot_paths(options.get('--bot-paths', '')),
-                                     crates_io_owners.read_owners(crates_io_owners.OWNERS_FILE),
-                                     template, apps, own_organizations=own_organizations)
+                                     facts, template)
     except ReadError as e:
         print(f'bot_pull_request: {e}', file=sys.stderr)
         return 1
@@ -1281,13 +1292,15 @@ def selftest():
     workflows = 'partsfoundry/crate-workflows'
     settings = organization.read_settings()
     template = organization.template_from(settings)
-    apps = organization.app_logins(settings)
+    facts = organization_variables.resolve(
+        'partsfoundry', keys=('app_slug', 'crates_io_owners', 'own_organizations'),
+        settings=settings, environ={}).facts
+    apps = {facts['app_slug'] + '[bot]'}
     release_workflow = f"{template['repository']}/.github/workflows/release.yml@"
     base_sha, merge_base, head = 'a' * 40, 'b' * 40, 'c' * 40
     published, caller_pin = 'd' * 40, 'e' * 40
     pin_old, pin_new = '1' * 40, '2' * 40
-    team = 'github:partsfoundry:crate-maintainers'
-    ours_owners = ['calef', team]
+    ours_owners = list(facts['crates_io_owners'])
     registry = CRATES_IO_SOURCES[0]
     dependabot = (DEPENDABOT, 'web-flow', True)
     smelter = ('partsfoundry-smelter[bot]', 'partsfoundry-smelter[bot]', True)
@@ -1374,17 +1387,17 @@ def selftest():
     new_lock = lock(workspace, ('ours', '0.2.0', registry, 'bb'))
     cases = []
 
-    def case(label, verdict, text, github, crates=None, bot_paths=()):
-        cases.append((label, verdict, text, github, crates or {}, list(bot_paths)))
+    def case(label, verdict, text, github, crates=None, bot_paths=(), facts=None):
+        cases.append((label, verdict, text, github, crates or {}, list(bot_paths), facts))
 
     def dependabot_case(label, verdict, text, commits=None, files=('Cargo.lock',), old=old_lock,
-                        new=new_lock, contents=None, mutate=None, crate_args=None):
+                        new=new_lock, contents=None, mutate=None, crate_args=None, facts=None):
         g, c = crate(**(crate_args or {}))
         g.update(world(DEPENDABOT, commits or [dependabot], list(files),
                        contents if contents is not None else [('Cargo.lock', old, new)]))
         if mutate:
             mutate(g, c)
-        case(label, verdict, text, g, c)
+        case(label, verdict, text, g, c, facts=facts)
 
     def workflow_text(*references):
         return 'jobs:\n' + ''.join(f'  j{i}:\n    uses: {r}\n' for i, r in enumerate(references))
@@ -1403,7 +1416,8 @@ def selftest():
          world('calef', [('calef', 'calef', True)], ['x']))
     case('our app, CHANGELOG.md', 'arm', 'within the bot paths',
          world('partsfoundry-smelter[bot]', [smelter], ['CHANGELOG.md']), bot_paths=['CHANGELOG.md'])
-    case('our app, the smelter writes and commits', 'arm', 'within the bot paths',
+    case('our app, the smelter writes and commits', 'leave',
+         'committed by nife-smelter[bot], not by our app',
          world('partsfoundry-smelter[bot]',
                [('partsfoundry-smelter[bot]', 'nife-smelter[bot]', True),
                 ('nife-smelter[bot]', 'nife-smelter[bot]', True)], ['CHANGELOG.md']),
@@ -1416,7 +1430,8 @@ def selftest():
          world('partsfoundry-smelter[bot]', [smelter, ('calef', 'calef', True)], ['CHANGELOG.md']),
          bot_paths=['CHANGELOG.md'])
     case('our app, committed by calef', 'leave', 'committed by calef, not by our app',
-         world('partsfoundry-smelter[bot]', [('nife-smelter[bot]', 'calef', True)], ['CHANGELOG.md']),
+         world('partsfoundry-smelter[bot]', [('partsfoundry-smelter[bot]', 'calef', True)],
+               ['CHANGELOG.md']),
          bot_paths=['CHANGELOG.md'])
     case('our app, a workflow pin to our commit on main', 'arm', default_branch_text,
          workflow_world('partsfoundry-smelter[bot]', [smelter],
@@ -1477,6 +1492,10 @@ def selftest():
                     files=('Cargo.lock', 'src/lib.rs'))
     dependabot_case('Dependabot, an extra owner', 'review', 'owner someone is not ours',
                     crate_args={'logins': ours_owners + ['someone']})
+    dependabot_case('Dependabot, an extra owner from the variable', 'arm',
+                    f'published by {repo} run 7',
+                    crate_args={'logins': ours_owners + ['extra']},
+                    facts=dict(facts, crates_io_owners=tuple(ours_owners + ['extra'])))
     dependabot_case('Dependabot, no owners', 'review', 'no crates.io owners',
                     crate_args={'logins': []})
     dependabot_case('Dependabot, trustpub_data null', 'review', 'not published by trusted publishing',
@@ -1586,10 +1605,10 @@ def selftest():
         reader = FixtureReader(nife_git_world(owner, name), {})
         try:
             pull_request = read_pull_request(reader, nife_repo, 1)
+            case_facts = dict(facts, own_organizations=own_organizations)
             with contextlib.redirect_stderr(io.StringIO()):
                 got_verdict, findings = classify(
-                    reader, nife_repo, pull_request, [], ours_owners, template, apps,
-                    own_organizations=own_organizations)
+                    reader, nife_repo, pull_request, [], case_facts, template)
         except ReadError as e:
             fail('own organizations git source', f'unexpected ReadError: {e}')
         if got_verdict != verdict or not any(text in f'{s}: {t}' for s, t in findings):
@@ -1633,10 +1652,10 @@ def selftest():
         reader = FixtureReader(nife_workflow_world(author, commits), {})
         try:
             pull_request = read_pull_request(reader, nife_repo, 1)
+            case_facts = dict(facts, own_organizations=own_organizations)
             with contextlib.redirect_stderr(io.StringIO()):
                 got_verdict, findings = classify(
-                    reader, nife_repo, pull_request, bot_paths, ours_owners, template, apps,
-                    own_organizations=own_organizations)
+                    reader, nife_repo, pull_request, bot_paths, case_facts, template)
         except ReadError as e:
             fail(label, f'unexpected ReadError: {e}')
         if got_verdict != verdict or not any(text in f'{s}: {t}' for s, t in findings):
@@ -1880,12 +1899,13 @@ def selftest():
         fail('write_outputs', f'got {got!r}')
     checked += len(direct) + 6
 
-    for label, verdict, text, github, crates, bot_paths in cases:
+    for label, verdict, text, github, crates, bot_paths, case_facts in cases:
         reader = FixtureReader(github, crates)
         try:
             pull_request = read_pull_request(reader, repo, 1)
-            got_verdict, findings = classify(reader, repo, pull_request, bot_paths, ours_owners,
-                                             template, apps)
+            got_verdict, findings = classify(
+                reader, repo, pull_request, bot_paths,
+                facts if case_facts is None else case_facts, template)
         except ReadError as e:
             fail(label, f'unexpected ReadError: {e}')
         if got_verdict != verdict:
@@ -2007,7 +2027,8 @@ def selftest():
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
                 io.StringIO()) as err:
             code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
-                         '--pull-request-json', pull_json, '--github-output', out])
+                         '--pull-request-json', pull_json, '--github-output', out],
+                        environ={})
         with open(out) as f:
             got = f.read()
         if code != 0 or got != ('action=none\nreason=dependency-review is on: the dependency '
@@ -2019,7 +2040,8 @@ def selftest():
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
                 io.StringIO()) as err:
             code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
-                         '--pull-request-json', pull_json, '--github-output', out])
+                         '--pull-request-json', pull_json, '--github-output', out],
+                        environ={})
         if code != 1 or not err.getvalue().startswith('bot_pull_request: '):
             fail('decide, a bad file', f'expected exit 1 with an error, got {code}')
         checked += 1
@@ -2031,7 +2053,7 @@ def selftest():
                 io.StringIO()) as err:
             code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
                          '--event-head', H, '--sender', 'x\ny', '--pull-request-json', pull2_json,
-                         '--github-output', out2])
+                         '--github-output', out2], environ={})
         if (code != 1 or not err.getvalue().startswith('bot_pull_request: the reason holds a newline')
                 or os.path.exists(out2)):
             fail('decide, a reason with a newline',
@@ -2046,7 +2068,7 @@ def selftest():
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
                          '--pull-request-json', pull2_json, '--merge-queue-json', queue_json,
-                         '--github-output', out3])
+                         '--github-output', out3], environ={})
         with open(out3) as f:
             got = f.read()
         if code != 0 or got != ('action=none\nreason=the pull request is queued at position 2, '
@@ -2061,7 +2083,8 @@ def selftest():
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
                 io.StringIO()) as err:
             code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
-                         '--pull-request-json', pull2_json, '--merge-queue-json', queue_json])
+                         '--pull-request-json', pull2_json, '--merge-queue-json', queue_json],
+                        environ={})
         if code != 1 or 'has no position' not in err.getvalue():
             fail('decide, a queue entry without a position',
                  f'expected exit 1 naming the position, got {code}: {err.getvalue()!r}')
@@ -2070,7 +2093,7 @@ def selftest():
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
                          '--pull-request-json', pull2_json, '--withhold', 'true',
-                         '--github-output', out4])
+                         '--github-output', out4], environ={})
         with open(out4) as f:
             got = f.read()
         if code != 0 or got != ('action=none\nreason=the caller withheld arming: the update '
@@ -2080,9 +2103,22 @@ def selftest():
         checked += 1
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
-                         '--pull-request-json', pull2_json, '--withhold', 'maybe'])
+                         '--pull-request-json', pull2_json, '--withhold', 'maybe'],
+                        environ={})
         if code != 2:
             fail('decide, --withhold maybe', f'expected exit 2, got {code}')
+        checked += 1
+        out_s, err_s = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out_s), contextlib.redirect_stderr(err_s):
+            code = main(['bot_pull_request.py', 'decide', '--verdict', 'arm', '--head', H,
+                         '--pull-request-json', pull2_json],
+                        environ={'GITHUB_REPOSITORY': 'example/example'})
+        if (code != 2 or out_s.getvalue() != ''
+                or 'CRATE_WORKFLOWS_APP_SLUG is not set for organization example'
+                not in err_s.getvalue()
+                or 'docs/organization-variables.md' not in err_s.getvalue()):
+            fail('decide, an outside organization has no app slug',
+                 f'expected exit 2 naming the variable, got {code}: {err_s.getvalue()!r}')
         checked += 1
     # A repository in another organization judges its own repositories as ours, treats the
     # template organization's as third-party, and prints the mismatch notice once.
@@ -2105,6 +2141,11 @@ def selftest():
         on_main(g, f'{git_owner}/example', acme_sha)
         return g
 
+    acme_facts = organization_variables.resolve(
+        'acme', keys=('app_slug', 'crates_io_owners', 'own_organizations'),
+        environ={'CRATE_WORKFLOWS_APP_SLUG': 'acme-smelter',
+                 'CRATE_WORKFLOWS_CRATES_IO_OWNERS': ','.join(ours_owners),
+                 'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'acme'}).facts
     for git_owner, verdict, text, notice in (
             ('acme', 'arm', "on acme/example's default branch", True),
             ('partsfoundry', 'review', 'not one of our organizations', True)):
@@ -2112,8 +2153,8 @@ def selftest():
         try:
             pull_request = read_pull_request(reader, acme_repo, 1)
             with contextlib.redirect_stderr(io.StringIO()) as err:
-                got_verdict, findings = classify(reader, acme_repo, pull_request, [], ours_owners,
-                                                 template, apps, own_organizations=('acme',))
+                got_verdict, findings = classify(
+                    reader, acme_repo, pull_request, [], acme_facts, template)
         except ReadError as e:
             fail('adopter git source', f'unexpected ReadError: {e}')
         if got_verdict != verdict or not any(text in f'{s}: {t}' for s, t in findings):
@@ -2189,13 +2230,13 @@ def selftest():
     if not ok_crate:
         fail('own organizations trusted publisher', f'expected ours, got {crate_text}')
     checked += 1
-    # `main` resolves own_organizations for the judging organization before it makes a reader.
+    # `main` resolves the facts for the judging organization before it makes a reader.
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = main(['bot_pull_request.py', 'classify', '--repository', 'example/example',
                      '--pull-request', '1', '--bot-paths', ''], environ={'GH_TOKEN': 'x'})
-    if code != 2 or 'CRATE_WORKFLOWS_OWN_ORGANIZATIONS' not in err.getvalue():
-        fail('main classify, an outside organization has no own organizations',
+    if code != 2 or 'CRATE_WORKFLOWS_APP_SLUG' not in err.getvalue():
+        fail('main classify, an outside organization has no app slug',
              f'expected exit 2 naming the variable, got {code}: {err.getvalue()!r}')
     checked += 1
     # `main` passes the resolved own organizations through classify.
@@ -2244,10 +2285,10 @@ def selftest():
         reader = FixtureReader(nife_crate_world(), nife_crate_answers)
         try:
             pull_request = read_pull_request(reader, nife_repo, 1)
+            case_facts = dict(facts, own_organizations=own_organizations)
             with contextlib.redirect_stderr(io.StringIO()):
                 got_verdict, findings = classify(
-                    reader, nife_repo, pull_request, [], ours_owners, template, apps,
-                    own_organizations=own_organizations)
+                    reader, nife_repo, pull_request, [], case_facts, template)
         except ReadError as e:
             fail('classify, trusted publisher in another own organization',
                  f'unexpected ReadError: {e}')
@@ -2255,15 +2296,25 @@ def selftest():
             fail('classify, trusted publisher in another own organization',
                  f'expected {verdict} for {own_organizations!r}, got {got_verdict}: {findings}')
         checked += 1
-    # Empty app logins disarm both apps rather than permitting them.
-    for login in ('nife-smelter[bot]', 'partsfoundry-smelter[bot]'):
-        g = world(login, [(login, login, True)], ['CHANGELOG.md'])
-        reader = FixtureReader(g, {})
-        got_verdict, findings = classify(reader, repo, read_pull_request(reader, repo, 1),
-                                         ['CHANGELOG.md'], ours_owners, template, frozenset())
-        if got_verdict != 'leave' or not any('is not a bot of ours' in t for _, t in findings):
-            fail('empty app logins', f'{login} should be left, got {got_verdict}: {findings}')
-        checked += 1
+    # Only the organization's own App is trusted: another App is left alone under facts.
+    login = 'nife-smelter[bot]'
+    g = world(login, [(login, login, True)], ['CHANGELOG.md'])
+    reader = FixtureReader(g, {})
+    got_verdict, findings = classify(reader, repo, read_pull_request(reader, repo, 1),
+                                     ['CHANGELOG.md'], facts, template)
+    if got_verdict != 'leave' or not any('is not a bot of ours' in t for _, t in findings):
+        fail('one-App trust', f'{login} should be left, got {got_verdict}: {findings}')
+    checked += 1
+    # The trusted App comes from facts, not from settings.
+    login = 'example-smelter[bot]'
+    example_facts = {'app_slug': 'example-smelter', 'crates_io_owners': tuple(ours_owners)}
+    g = world(login, [(login, login, True)], ['CHANGELOG.md'])
+    reader = FixtureReader(g, {})
+    got_verdict, findings = classify(reader, repo, read_pull_request(reader, repo, 1),
+                                     ['CHANGELOG.md'], example_facts, template)
+    if got_verdict != 'arm' or not any('within the bot paths' in t for _, t in findings):
+        fail('an App from facts', f'{login} should be armed, got {got_verdict}: {findings}')
+    checked += 1
     # local_manifest reads only shared-copies.toml, never scaffold/.
     with tempfile.TemporaryDirectory() as d:
         manifest_path = os.path.join(d, 'shared-copies.toml')
