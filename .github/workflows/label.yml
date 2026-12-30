@@ -9,11 +9,19 @@
 #      package that helpers/own-crates.txt marks `published`); a package that moves to another
 #      source is new too; that helper's header names them;
 #   2. a major break cargo-semver-checks reports against the last release that the pull request
-#      introduces (helpers/semver-rule.sh); a break already on the base branch does not count.
+#      introduces (helpers/semver-rule.sh); a break already on the base branch does not count. A
+#      pull request that changes build code goes to a person.
 #   3. a change to the repository's `.github/repository-settings.toml` that loosens it: the file
 #      is deleted, a first file does not match its table row, the profile changes other than
 #      `unpublished-crate` to `published-crate`, or an `actions_allowed` pattern is added
 #      (helpers/architect-label-rules.py).
+# The semver verdict proves that cargo-semver-checks, run in the `semver` job on the stable
+# toolchain and judged by the helpers of the workflow commit, reported no new major break. It does
+# not prove the build code is trusted: build code the pull request leaves unchanged still runs in
+# that job. cargo-semver-checks applies the lint levels that the pull request's manifests set, so a
+# level of `allow` there hides that break from this rule. An empty report is unreadable and goes to
+# a person; `none` means a summary with no new major break, the no-baseline note, or a diff with no
+# Rust source or manifest.
 # The labeler adds `needs-architect` when a rule fires. When no rule fires, it removes a
 # `needs-architect` that it added itself (the newest `labeled` event for it is by
 # github-actions[bot]), so a later push or a corrected rule releases a hold the rules no longer
