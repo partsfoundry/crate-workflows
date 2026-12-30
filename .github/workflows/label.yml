@@ -196,6 +196,7 @@ jobs:
       - name: rule 2, a semver break new in this pull request
         id: rule
         env:
+          RUSTUP_TOOLCHAIN: stable
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -229,6 +230,9 @@ jobs:
             echo "verdict=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          # Build code from the pull request runs in this job and can replace the helpers, the
+          # report and the job's output, so the check stands before every cargo command.
+          python3 .crate-workflows/helpers/semver_build_code.py "$base" || { echo "the semver rule cannot judge this pull request; routing to a person"; exit 1; }
           rustup toolchain install stable --profile minimal
           cargo +stable semver-checks --version >/dev/null 2>&1 || cargo install --locked cargo-semver-checks
           # The baseline is the newest release tag before this commit, else, for a crate that may
