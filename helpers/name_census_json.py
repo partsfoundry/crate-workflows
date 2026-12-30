@@ -137,10 +137,10 @@ def line_of(item):
     return begin[0]
 
 
-def file_of(item, prefix):
-    """The repository-relative file the span names, or None."""
+def file_of(item):
+    """The workspace-relative file the span names, or None."""
     name = (item.get('span') or {}).get('filename')
-    return prefix + name if name else None
+    return name if name else None
 
 
 def field_ids(data):
@@ -411,7 +411,7 @@ class Census:
     def emit(self, item, path, at=None, target=None, extra=None):
         """Add one row, from `at` (a re-export) or from the item's own span."""
         where = at or item
-        file = file_of(where, self.prefix)
+        file = file_of(where)
         line = line_of(where)
         if not file or not line:
             raise Broken(f'`{path}` is client-nameable in {self.crate["name"]} and the artifact '
@@ -979,6 +979,17 @@ def selftest(require_live=False):
         ok = False
         print(f'{LABEL}: selftest fingerprint a tuple struct with a stripped field: '
               'no fingerprint')
+
+    # A workspace member's span is already relative to the workspace root.
+    member_item = fn('member_fn', 10, line=3)
+    member_item['span']['filename'] = 'one/src/lib.rs'
+    member_rows = census_rows(doc_of([10], [(10, member_item)]), crate, prefix='one')
+    member_by_path = {row['path']: row for row in member_rows}
+    got = member_by_path.get('fixture_crate::member_fn', {}).get('file')
+    if got != 'one/src/lib.rs':
+        ok = False
+        print(f'{LABEL}: selftest a workspace member item file: got {got!r}, '
+              'wanted one/src/lib.rs')
 
     # Moving a cfg item down two lines leaves its fingerprint equal.
     cfg_a = {'other': '#[attr = CfgTrace([NameValue { name: "feature", '
