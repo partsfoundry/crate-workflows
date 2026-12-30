@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Apply settings/repository-settings.json to a crate repository, with gh api.
 
-    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--defer RULE]... [--dry-run] [--labels-only] [--repository-settings PATH]
+    script/apply-settings <owner/name> [--crate NAME] [--member CRATE]... [--topic extra-topic] [--cargo-toml PATH] [--defer RULE]... [--org-variable NAME=VALUE]... [--dry-run] [--labels-only] [--repository-settings PATH]
 
 `--crate` names the package whose crates.io entry decides the homepage (default: the repository
 name); `--topic` appends one more topic. The homepage follows the rule in
@@ -23,8 +23,12 @@ repository that has no default branch yet. A repository of several crates passes
 names the required checks for each (helpers/settings_members.py). A Cargo
 workspace repository of several members must pass every member with `--member`: the script refuses
 such a workspace without it, naming the members it reads from the root `Cargo.toml`. The values
-that differ by organization come from the file's `owners` entry for the repository's owner
-(helpers/settings_owner.py).
+that differ by organization come from `helpers/organization_variables.py` in this order: explicit
+`--org-variable NAME=VALUE`, environment, repository variables, organization variables and the
+legacy settings values (helpers/settings_owner.py). A `VariableReadError` prints one
+`::notice::apply-settings: variables unreadable: <error>` line and resolution continues from what
+it has. A `VariableError` prints `apply-settings: <e>` and exits 1. An unknown or malformed
+`--org-variable` exits 2. `--labels-only` resolves no organization facts.
 The repository's own `.github/repository-settings.toml` on its default branch is read
 (`helpers/repository_settings.py`, provisional name), with the repository's row in
 `settings/repository-settings.json` as the fallback. When both exist they must agree, and a file
@@ -73,6 +77,7 @@ import settings_owner  # noqa: E402
 import repository_settings  # noqa: E402
 import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
+import organization_variables  # noqa: E402
 
 SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
 
@@ -352,6 +357,8 @@ def main(argv):
     ap.add_argument('--defer', action='append', default=[], choices=DEFERRABLE, metavar='RULE',
                     help='leave a rule out of the ruleset payload, when what it needs is a code '
                          'change in the repository rather than a setting')
+    ap.add_argument('--org-variable', action='append', default=[], metavar='NAME=VALUE',
+                    help='set one organization variable explicitly; repeatable')
     ap.add_argument('--settings', default=str(SETTINGS))
     ap.add_argument('--repository-settings',
                     help='provisional: read a local repository settings file instead of the '
@@ -361,6 +368,12 @@ def main(argv):
                          'repository\'s settings file')
     args = ap.parse_args(argv[1:])
     raw = json.loads(open(args.settings).read())
+    owner = args.repo.split('/')[0]
+    try:
+        explicit = organization_variables.parse_org_variable_options(args.org_variable, owner)
+    except organization_variables.VariableOptionError as e:
+        print(f'apply-settings: {e}', file=sys.stderr)
+        return 2
     try:
         resolution = repository_settings.load(raw, args.repo, local=args.repository_settings)
     except (settings_profile.Unclassified, repository_settings.Unreadable,
@@ -372,8 +385,27 @@ def main(argv):
     print(f'profile: {profile}')
     for section, sentence in declined.items():
         print(f'{section}: not applied; {sentence}')
-    s = settings_members.expand(
-        settings_owner.for_owner(by_profile, args.repo.split('/')[0]), args.member)
+    if args.labels_only:
+        s = settings_members.expand(settings_owner.for_owner(by_profile, owner), args.member)
+    else:
+        try:
+            organization_values, repository_values = organization_variables.read_repo_variables(
+                args.repo)
+        except organization_variables.VariableReadError as e:
+            print(notice_line(f'variables unreadable: {e}'))
+            organization_values, repository_values = {}, {}
+        try:
+            resolved = organization_variables.resolve(
+                owner,
+                keys=('team_slug', 'app_slug', 'tag_bypass_actor_id',
+                      'environment_reviewers'),
+                explicit=explicit, organization_values=organization_values,
+                repository_values=repository_values, settings=raw)
+        except organization_variables.VariableError as e:
+            print(f'apply-settings: {e}', file=sys.stderr)
+            return 1
+        s = settings_members.expand(
+            settings_owner.for_owner(by_profile, owner, resolved.facts), args.member)
     refusals = []
 
     def step(label, *api, **kw):

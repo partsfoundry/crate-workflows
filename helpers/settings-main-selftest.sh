@@ -71,6 +71,13 @@ if [ -n "${STUB_LABELS_ERROR:-}" ]; then
 		exit 1 ;;
 	esac
 fi
+if [ -n "${STUB_VARIABLES_ERROR:-}" ]; then
+	case "$base" in
+	repos/partsfoundry/rsext4/actions/organization-variables|repos/partsfoundry/rsext4/actions/variables)
+		printf 'gh: Resource not accessible by integration (HTTP 403)\n' >&2
+		exit 1 ;;
+	esac
+fi
 case "$base" in
 repos/partsfoundry/rsext4) cat "$STUB_DIR/live.json" ;;
 repos/partsfoundry/rsext4/contents/Cargo.toml) cat "$STUB_DIR/cargo.toml" ;;
@@ -88,7 +95,20 @@ repos/partsfoundry/rsext4/contents/.github/repository-settings.toml)
 repos/partsfoundry/rsext4/labels)
 	if [ -n "${STUB_LABELS:-}" ]; then cat "$STUB_LABELS"; else echo '[]'; fi ;;
 repos/partsfoundry/rsext4/labels/*) echo '{}' ;;
-repos/partsfoundry/rsext4/rulesets) echo '[]' ;;
+repos/partsfoundry/rsext4/actions/organization-variables)
+	if [ -n "${STUB_ORG_VARIABLES:-}" ]; then
+		cat "$STUB_ORG_VARIABLES"
+	else
+		echo '{"total_count": 0, "variables": []}'
+	fi ;;
+repos/partsfoundry/rsext4/actions/variables)
+	if [ -n "${STUB_REPO_VARIABLES:-}" ]; then
+		cat "$STUB_REPO_VARIABLES"
+	else
+		echo '{"total_count": 0, "variables": []}'
+	fi ;;
+repos/partsfoundry/rsext4/rulesets)
+	if [ "$method" = POST ]; then echo '{}'; else echo '[]'; fi ;;
 */rulesets | *labels*) echo '[]' ;;
 *) echo '{}' ;;
 esac
@@ -808,6 +828,260 @@ if [ "$rc" != 2 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
 	printf '%s\n' "$out" >&2
 	fail=1
 fi
+
+# Organization variables end to end. The stub serves STUB_ORG_VARIABLES and STUB_REPO_VARIABLES,
+# refuses both when STUB_VARIABLES_ERROR is set, and answers {} to a ruleset POST.
+org_vars="$work/org-variables.json"
+repo_vars="$work/repo-variables.json"
+python3 - "$org_vars" "$repo_vars" <<'PY'
+import json, sys
+
+
+def dump(path, pairs):
+    with open(path, 'w') as f:
+        json.dump({'total_count': len(pairs),
+                   'variables': [{'name': n, 'value': v} for n, v in pairs]}, f)
+
+
+dump(sys.argv[1], [
+    ('CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS', 'other-reviewer'),
+    ('CRATE_WORKFLOWS_CRATES_IO_OWNERS', 'calef'),
+])
+dump(sys.argv[2], [
+    ('CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS', 'repo-reviewer'),
+    ('CRATE_WORKFLOWS_CRATES_IO_OWNERS', 'calef'),
+])
+PY
+printf '{"topics": [%s, "filesystem"], "description": "A stand-in description", "homepage": ""}\n' \
+	"$shared" >"$work/live.json"
+
+# 1. check-settings warns on each overlapping variable and lets the repository value win over the
+# legacy settings.
+rc=0
+out="$(STUB_DIR="$work" STUB_ORG_VARIABLES="$org_vars" STUB_REPO_VARIABLES="$repo_vars" \
+	PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, variable overrides: exit $rc, wanted 0 or 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for variable in CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS CRATE_WORKFLOWS_CRATES_IO_OWNERS; do
+	want="::warning::check-settings: repository variable $variable on partsfoundry/rsext4 overrides the organization variable; the repository value wins (see https://github.com/partsfoundry/crate-workflows/blob/main/docs/organization-variables.md)"
+	got="$(printf '%s\n' "$out" | grep -cxF "$want" || true)"
+	if [ "$got" != 1 ]; then
+		echo "settings-main selftest: check-settings, variable overrides: wanted one warning for $variable, got $got:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
+if ! printf '%s\n' "$out" | grep -qxF "  - environment reviewers: file says ['repo-reviewer'], repository has []" ||
+	printf '%s\n' "$out" | grep -qF "environment reviewers: file says ['calef']"; then
+	echo "settings-main selftest: check-settings, variable overrides: the environment finding does not name the repository value:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# 2. apply-settings uses --org-variable values in a dry run and sends them in a real run.
+opt_args="--org-variable CRATE_WORKFLOWS_MAINTAINER_TEAM=opt-team --org-variable CRATE_WORKFLOWS_APP_SLUG=opt-smelter --org-variable CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID=777 --org-variable CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS=opt-reviewer"
+rc=0
+# shellcheck disable=SC2086 # opt_args is four fixed option pairs
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" $opt_args 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings, --org-variable dry run: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for wanted in opt-team opt-smelter opt-reviewer; do
+	if ! printf '%s\n' "$out" | grep -qF "$wanted"; then
+		echo "settings-main selftest: apply-settings, --org-variable dry run: output does not name $wanted:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
+for legacy in crate-maintainers partsfoundry-smelter calef; do
+	if printf '%s\n' "$out" | grep -qF "$legacy"; then
+		echo "settings-main selftest: apply-settings, --org-variable dry run: output names the legacy value $legacy:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
+
+: >"$work/log"
+rc=0
+# shellcheck disable=SC2086 # opt_args is four fixed option pairs
+out="$(STUB_DIR="$work" STUB_LOG="$work/log" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --cargo-toml "$work/cargo.toml" $opt_args 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings, --org-variable real run: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+if ! python3 - "$work/log" <<'PY'
+import json, sys
+
+rows = []
+with open(sys.argv[1]) as f:
+    for line in f:
+        line = line.rstrip('\n')
+        parts = line.split('\t')
+        if len(parts) < 4:
+            sys.exit(f'bad log line: {line!r}')
+        rows.append((parts[0], parts[1], parts[2], '\t'.join(parts[3:])))
+ruleset_posts = [r for r in rows
+                 if r[0] == 'POST' and r[1] == 'repos/partsfoundry/rsext4/rulesets']
+if not any(any(actor.get('actor_id') == 777
+               for actor in json.loads(r[3]).get('bypass_actors', []))
+           for r in ruleset_posts):
+    sys.exit(f'no tag ruleset POST carries actor 777: {ruleset_posts}')
+team_puts = [r for r in rows
+             if r[0] == 'PUT' and
+             r[1] == 'orgs/partsfoundry/teams/opt-team/repos/partsfoundry/rsext4']
+if len(team_puts) != 1 or json.loads(team_puts[0][3]) != {'permission': 'maintain'}:
+    sys.exit(f'wanted one team PUT with maintain, got {team_puts}')
+app_puts = [r for r in rows
+            if r[0] == 'PUT' and r[1] == 'repos/partsfoundry/rsext4/installation']
+if len(app_puts) != 1 or json.loads(app_puts[0][3]) != {'permission': 'write'}:
+    sys.exit(f'wanted one app PUT with write, got {app_puts}')
+PY
+then
+	echo "settings-main selftest: apply-settings, --org-variable real run: the request log does not match:" >&2
+	cat "$work/log" >&2
+	fail=1
+fi
+
+# --org-variable errors: an unknown name or missing = exits 2 in both scripts; a malformed value
+# fails naming the variable, organization and documentation page.
+for script in apply-settings check-settings; do
+	for option in "CRATE_WORKFLOWS_NOPE=x" "CRATE_WORKFLOWS_APP_SLUG"; do
+		rc=0
+		out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+			python3 script/$script "$repo" --org-variable "$option" 2>&1)" || rc=$?
+		if [ "$rc" != 2 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+			echo "settings-main selftest: $script, bad --org-variable '$option': exit $rc, wanted 2:" >&2
+			printf '%s\n' "$out" >&2
+			fail=1
+		fi
+		if ! printf '%s\n' "$out" | grep -qF "partsfoundry" ||
+			! printf '%s\n' "$out" | grep -qF "https://github.com/partsfoundry/crate-workflows/blob/main/docs/organization-variables.md"; then
+			echo "settings-main selftest: $script, bad --org-variable '$option': output names no organization or page:" >&2
+			printf '%s\n' "$out" >&2
+			fail=1
+		fi
+	done
+done
+for bad in "CRATE_WORKFLOWS_APP_SLUG=" "CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID=0" \
+	"CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS=calef,calef" \
+	"CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS=bad-"; do
+	variable="${bad%%=*}"
+	for pair in "apply-settings:1" "check-settings:2"; do
+		script="${pair%%:*}"
+		want_rc="${pair##*:}"
+		rc=0
+		out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+			python3 script/$script "$repo" --org-variable "$bad" 2>&1)" || rc=$?
+		if [ "$rc" != "$want_rc" ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+			echo "settings-main selftest: $script, malformed --org-variable '$bad': exit $rc, wanted $want_rc:" >&2
+			printf '%s\n' "$out" >&2
+			fail=1
+		fi
+		for needle in "$variable" "partsfoundry" "https://github.com/partsfoundry/crate-workflows/blob/main/docs/organization-variables.md"; do
+			if ! printf '%s\n' "$out" | grep -qF "$needle"; then
+				echo "settings-main selftest: $script, malformed --org-variable '$bad': output does not name $needle:" >&2
+				printf '%s\n' "$out" >&2
+				fail=1
+			fi
+		done
+	done
+done
+
+# 3. --labels-only resolves no variables, even when the variable read is refused.
+for pair in "--dry-run:$work/labels-right.json" ":$work/labels-apply.json"; do
+	dry="${pair%%:*}"
+	labels="${pair##*:}"
+	: >"$work/log"
+	rc=0
+	# shellcheck disable=SC2086 # dry is one optional word
+	out="$(STUB_DIR="$work" STUB_VARIABLES_ERROR=1 STUB_LOG="$work/log" STUB_LABELS="$labels" \
+		PATH="$work/bin:$PATH" python3 script/apply-settings "$repo" --labels-only $dry 2>&1)" || rc=$?
+	if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+		echo "settings-main selftest: apply-settings labels-only, variables refused '$dry': exit $rc, wanted 0 and no crash:" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+	if grep -qF 'actions/organization-variables' "$work/log" ||
+		grep -qF 'actions/variables' "$work/log"; then
+		echo "settings-main selftest: apply-settings labels-only, variables refused '$dry': made a variables request:" >&2
+		cat "$work/log" >&2
+		fail=1
+	fi
+done
+
+# 4. A refused variable read in check-settings is a finding and the legacy facts still resolve; in
+# apply-settings it is one notice and the run still plans the topics.
+rc=0
+out="$(STUB_DIR="$work" STUB_VARIABLES_ERROR=1 PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, variables refused: exit $rc, wanted 1 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for needle in 'variables unreadable on partsfoundry/rsext4:' \
+	'SETTINGS_TOKEN needs the repository Variables: read permission to read the organization facts and report repository overrides' \
+	"environment reviewers: file says ['calef'], repository has []"; do
+	if ! printf '%s\n' "$out" | grep -qF "$needle"; then
+		echo "settings-main selftest: check-settings, variables refused: output does not carry '$needle':" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
+
+rc=0
+out="$(STUB_DIR="$work" STUB_VARIABLES_ERROR=1 PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/apply-settings "$repo" --dry-run --cargo-toml "$work/cargo.toml" 2>&1)" || rc=$?
+if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: apply-settings, variables refused: exit $rc, wanted 0 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+got="$(printf '%s\n' "$out" | grep -c '^::notice::apply-settings: variables unreadable:' || true)"
+if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qF 'topics will be'; then
+	echo "settings-main selftest: apply-settings, variables refused: wanted one notice line and the topics plan:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+
+# 5. A refused read with no legacy fallback for the organization exits 2 naming both the read and
+# the missing variable.
+copy="$work/example-settings.json"
+python3 - "settings/repository-settings.json" "$copy" <<'PY'
+import json, sys
+
+settings = json.load(open(sys.argv[1]))
+settings['template']['organization'] = 'example'
+settings['template']['repositories_elsewhere'] = []
+settings['owners'] = {}
+with open(sys.argv[2], 'w') as f:
+    json.dump(settings, f)
+PY
+rc=0
+out="$(STUB_DIR="$work" STUB_VARIABLES_ERROR=1 PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/check-settings "$repo" --settings "$copy" 2>&1)" || rc=$?
+if [ "$rc" != 2 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
+	echo "settings-main selftest: check-settings, variables refused with no legacy: exit $rc, wanted 2 and no crash:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+for needle in 'variables unreadable on partsfoundry/rsext4:' \
+	'CRATE_WORKFLOWS_MAINTAINER_TEAM is not set for organization partsfoundry'; do
+	if ! printf '%s\n' "$out" | grep -qF "$needle"; then
+		echo "settings-main selftest: check-settings, variables refused with no legacy: output does not carry '$needle':" >&2
+		printf '%s\n' "$out" >&2
+		fail=1
+	fi
+done
 
 # (i) script/sync-labels sends each required label with its palette color.
 : >"$work/log"

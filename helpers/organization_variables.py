@@ -9,9 +9,12 @@ organizations. `resolve` prefers an explicit value, then a non-empty environment
 repository variable read through the API, then an organization variable, then the legacy settings
 values for the organizations those settings name. It raises `VariableError`, naming the variable,
 organization and documentation page, for a missing, empty or malformed value. The documentation
-page is `docs/organization-variables.md`.
+page is `docs/organization-variables.md`. `parse_org_variable_options` reads repeated
+`--org-variable NAME=VALUE` options into the explicit map and raises `VariableOptionError` for a
+malformed option or an unknown name.
 
-Name: provisional.
+Name: provisional. `VariableOptionError` and `parse_org_variable_options` are provisional until
+calef's naming pass.
 """
 
 import collections
@@ -58,6 +61,39 @@ class VariableError(ValueError):
 
 class VariableReadError(RuntimeError):
     """The repository variables could not be read from the GitHub API."""
+
+
+class VariableOptionError(ValueError):
+    """An `--org-variable` option is malformed or names an unknown variable.
+
+    Provisional name until calef's naming pass.
+    """
+
+
+def parse_org_variable_options(options, org):
+    """The map of variable name to raw value from repeated `--org-variable NAME=VALUE` options.
+
+    Provisional name until calef's naming pass. A missing `=`, an empty name or a name outside
+    VARIABLES raises `VariableOptionError`. Values are not parsed here: `resolve` refuses an
+    empty or malformed value.
+    """
+    out = {}
+    for item in options:
+        if '=' not in item:
+            raise VariableOptionError(
+                f'--org-variable {item!r} for organization {org} has no `=`; the form is '
+                f'NAME=VALUE (see {DOCS_URL})')
+        name, value = item.split('=', 1)
+        if not name:
+            raise VariableOptionError(
+                f'--org-variable {item!r} for organization {org} has an empty name; the form is '
+                f'NAME=VALUE (see {DOCS_URL})')
+        if name not in VARIABLES.values():
+            raise VariableOptionError(
+                f'--org-variable {name!r} for organization {org} is not an organization variable '
+                f'(see {DOCS_URL})')
+        out[name] = value
+    return out
 
 
 def _single(text, pattern, reason):
@@ -448,6 +484,37 @@ def selftest():
     except VariableError as e:
         expect('parse reason names no variable', 'CRATE_WORKFLOWS_' in str(e), False)
         expect('parse reason names no docs URL', DOCS_URL in str(e), False)
+
+    # --org-variable options parse to a name-to-raw-value map.
+    expect('two valid options give the map',
+           parse_org_variable_options([
+               'CRATE_WORKFLOWS_APP_SLUG=example-smelter',
+               'CRATE_WORKFLOWS_MAINTAINER_TEAM=crate-maintainers'], 'example'),
+           {'CRATE_WORKFLOWS_APP_SLUG': 'example-smelter',
+            'CRATE_WORKFLOWS_MAINTAINER_TEAM': 'crate-maintainers'})
+    expect('a repeated option keeps the last value',
+           parse_org_variable_options(['CRATE_WORKFLOWS_APP_SLUG=one',
+                                       'CRATE_WORKFLOWS_APP_SLUG=two'], 'example'),
+           {'CRATE_WORKFLOWS_APP_SLUG': 'two'})
+    raises('an unknown option name raises',
+           lambda: parse_org_variable_options(['CRATE_WORKFLOWS_NOPE=x'], 'example'),
+           'CRATE_WORKFLOWS_NOPE', 'example', DOCS_URL, error=VariableOptionError)
+    raises('a missing = raises',
+           lambda: parse_org_variable_options(['CRATE_WORKFLOWS_APP_SLUG'], 'example'),
+           'example', DOCS_URL, 'NAME=VALUE', error=VariableOptionError)
+    raises('an empty option name raises',
+           lambda: parse_org_variable_options(['=value'], 'example'),
+           'example', DOCS_URL, 'NAME=VALUE', error=VariableOptionError)
+    for variable, bad in (('CRATE_WORKFLOWS_APP_SLUG', ''),
+                          ('CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID', '0'),
+                          ('CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS', 'calef,,bob')):
+        key = next(k for k, name in VARIABLES.items() if name == variable)
+        raises('an explicit malformed option value raises through resolve',
+               lambda v=variable, b=bad, k=key: resolve(
+                   'example', keys=(k,),
+                   explicit=parse_org_variable_options([f'{v}={b}'], 'example'),
+                   environ={}),
+               variable, 'example', DOCS_URL)
 
     # resolve reads and returns only the requested key.
     only = resolve('example', keys=('app_slug',),
