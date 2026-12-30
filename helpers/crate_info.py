@@ -24,10 +24,11 @@ A crate that may not be published is never packaged for release, never checked a
 and never given a first-publish door.
 
 RELEASE TARGET. A crate that may be published, or the only crate of its repository. A repository
-of one crate keeps its old behavior (a crate carrying `publish = false` there is still checked
-against its own release tags and owes its stranger-test record); in a repository of several, a
-member that may not be published has no release to compare against and nobody to be a stranger
-to, so the semver and stranger-test gates pass it over.
+of one crate keeps its old behavior: a crate carrying `publish = false` there is still checked
+against its own release tags (and with no tag it has no baseline and is not checked against
+crates.io) and owes its stranger-test record. In a repository of several, a member that may not
+be published has no release to compare against and nobody to be a stranger to, so the semver and
+stranger-test gates pass it over.
 
 USES LOOM. The crate declares the `loom` package as a dependency of any kind: a normal one, a
 dev-dependency, a build dependency or one under a `[target.'cfg(...)'.dependencies]` table such as
