@@ -103,17 +103,15 @@
   carry; widening the release App's token to carry it is a credential change, not a clean addition.
   Run `script/apply-settings` after the first publish until a later change carries the homepage
   into the release run.
-- Until #583 lands, only the canary adoption runs the shared-copy `sync`; a Dependabot template
-  bump moves only the callers. To bring a repository's copies to the release it pins by hand, run
+- A repository adopts the sync on the first template bump after its base pin reaches the release
+  that carries the arm workflow's `sync` job; the previous pin's arm workflow judges that bump
+  before the sync can run. To bring a repository's copies to the release it pins by hand, run
   `python3 helpers/shared_copies.py sync --repo <crate> --template <template checkout at the pinned release>`.
-  After #583 lands, a repository adopts the sync on the first template bump after its base pin
-  reaches the release that carries the arm workflow's `sync` job. The previous pin's arm
-  workflow judges that bump before the sync can run.
-- Until #583 lands, a person merges each canary adoption that changes a shared copy. The
-  canary's own app may change only the paths its `bot-paths` lists, and a shared copy is not one
-  of them. The canary's previous pin does not know the shared copies either.
-- `weekly / shared copies` warns and never fails until a later pull request makes it fail and adds
-  it to `weekly-issue.needs`. That change is recorded on the cleanup issue.
+  A bump grouped with a third-party action is not synced and needs the manual `sync`.
+- The first canary adoption is judged by the canary's previous pin, which does not know the shared
+  copies, so a person merges it.
+- A bump to a release that adds a shared copy is not armed. The previous release's manifest does
+  not name the new path, so the pull request goes to dependency review.
 - `CONTRIBUTING.md` sections that `shared-copies.toml` does not list, and `SECURITY.md`, are
   repository-owned and never synced.
 

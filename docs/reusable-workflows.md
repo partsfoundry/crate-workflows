@@ -14,7 +14,7 @@
 | `.github/workflows/label.yml` | every pull request push and change of the base branch; adds `needs-architect` when a rule fires and removes its own when none does | `dependency`, `semver`, `label` |
 | `.github/workflows/hold.yml` | pull request, body and label events; every 15 minutes | `hold`, `rerun` |
 | `.github/workflows/ruled.yml` | label events | `clear`, `rerun` |
-| `.github/workflows/arm.yml` (provisional name) | every pull request event, through `pull_request_target` | `judge`, `act`, `disarm-after-failure` |
+| `.github/workflows/arm.yml` (provisional name) | every pull request event, through `pull_request_target` | `sync`, `judge`, `act`, `disarm-after-failure` |
 | `.github/workflows/arm-this-repository.yml` (provisional name) | this repository only: its own pull request events | `arm` |
 | `.github/workflows/stale-pull-requests.yml` (provisional name; read [stale-pull-requests.md](stale-pull-requests.md)) | a schedule the caller sets | `stale` |
 

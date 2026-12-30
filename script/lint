@@ -975,6 +975,34 @@ assert judge_checkout.get('with', {}).get('sparse-checkout-cone-mode') is False,
 PY
 echo "ok"
 
+echo "==> weekly shape for a shared copy that differs"
+# The weekly shared-copy job fails on a finding and joins weekly-issue.needs, and it keeps the
+# caller checkout and the check step off the template's own selftest run.
+"$py" - <<'PY' || fail "weekly.yml: the shared-copy failure is wired wrong"
+import yaml
+
+def needs(job):
+    given = job.get('needs', [])
+    return [given] if isinstance(given, str) else given
+
+weekly = yaml.safe_load(open('.github/workflows/weekly.yml'))['jobs']
+weekly_needs = needs(weekly['weekly-issue'])
+assert weekly_needs == ['lag', 'shared-copies', 'drift', 'msrv', 'semver', 'miri',
+                        'settings-drift', 'crates-io-badges', 'stranger'], weekly_needs
+shared_job = weekly['shared-copies']
+assert 'if' not in shared_job, shared_job.get('if')
+shared_steps = shared_job['steps']
+check_step = next(s for s in shared_steps if s.get('name') == 'check the shared copies')
+assert '::warning::' not in check_step.get('run', ''), check_step.get('run')
+assert 'shared_copies.py check --repo "$GITHUB_WORKSPACE" --template .crate-workflows' in check_step.get('run', ''), check_step.get('run')
+assert check_step.get('if') == 'github.repository != job.workflow_repository', check_step.get('if')
+caller_checkout = next(s for s in shared_steps
+                       if s.get('uses', '').startswith('actions/checkout@')
+                       and 'repository' not in s.get('with', {}))
+assert caller_checkout.get('if') == 'github.repository != job.workflow_repository', caller_checkout.get('if')
+PY
+echo "ok"
+
 echo "==> the held-dependency notice in check / standalone is a notice, never a failure"
 # A crate that carries publish = false may hold a git source, or a path with no version, on purpose
 # while it waits for a sibling's first release. check / standalone prints one ::notice:: for each
