@@ -14,7 +14,9 @@ from nife's own CI.
   provisional. Say so beside anything you mint.
 - A crate repository that calls these workflows must never carry nife's vocabulary: no roadmap
   citations, no `design/` paths, and no `Name:` provenance block beyond a crate's own record, which
-  is the one nife form a crate carries (see "Comments and names").
+  is the one nife form a crate carries (see "Comments and names"). The login of the owner of the
+  crate's own repository (from its `Cargo.toml` `repository` URL or `GITHUB_REPOSITORY`) is not
+  nife's vocabulary.
   `sample/` is the template's own fixture and may name nife; `scaffold/`
   is copied into every crate repository and may not (`helpers/scaffold_alone.sh` refuses it, and
   `script/lint` runs the typos gate over `scaffold/`).

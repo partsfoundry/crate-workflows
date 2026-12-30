@@ -26,6 +26,8 @@ What each check is, and where it came from:
   standalone crate must carry it.
 - vocabulary: the citations nife's `crate-standalone` refuses, read in the crate's own text files.
   A standalone crate cites issues in its own repository, not another tree's milestones or sections.
+  The architect's name is not a finding when it is the login of an owner of the crate's own
+  repository, read from `package.repository` in `Cargo.toml` or from `GITHUB_REPOSITORY`.
   A report a stranger's run leaves at `docs/stranger-test-runs/` is skipped, because
   `scaffold/docs/stranger-test.md` has a maintainer commit it unchanged: it is quoted text, not the
   crate's own.
@@ -74,6 +76,7 @@ Exit 0 stands alone; 1 lists findings. `--selftest` checks the logic on fixtures
 """
 
 import argparse
+import os
 import re
 import sys
 import tomllib
@@ -106,6 +109,8 @@ BLOCK_LABELS = ('provenance block', "architect's name")
 BLOCK_PREFIXES = ('//!', '///')
 
 INCLUDE = re.compile(r'include_(?:bytes|str)!\(\s*"([^"]+)"')
+# The owner and repository of a GitHub URL (name provisional).
+GITHUB_URL = re.compile(r'^https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$')
 RUSTFMT_UNSTABLE = ('unstable_features', 'group_imports', 'imports_granularity')
 REQUIRED_LINTS = ('unsafe_op_in_unsafe_fn', 'missing_docs')
 
@@ -335,7 +340,25 @@ def block_paragraphs(text):
     return [span for span in spans if any(span[0] <= header <= span[1] for header in headers)]
 
 
-def citation_findings(files):
+def repository_owners(manifest, repository=None):
+    """Lowercase owner logins of the crate's own repository (name provisional).
+
+    The owner comes from `package.repository` in the manifest and from `repository`, else from
+    `GITHUB_REPOSITORY`; a URL outside github.com adds no owner.
+    """
+    owners = set()
+    url = manifest.get('package', {}).get('repository')
+    if isinstance(url, str):
+        match = GITHUB_URL.match(url)
+        if match:
+            owners.add(match.group(1).lower())
+    given = repository if repository else os.environ.get('GITHUB_REPOSITORY', '')
+    if given:
+        owners.add(given.split('/', 1)[0].lower())
+    return owners
+
+
+def citation_findings(files, owners=()):
     sites = {}
     for path, text in sorted(files.items()):
         in_block = {number for first, last in block_paragraphs(text)
@@ -344,8 +367,12 @@ def citation_findings(files):
             for label, rx in CITATIONS:
                 if label in BLOCK_LABELS and n in in_block:
                     continue
-                if rx.search(line):
-                    sites.setdefault(label, []).append(f'{path}:{n}')
+                match = rx.search(line)
+                if not match:
+                    continue
+                if label == "architect's name" and match.group(0).lower() in owners:
+                    continue
+                sites.setdefault(label, []).append(f'{path}:{n}')
         here = path.split('/')[:-1]
         for inc in INCLUDE.finditer(text):
             if _normpath(here + inc.group(1).split('/')) is None:
@@ -445,7 +472,7 @@ def fork_mode(manifest, fork_file, fetch):
                       "upstream's table")
 
 
-def findings(root, allow_unpublished, fork_file=None, fetch=fetch_url, notes=None):
+def findings(root, allow_unpublished, fork_file=None, fetch=fetch_url, notes=None, repository=None):
     root = Path(root)
     files = text_files(root)
     try:
@@ -460,7 +487,8 @@ def findings(root, allow_unpublished, fork_file=None, fetch=fetch_url, notes=Non
         found += fork_license_findings(root, manifest, fork)
     found += notice_findings(root, manifest, fork)
     found += manifest_findings(manifest, allow_unpublished, fork is not None)
-    found += citation_findings(files)
+    owners = repository_owners(manifest, repository)
+    found += citation_findings(files, owners)
     found += rustfmt_findings(root)
     found += heading_findings(root)
     return found
@@ -560,6 +588,43 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
                ['1 provenance block line(s), first src/lib.rs:3',
                 "1 architect's name line(s), first src/lib.rs:3"])
 
+        # The owner login of the crate's own repository is not nife's vocabulary, so the
+        # architect's-name citation skips it and every other owner still reports.
+        (root / 'src' / 'lib.rs').write_text('//! See calef.\n')
+        expect('citation_findings skips an owner login',
+               citation_findings(text_files(root), {'calef'}), [])
+        expect('citation_findings reports another login',
+               citation_findings(text_files(root), {'owner'}),
+               ["1 architect's name line(s), first src/lib.rs:1"])
+        expect('findings accepts the repository owner login',
+               findings(root, False, repository='calef/example'), [])
+        expect('findings refuses another owner login',
+               findings(root, False, repository='partsfoundry/example'),
+               ["1 architect's name line(s), first src/lib.rs:1"])
+        (root / 'Cargo.toml').write_text(
+            manifest.replace('license = "MIT OR Apache-2.0"',
+                             'license = "MIT OR Apache-2.0"\n'
+                             'repository = "https://github.com/calef/example"'))
+        (root / 'deny.toml').write_text('github = ["calef"]\n')
+        expect('the manifest repository owner and deny org pass',
+               findings(root, False, repository='partsfoundry/example'), [])
+        (root / 'Cargo.toml').write_text(
+            manifest.replace('license = "MIT OR Apache-2.0"',
+                             'license = "MIT OR Apache-2.0"\n'
+                             'repository = "https://github.com/other/example"'))
+        (root / 'deny.toml').unlink()
+        expect('another manifest repository owner still reports',
+               findings(root, False, repository='partsfoundry/example'),
+               ["1 architect's name line(s), first src/lib.rs:1"])
+        (root / 'Cargo.toml').write_text(
+            manifest.replace('license = "MIT OR Apache-2.0"',
+                             'license = "MIT OR Apache-2.0"\n'
+                             'repository = "https://example.com/calef/example"'))
+        got = findings(root, False, repository='partsfoundry/example')
+        expect('a malformed repository URL adds no owner',
+               len(got) == 1 and got[0].startswith("2 architect's name line(s), first Cargo.toml:"),
+               True)
+        (root / 'Cargo.toml').write_text(manifest)
         (root / 'src' / 'lib.rs').write_text('//! A crate.\n')
         # A report a stranger's run leaves is committed unchanged under docs/stranger-test-runs/,
         # so the folder at the crate root is skipped; the same lines in docs/ beside it are still
