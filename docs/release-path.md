@@ -1,20 +1,36 @@
 ## The release path
 
-`release.yml` runs on a dispatch naming a version. `gate` refuses while `docs/stranger-test.md`
-reads `Last run: none`, since a stranger-test run must be on record before the first release, and
-unless the check and proof runs at that exact commit are green. A green `mutation.yml` run there
-must have tested every mutant, or found the tree unchanged since a green full run. Before a real
-publish tags, `gate` refuses a dependency `cargo publish` cannot package (a git source, or a path
-without a version), naming it and its manifest; a rehearsal lists them
-(`helpers/publishable_dependencies.py`). It refuses, or lists, a dependency of ours in the same way
-when crates.io has no such package or names an owner that `helpers/crates-io-owners.txt` does not
-(`helpers/own_dependency_owners.py`). `tag` creates `v<version>`, refusing a version the manifest
-does not state or a tag that exists. A failed publish resumes on its own tag at this commit, and
-no tag is moved or deleted (`helpers/existing_tag.py`).
+`release.yml` runs on a dispatch naming a version. On a real publish a `stranger` job refuses
+unless the stranger-test record in the crate's `docs/stranger-test.md` covers the release, and
+`tag` waits for it. The record names the date on a `Last run: YYYY-MM-DD` line and the tag or
+commit tested on a `Tested: <tag or commit>` line; a record without a tag or commit counts as no
+run. The job refuses when there is no run, when the tested commit is no ancestor of the release
+commit, or when the crate's README or public interface changed since the tested commit. The
+README is the manifest's `package.readme` path when that is a string, else `README.md` beside the
+manifest, and the repository's root `README.md` too in a repository of several crates; a missing
+README path is refused. A change that answers a finding of the run passes when the record names it
+on a `Correction: <path> answers <finding>` line, where `<path>` is the repository-relative path of
+the changed file. `<finding>` is `finding <number> of YYYY-MM-DD`, with the date of the report,
+or an issue such as `owner/repository#<number>`. A `Correction:` line that the record at the tested commit also holds
+belongs to an earlier run and is ignored; a line still covers each later change to its file until
+the next run. A release whose README and public interface equal those of the last tested version
+needs no new run. The gate reads the public interface from the rustdoc JSON census at the tested
+commit and the release commit, each public name with a fingerprint of its declaration. A tag-only
+run creates the pre-release tag that the run tests, and a dry run publishes nothing, so neither
+refuses on the record. `gate` refuses unless the check and proof runs at that exact commit are
+green, and a green `mutation.yml` run there must have tested every mutant, or found the tree
+unchanged since a green full run. Before a real publish tags, `gate` refuses a dependency
+`cargo publish` cannot package (a git source, or a path without a version), naming it and its
+manifest; a rehearsal lists them (`helpers/publishable_dependencies.py`). It refuses, or lists, a
+dependency of ours in the same way when crates.io has no such package or names an owner that
+`helpers/crates-io-owners.txt` does not (`helpers/own_dependency_owners.py`). `tag` creates
+`v<version>`, refusing a version the manifest does not state or a tag that exists. A failed
+publish resumes on its own tag at this commit, and no tag is moved or deleted
+(`helpers/existing_tag.py`).
 `publish` runs last, in the `crates-io` environment (a person approves), gets
-`id-token: write` and nothing else, and exchanges the OpenID Connect (OIDC) token for a temporary crates.io token
-through trusted publishing. `dry-run` defaults to true, so a rehearsal publishes nothing and needs
-no approval. With `publish=false` a real run tags and stops.
+`id-token: write` and nothing else, and exchanges the OpenID Connect (OIDC) token for a temporary
+crates.io token through trusted publishing. `dry-run` defaults to true, so a rehearsal publishes
+nothing and needs no approval. With `publish=false` a real run tags and stops.
 
 `rehearse` and `publish` both run the public-name gate before their first cargo command: the crate's
 rustdoc JSON is the census (`helpers/name_census_json.py`), and every name it lists must carry a

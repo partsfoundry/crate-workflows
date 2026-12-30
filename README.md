@@ -219,10 +219,15 @@ A copy a repository must keep different goes in `.github/shared-copy-exceptions`
 A job takes its default from `helpers/job_budget.py`, which is 20 minutes for a job the table does
 not name. A job measured above its default takes one line with its reason in
 `.github/ci-job-budgets`. `.github/mutants-exempts` is optional; without it one survivor fails
-`mutation / mutation`. Before the first release, run the stranger test with `script/stranger_run`
-from [nifeos/agent_workflow](https://github.com/nifeos/agent_workflow), and record its date as
-`Last run: YYYY-MM-DD` in `docs/stranger-test.md`. Until then the release gate and the weekly
-`stranger cadence` job fail.
+`mutation / mutation`. The stranger test belongs to a release. Run it on the pre-release tag during the soak with
+`script/stranger_run` from [nifeos/agent_workflow](https://github.com/nifeos/agent_workflow).
+Record the date as `Last run: YYYY-MM-DD` in `docs/stranger-test.md`, and the tag or commit tested
+as `Tested: <tag or commit>`. A real publish's release gate refuses when the record has no run or
+the tested commit is no ancestor of the release. It also refuses when the README or the public
+interface changed since that commit. It passes a change that the record names as
+`Correction: <path> answers <finding>`.
+A numbered finding reads `finding <number> of YYYY-MM-DD`, with the date of the report.
+[docs/release-path.md](docs/release-path.md) has the gate's rule.
 
 ### Applying and checking settings
 

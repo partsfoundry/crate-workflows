@@ -63,6 +63,10 @@ echo "==> stranger-recorded gate"
 fixtures="$(mktemp -d)"
 trap 'rm -rf "$fixtures"' EXIT
 python3 script/stranger-recorded --selftest
+grep -qx 'Last run: none' scaffold/docs/stranger-test.md ||
+	fail "the scaffold's stranger record must start at none"
+grep -qx 'Tested: none' scaffold/docs/stranger-test.md ||
+	fail "the scaffold's stranger record must start with no tested tag or commit"
 echo "ok"
 
 echo "==> the semver rule's trigger filter"
