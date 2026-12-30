@@ -1085,7 +1085,7 @@ def main_decide(argv, environ=None):
         org = organization_variables.org_from(environ, settings=settings,
                                               settings_path=settings_path)
         facts = organization_variables.resolve(
-            org, keys=('app_slug', 'crates_io_owners'), settings=settings,
+            org, keys=('app_slug',), settings=settings,
             settings_path=settings_path, environ=environ).facts
     except organization_variables.VariableError as e:
         print(f'bot_pull_request: {e}', file=sys.stderr)
