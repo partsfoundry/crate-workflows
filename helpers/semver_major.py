@@ -8,8 +8,8 @@
 
 The report is what `cargo semver-checks` prints (progress and findings together; the tool has no
 JSON output). Exit 0 means the summary says a new major version is required, and the caller adds
-`needs-architect`; 1 means nothing major; 2 means the report could not be read, which the caller
-routes to a person rather than to a label. The per-pull-request run is the rule that holds a merge
+`needs-architect`; 1 means nothing major; 2 means the report could not be read or is empty, which
+the caller routes to a person rather than to a label. The per-pull-request run is the rule that holds a merge
 (the weekly semver job is a report, since a deliberate break between releases waits for its
 release). The baseline is chosen by helpers/semver-run.sh: the previous release tag, else the last
 published version for a crate that may be published. A crate with neither, or a crate that may not
@@ -74,7 +74,7 @@ def judge(text):
     """(code, lines): 0 major, 1 nothing major, 2 unreadable."""
     text = plain(text)
     if not text.strip():
-        return 1, ['semver_major: the report is empty; nothing was checked']
+        return 2, ['semver_major: the report is empty; nothing was checked']
     if MAJOR.search(text):
         found = [f'semver: major break: {lint}: {what}' for lint, what in FAILURE.findall(text)]
         return 0, found or ['semver: major break (the summary names no lint)']
@@ -110,7 +110,8 @@ def selftest():
         if got != want:
             ok = False
             print(f'FAIL {label}: expected {want}, got {got}')
-    check('empty', judge('')[0], 1)
+    check('empty', judge('')[0], 2)
+    check('blank report', judge(' \n')[0], 2)
     check('clean', judge('     Summary no semver update required\n')[0], 1)
     check('minor', judge('     Summary semver requires new minor version: 0 major and 1 minor checks failed')[0], 1)
     code, lines = judge('--- failure function_missing: pub fn removed or renamed ---\n\n'
