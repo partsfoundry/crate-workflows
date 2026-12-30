@@ -52,6 +52,14 @@
   a public repository with the weekly job's `github.token` fallback (contents: read) was measured.
   When a read is refused, the run prints the notice and skips the comparison for that workflow's
   required checks.
+- `script/settings-list` (provisional name) needs `gh` and a token that reads every named
+  repository. Member names come from the directory names in the root `Cargo.toml`, while the weekly
+  job uses package names, so a repository where they differ is put apart. The required checks of a
+  missing or disabled ruleset are read from the release's settings file with this checkout's
+  helpers. Only the newest 100 completed runs on the default branch are searched. Workspace members
+  that are a glob need `--members`. A repository put apart needs a person or a later list. The
+  consumer's tools own the one issue. The apply command and the release-notes section are later
+  parts.
 - Publishing for real needs the trusted publisher configured on crates.io for the crate and
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.

@@ -5,7 +5,10 @@ template, whose own differences live in `docs/known-limitations.md`. It covers f
 behavior. It also covers the two
 rulesets, the `crates-io` environment with a person as required reviewer, security features, Actions
 permissions, team and app access, metadata and labels. `script/apply-settings` applies it to a repository with `gh api`. When the API refuses a setting, the script reports it and fails, never skipping it. `script/check-settings` reads the live settings
-back and fails on any difference. A repository's description is its Cargo.toml `description`; a crate without one fails. Its homepage follows one rule: an entry in the file's `own_sites` table is used as it stands; otherwise a package on crates.io whose `repository` field names this repository takes `https://docs.rs/<package>`; every other repository has the empty homepage. A first publish does not set it yet; [docs/known-limitations.md](known-limitations.md) says what to run. The weekly `settings-drift` job runs the check, so a hand edit is a red run.
+back and fails on any difference. `script/settings-list` (provisional name) lists each
+repository's settings differences at the release it pins and puts apart what must not be applied
+yet. The command, its output, the approved-list JSON and the apart rules are in
+[applying-and-checking-settings.md](applying-and-checking-settings.md). A repository's description is its Cargo.toml `description`; a crate without one fails. Its homepage follows one rule: an entry in the file's `own_sites` table is used as it stands; otherwise a package on crates.io whose `repository` field names this repository takes `https://docs.rs/<package>`; every other repository has the empty homepage. A first publish does not set it yet; [docs/known-limitations.md](known-limitations.md) says what to run. The weekly `settings-drift` job runs the check, so a hand edit is a red run.
 
 A repository's own settings live in `.github/repository-settings.toml` (provisional path), read
 from the default branch by `helpers/repository_settings.py` (provisional name). The tables in

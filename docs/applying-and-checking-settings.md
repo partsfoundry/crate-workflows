@@ -40,3 +40,94 @@ workflows, runs and jobs endpoints. Measured 2026-12-21; no completed run exists
 required check is compared: the workflows read is refused. When a read is refused, the run prints a
 notice and skips the comparison for that workflow's required checks.
 
+## Listing settings differences at the pinned release
+
+`script/settings-list` (provisional name) reads each named repository's default branch and finds
+the `weekly.yml` call that pins a release of the template. It checks out that release and runs
+that release's own `script/check-settings`. The command only reads and compares; it changes
+nothing on GitHub.
+
+```sh
+script/settings-list partsfoundry/example_crate --output approved.json
+```
+
+The command prints one progress line for each repository to standard error. The output begins
+with the marker `<!-- settings-list: <template> -->`. The consumer's tools put the text on one open
+issue, rewritten and never repeated, with the question for calef. This repository does not name its
+consumers (partsfoundry/crate-workflows#534), so repositories arrive as arguments or in a file
+named by `--from FILE`.
+
+```
+<!-- settings-list: partsfoundry/crate-workflows -->
+
+Settings to approve (1):
+
+- partsfoundry/example_crate (v38, a1b2c3d4e5f6):
+  - metadata.description: file says 'Example crate', repository has 'Old description'
+
+Question for calef: approve applying these settings? The approved list records each repository's pinned release and its differences; the apply command refuses a repository that has changed since.
+
+Approved list: sha256 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+```
+
+A repository whose root `Cargo.toml` has a glob member goes apart and asks for `--members
+OWNER/NAME=PACKAGE[,PACKAGE...]`, the only case that needs the option. The value is passed as
+given, and every `--members` name must be one of the named repositories or the command exits 2.
+
+```sh
+script/settings-list partsfoundry/example_workspace --members partsfoundry/example_workspace=member_a,member_b --output approved.json
+```
+
+With `--output FILE`, the command writes the approved-list JSON with two-space indent and a
+trailing newline. It prints `Approved list: sha256 <digest>` of those bytes. Without `--output`,
+the line says the list was not written. The JSON has `version`, `generated_at`, `template`,
+`repositories` for repositories with differences and `apart` for repositories that must not be
+applied yet. Each repository entry records `repo`, `tag`, `sha`, `members`, `differences` and, for
+an apart entry, `reasons`. A clean repository is in neither list.
+
+```json
+{
+  "version": 1,
+  "generated_at": "2026-12-30T11:30:00Z",
+  "template": "partsfoundry/crate-workflows",
+  "repositories": [
+    {
+      "repo": "partsfoundry/example_crate",
+      "tag": "v38",
+      "sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
+      "members": [],
+      "differences": [
+        "metadata.description: file says 'Example crate', repository has 'Old description'"
+      ]
+    }
+  ],
+  "apart": []
+}
+```
+
+A repository goes apart when applying the release's settings does not repair a difference. These
+differences are unrepairable:
+
+- a label outside the palette;
+- an environment the profile says the repository has none of;
+- a profile finding;
+- a read that was unreadable;
+- a required check no job in the most recent run of its workflow reports;
+- a description refusal rather than a mismatch.
+
+A new required check, or one whose ruleset is missing or disabled, also goes apart. It goes apart
+when the last completed push, schedule or workflow_dispatch run of its workflow on the default
+branch does not report it, or reports it as anything but success or skipped. A difference matching
+`rulesets unreadable: environment ... (HTTP 404)` is repairable.
+
+The workspace member rules follow the root `Cargo.toml`. The command reads the members from the
+root manifest and adds the root package when the manifest has both `[package]` and `[workspace]`.
+It passes `--member` only when there are two or more names. A glob member puts the repository apart
+and asks for `--members OWNER/NAME=PACKAGE[,PACKAGE...]`.
+
+Every new name in this section is provisional until calef's naming pass. That covers
+`script/settings-list`, `helpers/settings_list.py`, the `--from`, `--members` and `--output`
+options, the JSON keys and the marker. The apply command and the release-notes section come in
+partsfoundry/crate-workflows#652 and partsfoundry/crate-workflows#653. The limits are in
+[known-limitations.md](known-limitations.md).
+
