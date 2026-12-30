@@ -10,6 +10,12 @@
 # no secret. The app's token acts because a merge that GITHUB_TOKEN armed starts no push run, and
 # the release gate reads that run.
 #
+# A caller may pass `withhold: true` to withhold arming without a dependency review. `classify`
+# reads the caller organization's `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` organization variable. A
+# caller may pass `environment` and the two environment secrets AUTOMATION_APP_ID and
+# AUTOMATION_APP_KEY by name, to have the acting jobs read them from that environment instead of
+# passing SMELTER_APP_ID and SMELTER_PRIVATE_KEY.
+#
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
 name: arm
@@ -29,6 +35,14 @@ on:
         description: Judge this pull request instead of the event's. Only with dry-run.
         type: number
         default: 0
+      withhold:
+        description: Withhold arming; judge the pull request, disarm when armed or queued, and add no dependency-review label.
+        type: boolean
+        default: false
+      environment:
+        description: Environment whose AUTOMATION_APP_ID and AUTOMATION_APP_KEY secrets hold the App identity; empty means the caller passes SMELTER_APP_ID and SMELTER_PRIVATE_KEY.
+        type: string
+        default: ''
     outputs:
       verdict:
         description: classify's verdict (arm, review or leave).
@@ -42,6 +56,12 @@ on:
         required: false
       SMELTER_PRIVATE_KEY:
         description: The release app's private key (the whole PEM), an organization secret.
+        required: false
+      AUTOMATION_APP_ID:
+        description: The release app's ID from the caller's environment, when a caller passes environment.
+        required: false
+      AUTOMATION_APP_KEY:
+        description: The release app's private key (the whole PEM) from the caller's environment, when a caller passes environment.
         required: false
 
 permissions:
@@ -120,6 +140,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ steps.target.outputs.number }}
           BOT_PATHS: ${{ inputs.bot-paths }}
+          CRATE_WORKFLOWS_OWN_ORGANIZATIONS: ${{ vars.CRATE_WORKFLOWS_OWN_ORGANIZATIONS }}
         run: |
           set -euo pipefail
           python3 .crate-workflows/helpers/bot_pull_request.py classify --repository "$GITHUB_REPOSITORY" \
@@ -137,6 +158,7 @@ jobs:
           HEAD_SHA: ${{ steps.classify.outputs.head_sha }}
           EVENT_HEAD: ${{ steps.target.outputs.event_head }}
           SENDER: ${{ steps.target.outputs.sender }}
+          WITHHOLD: ${{ inputs.withhold }}
         run: |
           set -euo pipefail
           gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" >"$RUNNER_TEMP/pull-request.json"
@@ -161,6 +183,7 @@ jobs:
           if [ -n "$SENDER" ]; then
             arguments+=(--sender "$SENDER")
           fi
+          arguments+=(--withhold "$WITHHOLD")
           python3 .crate-workflows/helpers/bot_pull_request.py "${arguments[@]}"
       - name: a dry run acts on nothing
         if: inputs.dry-run
@@ -174,32 +197,45 @@ jobs:
     needs: judge
     if: ${{ !inputs.dry-run && needs.judge.outputs.action != 'none' }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     timeout-minutes: 10
     permissions: {}
     steps:
       - name: the app credentials exist
         run: |
           missing=""
-          [ -n "$APP_ID" ] || missing="$missing SMELTER_APP_ID"
-          [ -n "$APP_KEY" ] || missing="$missing SMELTER_PRIVATE_KEY"
+          if [ -n "$ENVIRONMENT" ]; then
+            [ -n "$APP_ID" ] || missing="$missing AUTOMATION_APP_ID"
+            [ -n "$APP_KEY" ] || missing="$missing AUTOMATION_APP_KEY"
+          else
+            [ -n "$APP_ID" ] || missing="$missing SMELTER_APP_ID"
+            [ -n "$APP_KEY" ] || missing="$missing SMELTER_PRIVATE_KEY"
+          fi
           if [ -n "$missing" ]; then
             echo "missing secret(s):$missing"
-            echo "SMELTER_APP_ID and SMELTER_PRIVATE_KEY are organization secrets (the release app's"
-            echo "ID and private key), visible to this repository, and the caller passes them by name."
-            echo "They took these names in partsfoundry/crate-workflows#174; a repository-level secret"
-            echo "of either name shadows the organization one silently."
+            if [ -n "$ENVIRONMENT" ]; then
+              echo "AUTOMATION_APP_ID and AUTOMATION_APP_KEY are the environment secrets in"
+              echo "environment $ENVIRONMENT (the release app's ID and private key), and the caller"
+              echo "passes them by name from that environment."
+            else
+              echo "SMELTER_APP_ID and SMELTER_PRIVATE_KEY are organization secrets (the release app's"
+              echo "ID and private key), visible to this repository, and the caller passes them by name."
+              echo "They took these names in partsfoundry/crate-workflows#174; a repository-level secret"
+              echo "of either name shadows the organization one silently."
+            fi
             exit 1
           fi
         env:
-          APP_ID: ${{ secrets.SMELTER_APP_ID }}
-          APP_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
+          APP_ID: ${{ inputs.environment == '' && secrets.SMELTER_APP_ID || secrets.AUTOMATION_APP_ID }}
+          APP_KEY: ${{ inputs.environment == '' && secrets.SMELTER_PRIVATE_KEY || secrets.AUTOMATION_APP_KEY }}
+          ENVIRONMENT: ${{ inputs.environment }}
       # workflows: write, because merging a pull request that changes a workflow file needs it.
       - name: mint the release app's installation token
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ secrets.SMELTER_APP_ID }}
-          private-key: ${{ secrets.SMELTER_PRIVATE_KEY }}
+          app-id: ${{ inputs.environment == '' && secrets.SMELTER_APP_ID || secrets.AUTOMATION_APP_ID }}
+          private-key: ${{ inputs.environment == '' && secrets.SMELTER_PRIVATE_KEY || secrets.AUTOMATION_APP_KEY }}
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
@@ -328,6 +364,7 @@ jobs:
     needs: [judge, act]
     if: ${{ !inputs.dry-run && (failure() || cancelled()) && github.event.pull_request.user.login != '' }}
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     timeout-minutes: 10
     # contents: read is the checkout that carries helpers/bot_pull_request.py and the settings, read
     # at this workflow's own commit; nothing here reads the pull request's code.
@@ -364,26 +401,38 @@ jobs:
         if: steps.author.outputs.acts == 'true'
         run: |
           missing=""
-          [ -n "$APP_ID" ] || missing="$missing SMELTER_APP_ID"
-          [ -n "$APP_KEY" ] || missing="$missing SMELTER_PRIVATE_KEY"
+          if [ -n "$ENVIRONMENT" ]; then
+            [ -n "$APP_ID" ] || missing="$missing AUTOMATION_APP_ID"
+            [ -n "$APP_KEY" ] || missing="$missing AUTOMATION_APP_KEY"
+          else
+            [ -n "$APP_ID" ] || missing="$missing SMELTER_APP_ID"
+            [ -n "$APP_KEY" ] || missing="$missing SMELTER_PRIVATE_KEY"
+          fi
           if [ -n "$missing" ]; then
             echo "missing secret(s):$missing"
-            echo "SMELTER_APP_ID and SMELTER_PRIVATE_KEY are organization secrets (the release app's"
-            echo "ID and private key), visible to this repository, and the caller passes them by name."
-            echo "They took these names in partsfoundry/crate-workflows#174; a repository-level secret"
-            echo "of either name shadows the organization one silently."
+            if [ -n "$ENVIRONMENT" ]; then
+              echo "AUTOMATION_APP_ID and AUTOMATION_APP_KEY are the environment secrets in"
+              echo "environment $ENVIRONMENT (the release app's ID and private key), and the caller"
+              echo "passes them by name from that environment."
+            else
+              echo "SMELTER_APP_ID and SMELTER_PRIVATE_KEY are organization secrets (the release app's"
+              echo "ID and private key), visible to this repository, and the caller passes them by name."
+              echo "They took these names in partsfoundry/crate-workflows#174; a repository-level secret"
+              echo "of either name shadows the organization one silently."
+            fi
             exit 1
           fi
         env:
-          APP_ID: ${{ secrets.SMELTER_APP_ID }}
-          APP_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
+          APP_ID: ${{ inputs.environment == '' && secrets.SMELTER_APP_ID || secrets.AUTOMATION_APP_ID }}
+          APP_KEY: ${{ inputs.environment == '' && secrets.SMELTER_PRIVATE_KEY || secrets.AUTOMATION_APP_KEY }}
+          ENVIRONMENT: ${{ inputs.environment }}
       - name: mint the release app's installation token
         if: steps.author.outputs.acts == 'true'
         id: app
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ secrets.SMELTER_APP_ID }}
-          private-key: ${{ secrets.SMELTER_PRIVATE_KEY }}
+          app-id: ${{ inputs.environment == '' && secrets.SMELTER_APP_ID || secrets.AUTOMATION_APP_ID }}
+          private-key: ${{ inputs.environment == '' && secrets.SMELTER_PRIVATE_KEY || secrets.AUTOMATION_APP_KEY }}
           permission-pull-requests: write
       - name: the state the pull request is in
         if: steps.author.outputs.acts == 'true'
