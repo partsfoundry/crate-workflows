@@ -88,28 +88,72 @@ def write_text(path, text):
         handle.write(text)
 
 
+def parse_manifest(text, name='shared-copies.toml'):
+    """The manifest's structure from `text`, with no scaffold check (name provisional)."""
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ManifestError(f'shared-copies: {name}: {error}')
+
+    unknown = sorted(set(data) - {'files', 'parts'})
+    if unknown:
+        raise ManifestError(f'shared-copies: {name}: unknown key {unknown[0]!r}')
+
+    files = data.get('files', [])
+    if not isinstance(files, list) or not all(isinstance(item, str) and item for item in files):
+        raise ManifestError(f'shared-copies: {name}: files must be a list of paths')
+    if len(files) != len(set(files)):
+        raise ManifestError(f'shared-copies: {name}: a file is listed twice')
+    for path in files:
+        _check_relative(path, name)
+
+    parts = data.get('parts', {})
+    if not isinstance(parts, dict):
+        raise ManifestError(f'shared-copies: {name}: parts must be a table')
+
+    normalized_parts = {}
+    for path, spec in parts.items():
+        _check_relative(path, name)
+        if path in files:
+            raise ManifestError(f'shared-copies: {name}: {path} is in both files and parts')
+        if not isinstance(spec, dict):
+            raise ManifestError(f'shared-copies: {name}: parts.{path!r} must be a table')
+        unknown_part = sorted(set(spec) - {'before', 'sections'})
+        if unknown_part:
+            raise ManifestError(f'shared-copies: {name}: parts.{path!r} has unknown key {unknown_part[0]!r}')
+        if ('before' in spec) == ('sections' in spec):
+            raise ManifestError(f'shared-copies: {name}: parts.{path!r} needs exactly one of before or sections')
+        if 'before' in spec:
+            pattern = spec['before']
+            if not isinstance(pattern, str) or not pattern:
+                raise ManifestError(f'shared-copies: {name}: parts.{path!r}.before must be a regex')
+            try:
+                regex = re.compile(pattern)
+            except re.error as error:
+                raise ManifestError(f'shared-copies: {name}: parts.{path!r}.before: {error}')
+            normalized_parts[path] = ('before', regex, pattern)
+        else:
+            sections = spec['sections']
+            if not isinstance(sections, list) or not sections or not all(
+                    isinstance(item, str) and item for item in sections):
+                raise ManifestError(f'shared-copies: {name}: parts.{path!r}.sections must be a list of headings')
+            normalized_parts[path] = ('sections', tuple(sections))
+
+    return {'files': tuple(files), 'parts': normalized_parts}
+
+
 def load_manifest(template):
     root = Path(template)
     manifest_path = root / 'shared-copies.toml'
     try:
-        data = tomllib.loads(read_text(manifest_path))
+        text = read_text(manifest_path)
     except FileNotFoundError:
         raise ManifestError(f'shared-copies: {manifest_path}: missing')
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
+    except (OSError, UnicodeDecodeError) as error:
         raise ManifestError(f'shared-copies: {manifest_path}: {error}')
+    manifest = parse_manifest(text, str(manifest_path))
 
-    unknown = sorted(set(data) - {'files', 'parts'})
-    if unknown:
-        raise ManifestError(f'shared-copies: {manifest_path}: unknown key {unknown[0]!r}')
-
-    files = data.get('files', [])
-    if not isinstance(files, list) or not all(isinstance(item, str) and item for item in files):
-        raise ManifestError(f'shared-copies: {manifest_path}: files must be a list of paths')
-    if len(files) != len(set(files)):
-        raise ManifestError(f'shared-copies: {manifest_path}: a file is listed twice')
-
-    for path in files:
-        _check_relative(path, manifest_path)
+    for path in manifest['files']:
         source = root / 'scaffold' / path
         if not source.is_file():
             raise ManifestError(f'shared-copies: {manifest_path}: scaffold/{path} is missing')
@@ -118,52 +162,26 @@ def load_manifest(template):
         except (OSError, UnicodeDecodeError) as error:
             raise ManifestError(f'shared-copies: {manifest_path}: scaffold/{path}: {error}')
 
-    parts = data.get('parts', {})
-    if not isinstance(parts, dict):
-        raise ManifestError(f'shared-copies: {manifest_path}: parts must be a table')
-
-    normalized_parts = {}
-    for path, spec in parts.items():
-        _check_relative(path, manifest_path)
-        if path in files:
-            raise ManifestError(f'shared-copies: {manifest_path}: {path} is in both files and parts')
+    for path, part in manifest['parts'].items():
         page_path = root / 'scaffold' / path
         if not page_path.is_file():
             raise ManifestError(f'shared-copies: {manifest_path}: scaffold/{path} is missing')
-        if not isinstance(spec, dict):
-            raise ManifestError(f'shared-copies: {manifest_path}: parts.{path!r} must be a table')
-        unknown_part = sorted(set(spec) - {'before', 'sections'})
-        if unknown_part:
-            raise ManifestError(f'shared-copies: {manifest_path}: parts.{path!r} has unknown key {unknown_part[0]!r}')
-        if ('before' in spec) == ('sections' in spec):
-            raise ManifestError(f'shared-copies: {manifest_path}: parts.{path!r} needs exactly one of before or sections')
         try:
             page_text = read_text(page_path)
         except (OSError, UnicodeDecodeError) as error:
             raise ManifestError(f'shared-copies: {manifest_path}: scaffold/{path}: {error}')
-        if 'before' in spec:
-            pattern = spec['before']
-            if not isinstance(pattern, str) or not pattern:
-                raise ManifestError(f'shared-copies: {manifest_path}: parts.{path!r}.before must be a regex')
-            try:
-                regex = re.compile(pattern)
-            except re.error as error:
-                raise ManifestError(f'shared-copies: {manifest_path}: parts.{path!r}.before: {error}')
-            if split_before(page_text, regex) is None:
-                raise ManifestError(f'shared-copies: {manifest_path}: scaffold/{path} has no line matching {pattern!r}')
-            normalized_parts[path] = ('before', regex, pattern)
+        if part[0] == 'before':
+            if split_before(page_text, part[1]) is None:
+                raise ManifestError(
+                    f'shared-copies: {manifest_path}: scaffold/{path} has no line matching {part[2]!r}')
         else:
-            sections = spec['sections']
-            if not isinstance(sections, list) or not sections or not all(
-                    isinstance(item, str) and item for item in sections):
-                raise ManifestError(f'shared-copies: {manifest_path}: parts.{path!r}.sections must be a list of headings')
             lines = page_text.splitlines(keepends=True)
-            for heading in sections:
+            for heading in part[1]:
                 if section_span(lines, heading) is None:
-                    raise ManifestError(f'shared-copies: {manifest_path}: scaffold/{path} has no section {heading!r}')
-            normalized_parts[path] = ('sections', tuple(sections))
+                    raise ManifestError(
+                        f'shared-copies: {manifest_path}: scaffold/{path} has no section {heading!r}')
 
-    return {'files': tuple(files), 'parts': normalized_parts}
+    return manifest
 
 
 def _check_relative(path, manifest_path):
@@ -201,15 +219,8 @@ def _drop_trailing_blank_lines(lines):
     return lines[:end]
 
 
-def parse_exceptions(repo, manifest):
-    path = Path(repo) / '.github' / 'shared-copy-exceptions'
-    if not path.is_file():
-        return {}, []
-    try:
-        text = read_text(path)
-    except (OSError, UnicodeDecodeError) as error:
-        raise ExceptionError([f'shared-copies: {path}: unreadable: {error}'])
-
+def parse_exceptions_text(text, path, manifest):
+    """(entries, errors) of an exceptions file's body (name provisional)."""
     valid = set(manifest['files']) | set(manifest['parts'])
     for page, part in manifest['parts'].items():
         if part[0] == 'sections':
@@ -241,6 +252,17 @@ def parse_exceptions(repo, manifest):
             continue
         entries[key] = reason
     return entries, errors
+
+
+def parse_exceptions(repo, manifest):
+    path = Path(repo) / '.github' / 'shared-copy-exceptions'
+    if not path.is_file():
+        return {}, []
+    try:
+        text = read_text(path)
+    except (OSError, UnicodeDecodeError) as error:
+        raise ExceptionError([f'shared-copies: {path}: unreadable: {error}'])
+    return parse_exceptions_text(text, str(path), manifest)
 
 
 def check(repo, template):
@@ -368,21 +390,102 @@ def check(repo, template):
     return (1 if findings else 0), findings
 
 
-def _whole_file_plan(path, source, target, exceptions, notes):
+def synced_path(manifest, path, old_bytes, template_bytes, exceptions=()):
+    """(new_bytes, changed, error): the bytes sync writes for manifest path, given the
+    repository's old_bytes (None when missing) and the template's template_bytes; changed is the
+    note keys sync records; error is a string when sync refuses. Pure: reads no file."""
+    exceptions = set(exceptions)
+    if path in manifest['files']:
+        if path in exceptions:
+            return old_bytes, [], None
+        return template_bytes, ([] if old_bytes == template_bytes else [path]), None
+    part = manifest['parts'].get(path)
+    if part is None:
+        return None, [], f'shared-copies: {path}: not in the manifest'
+    if part[0] == 'before':
+        if path in exceptions:
+            return old_bytes, [], None
+        try:
+            template_text = template_bytes.decode('utf-8')
+        except UnicodeDecodeError as error:
+            return None, [], f'shared-copies: {path}: {error}'
+        template_split = split_before(template_text, part[1])
+        if template_split is None:
+            return None, [], f'shared-copies: {path}: template has no separator line'
+        template_prefix = template_split[0]
+        if old_bytes is None:
+            return template_bytes, [path], None
+        try:
+            old_text = old_bytes.decode('utf-8')
+        except UnicodeDecodeError as error:
+            return None, [], f'shared-copies: {path}: unreadable: {error}'
+        old_split = split_before(old_text, part[1])
+        if old_split is None:
+            return None, [], f'shared-copies: {path}: no line matching {part[2]}'
+        new_text = template_prefix + old_split[1]
+        return new_text.encode('utf-8'), ([path] if new_text != old_text else []), None
+    if path in exceptions:
+        return old_bytes, [], None
+    try:
+        template_text = template_bytes.decode('utf-8')
+    except UnicodeDecodeError as error:
+        return None, [], f'shared-copies: {path}: {error}'
+    if old_bytes is None:
+        old_text = ''
+    else:
+        try:
+            old_text = old_bytes.decode('utf-8')
+        except UnicodeDecodeError as error:
+            return None, [], f'shared-copies: {path}: unreadable: {error}'
+    template_lines = template_text.splitlines(keepends=True)
+    text = old_text
+    changed = []
+    for heading in part[1]:
+        key = f'{path}:{heading}'
+        if key in exceptions:
+            continue
+        span = section_span(template_lines, heading)
+        if span is None:
+            return None, [], f'shared-copies: {path}: template has no section {heading}'
+        template_section = ''.join(_drop_trailing_blank_lines(template_lines[span[0]:span[1]]))
+        before = text
+        lines = text.splitlines(keepends=True)
+        old_span = section_span(lines, heading)
+        if old_span is None:
+            if text:
+                if not text.endswith('\n'):
+                    text += '\n'
+                text += '\n' + template_section
+            else:
+                text = template_section
+        else:
+            section_lines = lines[old_span[0]:old_span[1]]
+            trimmed = _drop_trailing_blank_lines(section_lines)
+            trailing = section_lines[len(trimmed):]
+            text = (''.join(lines[:old_span[0]]) + template_section
+                    + ''.join(trailing) + ''.join(lines[old_span[1]:]))
+        if text != before:
+            changed.append(key)
+    return text.encode('utf-8'), changed, None
+
+
+def _whole_file_plan(manifest, path, source, target, exceptions, notes):
     if path in exceptions:
         notes.append(f'kept {path}')
         return None
     source_bytes = template_read_bytes(path, source)
     exists = target.is_file()
     old_bytes = repo_read_bytes(path, target) if exists else None
+    new_bytes, _changed, error = synced_path(manifest, path, old_bytes, source_bytes, exceptions)
+    if error is not None:
+        raise ManifestError(error)
     source_exec = os.stat(source).st_mode & 0o111
     old_exec = (os.stat(target).st_mode & 0o111) if exists else None
-    changed = (not exists) or old_bytes != source_bytes or source_exec != old_exec
-    if not changed:
+    if exists and new_bytes == old_bytes and source_exec == old_exec:
         return None
     notes.append(f'wrote {path}')
     mode = os.stat(source).st_mode & 0o777
-    return ('bytes', target, source_bytes, mode)
+    return ('bytes', target, new_bytes, mode)
 
 
 def _sync_parts(repo_root, template_root, manifest, exceptions, notes):
@@ -393,59 +496,52 @@ def _sync_parts(repo_root, template_root, manifest, exceptions, notes):
         if path in exceptions:
             notes.append(f'kept {path}')
             continue
+        source_bytes = template_read_bytes(path, source)
         if part[0] == 'before':
-            source_text = template_read_text(path, source)
-            template_split = split_before(source_text, part[1])
-            if template_split is None:
-                errors.append(f'shared-copies: {path}: template has no separator line')
-                continue
-            template_prefix = template_split[0]
             if not target.is_file():
+                new_bytes, _changed, error = synced_path(manifest, path, None, source_bytes,
+                                                         exceptions)
+                if error is not None:
+                    errors.append(error)
+                    continue
                 notes.append(f'synced {path}')
                 operations.append(('copy', target, source))
                 continue
-            repo_text = repo_read_text(path, target)
-            repo_split = split_before(repo_text, part[1])
-            if repo_split is None:
-                errors.append(f'shared-copies: {path}: no line matching {part[2]}')
+            old_bytes = repo_read_bytes(path, target)
+            new_bytes, _changed, error = synced_path(manifest, path, old_bytes, source_bytes,
+                                                     exceptions)
+            if error is not None:
+                errors.append(error)
                 continue
-            updated = template_prefix + repo_split[1]
-            if updated != repo_text:
+            if new_bytes != old_bytes:
                 notes.append(f'synced {path}')
-                operations.append(('text', target, updated))
+                operations.append(('replace', target, new_bytes))
         else:
-            source_text = template_read_text(path, source)
-            template_lines = source_text.splitlines(keepends=True)
-            repo_text = repo_read_text(path, target) if target.is_file() else ''
-            original = repo_text
             for heading in part[1]:
                 key = f'{path}:{heading}'
                 if key in exceptions:
                     notes.append(f'kept {key}')
-                    continue
-                start, end = section_span(template_lines, heading)
-                template_section = ''.join(_drop_trailing_blank_lines(template_lines[start:end]))
-                lines = repo_text.splitlines(keepends=True)
-                span = section_span(lines, heading)
-                if span is None:
-                    if repo_text:
-                        if not repo_text.endswith('\n'):
-                            repo_text += '\n'
-                        repo_text += '\n' + template_section
-                    else:
-                        repo_text = template_section
-                else:
-                    section_lines = lines[span[0]:span[1]]
-                    trimmed = _drop_trailing_blank_lines(section_lines)
-                    trailing = section_lines[len(trimmed):]
-                    repo_text = (''.join(lines[:span[0]]) + template_section
-                                 + ''.join(trailing) + ''.join(lines[span[1]:]))
-                if repo_text != original:
-                    notes.append(f'synced {key}')
-                    original = repo_text
-            if repo_text != (repo_read_text(path, target) if target.is_file() else ''):
-                operations.append(('text', target, repo_text))
+            exists = target.is_file()
+            old_bytes = repo_read_bytes(path, target) if exists else None
+            new_bytes, changed, error = synced_path(manifest, path, old_bytes, source_bytes,
+                                                    exceptions)
+            if error is not None:
+                errors.append(error)
+                continue
+            for key in changed:
+                notes.append(f'synced {key}')
+            if new_bytes != old_bytes and (exists or new_bytes != b''):
+                operations.append(('replace', target, new_bytes))
     return operations, errors
+
+
+def _symlink_in_repo(repo_root, path):
+    current = repo_root
+    for part in Path(path).parts:
+        current = current / part
+        if current.is_symlink():
+            return True
+    return False
 
 
 def sync(repo, template, notes_path=None):
@@ -463,13 +559,16 @@ def sync(repo, template, notes_path=None):
 
     repo_root = Path(repo)
     template_root = Path(template)
+    for path in list(manifest['files']) + list(manifest['parts']):
+        if _symlink_in_repo(repo_root, path):
+            return 2, [f'shared-copies: {path}: is a symbolic link']
     notes = []
     operations = []
     for path in manifest['files']:
         source = template_root / 'scaffold' / path
         target = repo_root / path
         try:
-            plan = _whole_file_plan(path, source, target, exceptions, notes)
+            plan = _whole_file_plan(manifest, path, source, target, exceptions, notes)
         except (ManifestError, Unreadable) as error:
             return 2, [str(error)]
         if plan is not None:
@@ -492,6 +591,9 @@ def sync(repo, template, notes_path=None):
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(payload, target)
             os.chmod(target, os.stat(payload).st_mode & 0o777)
+        elif kind == 'replace':
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(payload)
         else:
             write_text(target, payload)
     if notes_path is not None:
@@ -928,6 +1030,138 @@ def selftest():
         code, findings = check(repo4, template4)
         _expect(failures, 'check after syncing the last section exits 0',
                 code == 0 and findings == [], f'exit {code}: {findings}')
+
+        # parse_manifest and parse_exceptions_text read text alone.
+        parsed = parse_manifest('files = ["a.txt"]\n\n[parts."b.md"]\nbefore = "^sep"\n')
+        _expect(failures, 'parse_manifest reads a valid manifest',
+                parsed['files'] == ('a.txt',) and parsed['parts']['b.md'][0] == 'before'
+                and parsed['parts']['b.md'][2] == '^sep', repr(parsed))
+        try:
+            parse_manifest('files = ["a.txt"]\nunknown = 1\n')
+            _expect(failures, 'parse_manifest refuses an unknown key', False, 'no error')
+        except ManifestError as error:
+            _expect(failures, 'parse_manifest unknown key message',
+                    'unknown key' in str(error), str(error))
+        try:
+            parse_manifest('files = []\n\n[parts."b.md"]\nbefore = "("\n')
+            _expect(failures, 'parse_manifest refuses a bad before regex', False, 'no error')
+        except ManifestError as error:
+            _expect(failures, 'parse_manifest bad regex message',
+                    'b.md' in str(error) and 'before' in str(error), str(error))
+        entries, errors = parse_exceptions_text('a.txt # keep\n', 'exceptions', parsed)
+        _expect(failures, 'parse_exceptions_text reads a valid exception',
+                entries == {'a.txt': 'keep'} and errors == [], f'{entries}: {errors}')
+        entries, errors = parse_exceptions_text('other.txt # keep\n', 'exceptions', parsed)
+        _expect(failures, 'parse_exceptions_text refuses a path not in the manifest',
+                entries == {} and len(errors) == 1 and 'other.txt' in errors[0]
+                and 'exceptions:1' in errors[0], f'{entries}: {errors}')
+
+        # The pure comparison synced_path.
+        whole_manifest = {'files': ('whole.txt',), 'parts': {}}
+        new_bytes, changed, error = synced_path(whole_manifest, 'whole.txt', b'old', b'new')
+        _expect(failures, 'synced_path updates a whole file',
+                new_bytes == b'new' and changed == ['whole.txt'] and error is None,
+                f'{new_bytes!r} {changed} {error}')
+        new_bytes, changed, error = synced_path(whole_manifest, 'whole.txt', b'new', b'new')
+        _expect(failures, 'synced_path keeps a matching whole file unchanged',
+                new_bytes == b'new' and changed == [] and error is None, f'{new_bytes!r} {changed}')
+        new_bytes, changed, error = synced_path(whole_manifest, 'whole.txt', b'old', b'new',
+                                                ['whole.txt'])
+        _expect(failures, 'synced_path keeps a whole-file exception',
+                new_bytes == b'old' and changed == [] and error is None, f'{new_bytes!r} {changed}')
+        new_bytes, changed, error = synced_path(whole_manifest, 'other.txt', b'old', b'new')
+        _expect(failures, 'synced_path refuses a path not in the manifest',
+                new_bytes is None and 'not in the manifest' in error, f'{new_bytes!r} {error}')
+
+        before_manifest = {'files': (), 'parts': {
+            'before.md': ('before', re.compile(r'^SEP$'), '^SEP$')}}
+        before_template = b'new prefix\nSEP\nnew tail\n'
+        before_old = b'old prefix\nSEP\nold tail\n'
+        new_bytes, changed, error = synced_path(before_manifest, 'before.md', before_old,
+                                                before_template)
+        _expect(failures, 'synced_path replaces a before page prefix and keeps its tail',
+                new_bytes == b'new prefix\nSEP\nold tail\n' and changed == ['before.md']
+                and error is None, f'{new_bytes!r} {changed} {error}')
+        new_bytes, changed, error = synced_path(before_manifest, 'before.md', None,
+                                                before_template)
+        _expect(failures, 'synced_path copies a missing before page verbatim',
+                new_bytes == before_template and changed == ['before.md'] and error is None,
+                f'{new_bytes!r} {changed} {error}')
+        new_bytes, changed, error = synced_path(before_manifest, 'before.md', b'no separator\n',
+                                                before_template)
+        _expect(failures, 'synced_path refuses a before page without its separator',
+                new_bytes is None and error == 'shared-copies: before.md: no line matching ^SEP$',
+                f'{new_bytes!r} {error}')
+        new_bytes, changed, error = synced_path(before_manifest, 'before.md', b'old\nSEP\ntail\n',
+                                                b'\xff\xfe')
+        _expect(failures, 'synced_path refuses non-UTF-8 template bytes',
+                new_bytes is None and error is not None and 'before.md' in error,
+                f'{new_bytes!r} {error}')
+        new_bytes, changed, error = synced_path(before_manifest, 'before.md', before_old,
+                                                before_template, ['before.md'])
+        _expect(failures, 'synced_path keeps a before-page path exception',
+                new_bytes == before_old and changed == [] and error is None,
+                f'{new_bytes!r} {changed} {error}')
+
+        sections_manifest = {'files': (), 'parts': {
+            'sections.md': ('sections', ('## A', '## B'))}}
+        sections_template = b'# T\n\n## A\na\n\n## B\nb\n'
+        sections_old = b'# R\n\n## A\nold a\n\n\n## B\nb\n\n'
+        new_bytes, changed, error = synced_path(sections_manifest, 'sections.md', sections_old,
+                                                sections_template)
+        _expect(failures, 'synced_path replaces one section and keeps trailing blank lines',
+                new_bytes == b'# R\n\n## A\na\n\n\n## B\nb\n\n'
+                and changed == ['sections.md:## A'] and error is None,
+                f'{new_bytes!r} {changed} {error}')
+        excepted_template = b'# T\n\n## A\na\n\n## B\nnew b\n'
+        new_bytes, changed, error = synced_path(sections_manifest, 'sections.md', sections_old,
+                                                excepted_template, ['sections.md:## B'])
+        _expect(failures, 'synced_path keeps an excepted section while another changes',
+                new_bytes == b'# R\n\n## A\na\n\n\n## B\nb\n\n'
+                and changed == ['sections.md:## A'] and error is None,
+                f'{new_bytes!r} {changed} {error}')
+        missing_section_old = b'# R\n\n## A\na\n'
+        new_bytes, changed, error = synced_path(sections_manifest, 'sections.md',
+                                                missing_section_old, sections_template)
+        _expect(failures, 'synced_path appends a missing section at EOF',
+                new_bytes == b'# R\n\n## A\na\n\n## B\nb\n'
+                and changed == ['sections.md:## B'] and error is None,
+                f'{new_bytes!r} {changed} {error}')
+
+        # sync refuses a symbolic link at a manifest path or a directory above it.
+        link_root = scratch / 'links'
+        link_template = link_root / 'template'
+        (link_template / 'scaffold' / 'dir').mkdir(parents=True)
+        (link_template / 'scaffold' / 'dir' / 'file.txt').write_text('new\n', encoding='utf-8')
+        (link_template / 'scaffold' / 'top.txt').write_text('new top\n', encoding='utf-8')
+        (link_template / 'shared-copies.toml').write_text(
+            'files = ["top.txt", "dir/file.txt"]\n', encoding='utf-8')
+        outside = link_root / 'outside.txt'
+        outside.write_text('old\n', encoding='utf-8')
+        linked_repo = link_root / 'linked-repo'
+        linked_repo.mkdir()
+        os.symlink(outside, linked_repo / 'top.txt')
+        (linked_repo / 'dir').mkdir()
+        (linked_repo / 'dir' / 'file.txt').write_text('old\n', encoding='utf-8')
+        code, errors = sync(linked_repo, link_template)
+        _expect(failures, 'sync refuses a manifest path that is a symbolic link',
+                code == 2 and any('top.txt' in item for item in errors), f'exit {code}: {errors}')
+        _expect(failures, 'a manifest-path symlink refusal writes nothing',
+                outside.read_text(encoding='utf-8') == 'old\n'
+                and (linked_repo / 'dir' / 'file.txt').read_text(encoding='utf-8') == 'old\n')
+        dir_repo = link_root / 'dir-repo'
+        dir_repo.mkdir()
+        (dir_repo / 'top.txt').write_text('old top\n', encoding='utf-8')
+        real_dir = link_root / 'real-dir'
+        real_dir.mkdir()
+        (real_dir / 'file.txt').write_text('old\n', encoding='utf-8')
+        os.symlink(real_dir, dir_repo / 'dir')
+        code, errors = sync(dir_repo, link_template)
+        _expect(failures, 'sync refuses a directory above a manifest path that is a symbolic link',
+                code == 2 and any('dir/file.txt' in item for item in errors), f'exit {code}: {errors}')
+        _expect(failures, 'a directory symlink refusal writes nothing',
+                (dir_repo / 'top.txt').read_text(encoding='utf-8') == 'old top\n'
+                and (real_dir / 'file.txt').read_text(encoding='utf-8') == 'old\n')
 
     if failures:
         for failure in failures:
