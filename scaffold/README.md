@@ -56,10 +56,10 @@ whole files are `.githooks/commit-msg`, `.githooks/lane-owner`, `.githooks/pre-c
 `.github/ISSUE_TEMPLATE/config.yml`, `.github/ISSUE_TEMPLATE/feature_request.yml`,
 `.github/dependabot.yml`, `.github/pull_request_template.md` and `rustfmt.toml`. On
 `docs/stranger-test.md` only the text before `Last run:` is shared, and in `CONTRIBUTING.md` only
-the `## Git hooks` section is shared. Only the canary adoption runs `sync` today, and the weekly
-`shared copies` job runs `check`; a Dependabot template bump moves only the callers until the
-template's arm workflow syncs the shared copies too. To bring a repository's copies to the release
-it pins by hand, run
+the `## Git hooks` section is shared. The weekly `shared copies` job fails on a finding, and the
+canary adoption runs `sync`. The template's arm workflow syncs the shared copies on a Dependabot
+template bump to a release on main. For a repository before its base pin reaches that release,
+bring the copies to the pinned release by hand: run
 `python3 helpers/shared_copies.py sync --repo <crate> --template <template checkout at the pinned release>`.
 A repository that must keep a shared copy different
 lists it in `.github/shared-copy-exceptions` as `<key> # <reason>`, where `<key>` is the path or

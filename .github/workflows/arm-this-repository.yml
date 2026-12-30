@@ -1,6 +1,7 @@
 # This repository's own caller of arm.yml: arms the weekly changelog pull request (release-weekly.yml).
 # pull_request_target, not pull_request: a Dependabot pull_request run gets a read-only token and no
-# secret. The called workflow never checks out the pull request; it reads it through the API.
+# secret. The judge reads the pull request through the API and never checks it out; the sync job
+# checks out Dependabot's bump as data, to add the shared copies, and runs none of its code.
 name: arm
 on:
   pull_request_target:

@@ -3,12 +3,14 @@
 `arm.yml` (provisional name) arms a pull request that one of our bots opened when every change in
 it is ours, so that nobody merges it by hand. The caller runs it on `pull_request_target` each time
 a pull request opens, reopens, takes a push or is marked ready. A Dependabot run on `pull_request`
-gets a read-only token and no secret; `pull_request_target` gets both. The workflow never checks out
-the pull request. It reads it through the API with `helpers/bot_pull_request.py`, whose module
-documentation states the rules, and only the jobs that act hold the app's key. A repository whose
-owner is one of the judging organization's own organizations (`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`,
-documented in [docs/organization-variables.md](organization-variables.md)) is ours, as are the
-template repository and `repositories_elsewhere`.
+gets a read-only token and no secret; `pull_request_target` gets both. `judge` reads the pull
+request through the API and never checks it out. The sync job checks out Dependabot's bump as data,
+to add the shared copies, and runs none of its code. The rules are in
+`helpers/bot_pull_request.py`'s module documentation, and the jobs that act or push mint the
+release app's token. A repository whose owner is one of the judging organization's own
+organizations (`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`, documented in
+[docs/organization-variables.md](organization-variables.md)) is ours, as are the template
+repository and `repositories_elsewhere`.
 
 | the verdict | what the workflow does |
 |---|---|
@@ -16,13 +18,34 @@ template repository and `repositories_elsewhere`.
 | `review` | disarms it, adds `dependency-review`, and keeps one comment that lists the findings |
 | `leave` | disarms a pull request from Dependabot or our app, and leaves anyone else's alone |
 
+On a Dependabot template bump, the `sync` job runs only for a Dependabot pull request outside a dry
+run. `bump-plan` reads the bump and returns a tag only when every changed file is a
+`.github/workflows/*.yml` file whose only changes are template pin lines to one release tag whose
+commit is on the template's `main`. The job checks out that release, runs `sync`, and pushes one app
+commit with subject `Bring the shared copies to <tag>` and body `[dependabot skip]`. The marker
+`[dependabot skip]` matters: GitHub stops rebasing a Dependabot pull request after extra commits
+unless the commit message carries it, so a conflict waits for a person otherwise. A failed `sync`
+fails the job, and `disarm-after-failure` needs it, so the pull request is left unarmed. A bump
+grouped with a third-party action is not synced and needs the manual `sync`.
+
 The required checks still gate the merge. A push sent by anyone but the pull request's own bot is
-never armed: Dependabot's becomes a review, and our app's is left. A reopen, or a mark as ready, may
-follow a push that an earlier run declined. Our app's pull request is therefore armed on either only
-when the app itself did it, and Dependabot's is judged again by its signed commits. A pull request
-with `dependency-review` (provisional name) on is never armed here, and is disarmed at each push;
-the dependency review arms it again, or a person does. A run that fails or is cancelled disarms a
-pull request from Dependabot or our app.
+never armed: Dependabot's becomes a review, and our app's is left, except that an app push on
+Dependabot's pull request keeps `classify`'s verdict. A Dependabot pull request with an app commit
+is judged by content. Each changed shared copy at the head must equal what `sync` produces from the
+merge base and the template at the pinned release on main, with the same executable bit. No
+`Cargo.toml` or `Cargo.lock` may be changed by an app commit, and changed workflows may move only
+template pin lines, each naming the pinned release. A difference is `differs from the release's
+copy` and `review`. A person's reopen or mark-ready clears the sender, and the content check still
+judges the app commit.
+
+A reopen, or a mark as ready, may follow a push that an earlier run declined. Our app's pull request
+is armed on either only when the app itself did it, and its shared copies are checked under the
+same content rule, against the manifest at the workflow's own commit. Dependabot's signed
+commits, and the content rule for an app commit, stand without a sender. The canary's first
+adoption is judged by its previous pin, which does not know the shared copies, so a person merges
+it. A pull request with `dependency-review` (provisional
+name) on is never armed here, and is disarmed at each push; the dependency review arms it again, or
+a person does. A run that fails or is cancelled disarms a pull request from Dependabot or our app.
 
 The `main` ruleset carries a merge queue, so a pull request that falls behind `main` while its
 checks run waits armed and joins the queue without an update: the queue builds each entry on the
@@ -53,7 +76,7 @@ request and change nothing, as the selftest does. `withhold` (provisional name, 
 a caller passes `withhold: true` and the verdict is `arm`, `decide` withholds arming. It returns
 `disarm` when the pull request is armed or queued and `none` otherwise, adds no label and no
 comment, and leaves the verdict `arm`. `environment` (provisional name, default empty): when given,
-the `act` and `disarm-after-failure` jobs use that environment and read `AUTOMATION_APP_ID` and
+the `sync`, `act` and `disarm-after-failure` jobs use that environment and read `AUTOMATION_APP_ID` and
 `AUTOMATION_APP_KEY` secrets from it. A caller that passes `environment` also passes these two
 `workflow_call` secrets by name from that environment, never `secrets: inherit` and never
 `SMELTER_PRIVATE_KEY`. The caller sets the concurrency group, so that two pushes are judged one at a
@@ -86,7 +109,8 @@ list. A fold that reaches any other path is left for a person.
   sender of the event it judges. If the app reopened its pull request or marked it ready after a
   person pushed to it, that act would count as the app's; no workflow here does either. The trust
   holds because every app job force-pushes its branch from main. An app job that pushes on top of a
-  branch must sign its commits first.
+  branch must sign its commits, or have their content checked against its source. The tests are
+  `helpers/bot_pull_request.py --selftest` and `sh helpers/arm-event-selftest.sh`.
 - Whether a pull request that our app armed merges on its own is not yet shown: the queue, not a
   branch update, now decides when it goes in, and the extra approval for unattributed changes still
   holds the merge. #238, this repository's v24 changelog pull request, was armed and fell behind

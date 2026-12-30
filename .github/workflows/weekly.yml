@@ -100,20 +100,11 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           persist-credentials: false
-      # This release warns only: a repository that has not adopted the shared copies yet is not
-      # failed by the weekly run. A later release turns each finding into a red job and adds this
-      # job to weekly-issue.needs.
+      # A finding fails the job, and the job is in weekly-issue.needs: a repository whose shared
+      # copies differ is red until it syncs them.
       - name: check the shared copies
         if: github.repository != job.workflow_repository
-        run: |
-          set -e
-          status=0
-          findings="$(python3 .crate-workflows/helpers/shared_copies.py check --repo "$GITHUB_WORKSPACE" --template .crate-workflows)" || status=$?
-          if [ "$status" -eq 1 ]; then
-            printf '%s\n' "$findings" | sed '/^$/d; s/^/::warning::/'
-          elif [ "$status" -ne 0 ]; then
-            exit "$status"
-          fi
+        run: python3 .crate-workflows/helpers/shared_copies.py check --repo "$GITHUB_WORKSPACE" --template .crate-workflows
       - name: budget
         if: always()
         run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
@@ -425,7 +416,7 @@ jobs:
   # the caller's weekly job grants; it needs `issues: write`, which the scaffold grants.
   weekly-issue:
     name: weekly issue
-    needs: [lag, drift, msrv, semver, miri, settings-drift, crates-io-badges, stranger]
+    needs: [lag, shared-copies, drift, msrv, semver, miri, settings-drift, crates-io-badges, stranger]
     if: >-
       !cancelled() && inputs.caller-checks && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
       && github.ref_name == github.event.repository.default_branch

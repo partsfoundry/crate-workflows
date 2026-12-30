@@ -162,7 +162,7 @@ assert decide_env.get('WITHHOLD') == '${{ inputs.withhold }}', f'{path} judge de
 assert '--withhold "$WITHHOLD"' in decide.get('run', ''), f'{path} judge decide does not pass --withhold'
 app_id = "${{ inputs.environment == '' && secrets.SMELTER_APP_ID || secrets.AUTOMATION_APP_ID }}"
 app_key = "${{ inputs.environment == '' && secrets.SMELTER_PRIVATE_KEY || secrets.AUTOMATION_APP_KEY }}"
-for name in ('act', 'disarm-after-failure'):
+for name in ('sync', 'act', 'disarm-after-failure'):
     job = jobs[name]
     assert job.get('environment') == '${{ inputs.environment }}', \
         f'{path} job {name} does not set environment'
@@ -933,6 +933,139 @@ assert "$TAG declares no shared copies" in run, "the copy step does not note an 
 open_step = next(step for step in steps if step.get("name") == "open or update the pull request")
 assert "git add -A" in open_step.get("run", ""), "the adoption pull request commits only .github/workflows"
 assert "adopt-shared-notes" in open_step.get("run", ""), "the adoption pull request body names no shared copies"
+PY
+echo "ok"
+
+echo "==> arm shape for the shared-copy sync"
+# The sync job adds one app commit on Dependabot's template bump. The steps' order is part of the
+# boundary: the plan runs before any writing token is minted, and the pull request is checked out
+# as data only after the plan names a release.
+"$py" - <<'PY' || fail "arm.yml: the shared-copy sync is wired wrong"
+import yaml
+
+arm_text = open('.github/workflows/arm.yml').read()
+arm = yaml.safe_load(arm_text)['jobs']
+
+def needs(job):
+    given = job.get('needs', [])
+    return [given] if isinstance(given, str) else given
+
+def steps_of(job):
+    return job['steps']
+
+def checkout_to(steps, path):
+    found = [s for s in steps
+             if s.get('uses', '').startswith('actions/checkout@')
+             and s.get('with', {}).get('path') == path]
+    assert len(found) == 1, f'expected one checkout to {path}, got {len(found)}'
+    return found[0]
+
+job_names = list(arm)
+assert 'sync' in job_names and 'judge' in job_names, job_names
+assert job_names.index('sync') < job_names.index('judge'), job_names
+sync_job = arm['sync']
+assert sync_job.get('name') == 'bring the shared copies to the bumped release', sync_job.get('name')
+assert sync_job.get('runs-on') == 'ubuntu-latest', sync_job.get('runs-on')
+assert sync_job.get('timeout-minutes') == 15, sync_job.get('timeout-minutes')
+assert sync_job.get('permissions') == {'contents': 'read', 'pull-requests': 'read'}, sync_job.get('permissions')
+assert sync_job.get('if') == "${{ !inputs.dry-run && github.event.pull_request.user.login == 'dependabot[bot]' }}", sync_job.get('if')
+assert needs(arm['judge']) == ['sync'], needs(arm['judge'])
+assert arm['judge'].get('if') == "${{ !cancelled() && (needs.sync.result == 'success' || needs.sync.result == 'skipped') }}", arm['judge'].get('if')
+assert needs(arm['act']) == ['judge'], needs(arm['act'])
+assert arm['act'].get('if') == "${{ !cancelled() && needs.judge.result == 'success' && !inputs.dry-run && needs.judge.outputs.action != 'none' }}", arm['act'].get('if')
+assert needs(arm['disarm-after-failure']) == ['sync', 'judge', 'act'], needs(arm['disarm-after-failure'])
+
+sync_steps = steps_of(sync_job)
+first = sync_steps[0]
+assert 'JOB_STARTED_AT' in first.get('run', '') and 'GITHUB_ENV' in first.get('run', ''), first
+last = sync_steps[-1]
+assert last.get('if') == 'always()' and 'job_budget.py check' in last.get('run', ''), last
+tools_checkout = checkout_to(sync_steps, '.crate-workflows')
+tools_with = tools_checkout.get('with', {})
+assert tools_with.get('sparse-checkout-cone-mode') is False, tools_with
+assert tools_with.get('persist-credentials') is False, tools_with
+sparse = tools_with.get('sparse-checkout', '')
+assert 'shared-copies.toml' in sparse and 'helpers' in sparse, sparse
+credentials = next(s for s in sync_steps if s.get('name') == 'the app credentials exist')
+assert 'SMELTER_APP_ID' in credentials.get('run', '') and 'SMELTER_PRIVATE_KEY' in credentials.get('run', ''), credentials
+plan_index = next(i for i, s in enumerate(sync_steps) if s.get('id') == 'plan')
+plan = sync_steps[plan_index]
+assert 'GH_TOKEN' in plan.get('env', {}), plan.get('env')
+assert plan['env'].get('HEAD_SHA') == '${{ github.event.pull_request.head.sha }}', plan.get('env')
+plan_run = plan.get('run', '')
+for needle in ('python3 .crate-workflows/helpers/shared_copies.py bump-plan',
+               '--repository', '--pull-request', '--template-repo', '--head "$HEAD_SHA"',
+               '--github-output'):
+    assert needle in plan_run, (needle, plan_run)
+template_checkout = checkout_to(sync_steps, 'template')
+assert template_checkout.get('with', {}).get('ref') == '${{ steps.plan.outputs.sha }}', template_checkout
+assert template_checkout.get('with', {}).get('persist-credentials') is False, template_checkout
+app_index = next(i for i, s in enumerate(sync_steps)
+                 if s.get('uses', '').startswith('actions/create-github-app-token@'))
+assert app_index > plan_index, (app_index, plan_index)
+app_step = sync_steps[app_index]
+asked = {k: v for k, v in app_step.get('with', {}).items() if k.startswith('permission-')}
+assert asked == {'permission-contents': 'write', 'permission-workflows': 'write'}, asked
+assert 'permission-pull-requests' not in repr(sync_job), 'sync asks for pull-requests write'
+sync_index = next(i for i, s in enumerate(sync_steps) if s.get('name') == 'bring the shared copies and push')
+assert sync_index > app_index, (sync_index, app_index)
+sync_step = sync_steps[sync_index]
+assert 'GH_TOKEN' not in sync_step.get('env', {}), sync_step.get('env')
+repo_checkout = checkout_to(sync_steps, 'repo')
+repo_index = sync_steps.index(repo_checkout)
+assert repo_index > app_index, (repo_index, app_index)
+repo_with = repo_checkout.get('with', {})
+assert repo_with.get('ref') == '${{ github.event.pull_request.head.sha }}', repo_with
+assert repo_with.get('token') == '${{ steps.app.outputs.token }}', repo_with
+assert 'fetch-depth' not in repo_with, repo_with
+assert sync_step.get('env', {}).get('HEAD_REF') == '${{ github.event.pull_request.head.ref }}', sync_step.get('env')
+sync_run = sync_step.get('run', '')
+for needle in ('shared_copies.py sync --repo repo --template template',
+               'user.name', 'user.email', '[dependabot skip]',
+               'HEAD:refs/heads/$HEAD_REF'):
+    assert needle in sync_run, (needle, sync_run)
+assert sync_step.get('env', {}).get('APP_SLUG') == '${{ steps.app.outputs.app-slug }}', sync_step.get('env')
+assert 'APP_SLUG' in sync_run, sync_run
+assert '--force' not in sync_run and ' -f' not in sync_run, sync_run
+assert 'Co-Authored-By' not in sync_run, sync_run
+
+for job in arm.values():
+    for step in job.get('steps', []):
+        run = step.get('run', '')
+        assert '${{ github.event.pull_request.head.ref }}' not in run, step.get('name')
+        assert '${{ github.event.pull_request.head.sha }}' not in run, step.get('name')
+assert 'template/helpers/' not in arm_text and 'repo/helpers/' not in arm_text, 'runs code from the checked-out pull request'
+judge_checkout = checkout_to(steps_of(arm['judge']), '.crate-workflows')
+assert 'shared-copies.toml' in judge_checkout.get('with', {}).get('sparse-checkout', ''), judge_checkout
+assert judge_checkout.get('with', {}).get('sparse-checkout-cone-mode') is False, judge_checkout
+PY
+echo "ok"
+
+echo "==> weekly shape for a shared copy that differs"
+# The weekly shared-copy job fails on a finding and joins weekly-issue.needs, and it keeps the
+# caller checkout and the check step off the template's own selftest run.
+"$py" - <<'PY' || fail "weekly.yml: the shared-copy failure is wired wrong"
+import yaml
+
+def needs(job):
+    given = job.get('needs', [])
+    return [given] if isinstance(given, str) else given
+
+weekly = yaml.safe_load(open('.github/workflows/weekly.yml'))['jobs']
+weekly_needs = needs(weekly['weekly-issue'])
+assert weekly_needs == ['lag', 'shared-copies', 'drift', 'msrv', 'semver', 'miri',
+                        'settings-drift', 'crates-io-badges', 'stranger'], weekly_needs
+shared_job = weekly['shared-copies']
+assert 'if' not in shared_job, shared_job.get('if')
+shared_steps = shared_job['steps']
+check_step = next(s for s in shared_steps if s.get('name') == 'check the shared copies')
+assert '::warning::' not in check_step.get('run', ''), check_step.get('run')
+assert 'shared_copies.py check --repo "$GITHUB_WORKSPACE" --template .crate-workflows' in check_step.get('run', ''), check_step.get('run')
+assert check_step.get('if') == 'github.repository != job.workflow_repository', check_step.get('if')
+caller_checkout = next(s for s in shared_steps
+                       if s.get('uses', '').startswith('actions/checkout@')
+                       and 'repository' not in s.get('with', {}))
+assert caller_checkout.get('if') == 'github.repository != job.workflow_repository', caller_checkout.get('if')
 PY
 echo "ok"
 

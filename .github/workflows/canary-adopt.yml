@@ -3,8 +3,9 @@
 # release's scaffold/caller-workflows with the pin filled in, so the canary runs exactly what a
 # crate would adopt. The inputs the canary sets itself carry over (helpers/adopt_callers.py).
 # `arm.yml` arms an adoption whose changed files are within the canary's bot paths, and the twelve
-# required checks gate the merge; until #583 lands, a person merges each adoption that changes a
-# shared copy.
+# required checks gate the merge. `arm.yml` accepts an adoption whose shared copies match what
+# `sync` produces, under the content rule; the first adoption is judged by the canary's previous
+# pin, which does not know the shared copies, so a person merges it.
 #
 # The rule: this workflow runs only from main or a v<N> release, at a commit on main; it adopts only
 # a release tag v<N> whose commit is on main; and it mints the token that can write only after both

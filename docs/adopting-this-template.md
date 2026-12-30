@@ -96,10 +96,10 @@ scaffold with:
 python3 helpers/scaffold_fill.py --name example_thing --pins <SHA> --tag v<N> .
 ```
 
-The release also carries the shared copies that `shared-copies.toml` lists. Only the canary
-adoption runs `sync` today, and the weekly `shared copies` job runs `check`; a Dependabot
-template bump moves only the callers until #583 lands. To bring a repository's copies to the
-release it pins by hand, run
+The release also carries the shared copies that `shared-copies.toml` lists. The weekly `shared
+copies` job fails on a finding, and the canary adoption runs `sync`. The template's arm workflow
+syncs the shared copies on a Dependabot template bump to a release on main. For a repository before
+its base pin reaches that release, bring the copies to the pinned release by hand: run
 `python3 helpers/shared_copies.py sync --repo <crate> --template <template checkout at the pinned release>`.
 A copy this repository must keep different goes in `.github/shared-copy-exceptions` as
 `<key> # <reason>`. `scaffold/README.md` lists the copies and the repository-owned files.
