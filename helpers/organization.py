@@ -11,15 +11,20 @@ pairs of our repositories that live in another organization. The module reads no
 time, so a helper that imports it can still fail cleanly when the file is absent.
 
 A repository `owner/name` is ours for a repository owned by `judging` when `owner` is `judging`, or
-`owner/name` is `template.repository`, or it is in `repositories_elsewhere`. The comparison is exact
-on both halves after lowercasing: a look-alike or a pattern is never ours.
+`owner/name` is `template.repository`, or it is in `repositories_elsewhere` (or in the
+`own_repositories` list when `owns` is given one). The comparison is exact on both halves after
+lowercasing: a look-alike or a pattern is never ours.
 
 `app_logins(settings)` is `{slug}[bot]` for the shared `app.slug` and each `owners` entry's
 `app.slug`, so the settings file names every trusted App once. `app_login(settings, owner)` is the
 one App configured for a repository owned by `owner`: its `owners` entry's `app.slug` when one is
-set, else the shared `app.slug`. A missing settings file, template block or key is an
+set, else the shared `app.slug`. When `facts` is given, `app_slug`, `app_login` and `app_logins`
+use `facts['app_slug']` instead of the legacy settings. `facts_for(org)` reads the
+`CRATE_WORKFLOWS_APP_SLUG` fact from `helpers/organization_variables.py`, falling back to the
+legacy settings for a legacy organization. A missing settings file, template block or key is an
 `OrganizationError` naming the file and the key; a caller exits 2 on it, and both CLI subcommands
-validate the template block before they answer.
+validate the template block before they answer. The CLI uses `facts_for` when the repository owner
+is known.
 
 `own_crate_names()` reads `helpers/own-crates.txt`, the packages of our own crates, and says which the
 list marks `published`.
@@ -107,18 +112,23 @@ def load(path=SETTINGS):
     return template_from(read_settings(path), path)
 
 
-def owns(owner, name, judging, template):
+def owns(owner, name, judging, template, own_repositories=None):
     """True when repository `owner/name` is ours for a repository owned by `judging`."""
     if owner.lower() == judging.lower():
         return True
     full = f'{owner}/{name}'.lower()
     if full == template['repository'].lower():
         return True
-    return any(full == entry.lower() for entry in template.get('repositories_elsewhere', []))
+    if own_repositories is None:
+        own_repositories = template.get('repositories_elsewhere', [])
+    return any(full == entry.lower() for entry in own_repositories)
 
 
-def app_logins(settings):
+def app_logins(settings, facts=None):
     """The trusted `{slug}[bot]` logins named by `app.slug` and every `owners` entry's `app.slug`."""
+    if facts is not None:
+        slug = facts.get('app_slug')
+        return frozenset({f'{slug}[bot]'}) if slug else frozenset()
     if isinstance(settings, (str, os.PathLike)):
         settings = read_settings(settings)
     logins = set()
@@ -142,8 +152,10 @@ def app_logins(settings):
     return frozenset(logins)
 
 
-def app_slug(settings, owner):
+def app_slug(settings, owner, facts=None):
     """The release App slug for a repository owned by `owner`: its owners override else shared."""
+    if facts is not None:
+        return facts.get('app_slug')
     slug = None
     owners = settings.get('owners') if isinstance(settings, dict) else None
     if isinstance(owners, dict):
@@ -162,10 +174,24 @@ def app_slug(settings, owner):
     return slug
 
 
-def app_login(settings, owner):
+def app_login(settings, owner, facts=None):
     """The `{slug}[bot]` login for a repository owned by `owner`, or None when no App is named."""
-    slug = app_slug(settings, owner)
+    slug = app_slug(settings, owner, facts)
     return f'{slug}[bot]' if slug else None
+
+
+def facts_for(org, settings=None, environ=None):
+    """The `CRATE_WORKFLOWS_APP_SLUG` fact for `org`, falling back to the legacy settings."""
+    import organization_variables
+    settings_path = SETTINGS
+    settings_dict = None
+    if isinstance(settings, (str, os.PathLike)):
+        settings_path = settings
+    elif settings is not None:
+        settings_dict = settings
+    return organization_variables.resolve(
+        org, keys=('app_slug',), settings_path=settings_path, settings=settings_dict,
+        environ=environ).facts
 
 
 def mismatch_notice(prefix, owner, template):
@@ -177,7 +203,9 @@ def mismatch_notice(prefix, owner, template):
             f'{served}: judging for {owner}')
 
 
-def main(argv):
+def main(argv, environ=None):
+    import organization_variables
+    environ = os.environ if environ is None else environ
     if argv[1:] == ['--selftest']:
         return selftest()
     args = argv[1:]
@@ -186,14 +214,16 @@ def main(argv):
         return 2
     command = args[0]
     path = SETTINGS
+    settings_given = False
     owner = None
     rest = args[1:]
     while rest:
         if len(rest) < 2 or rest[0] not in ('--settings', '--owner'):
             print(__doc__, file=sys.stderr)
             return 2
-        if rest[0] == '--settings' and path == SETTINGS:
+        if rest[0] == '--settings' and not settings_given:
             path = rest[1]
+            settings_given = True
         elif rest[0] == '--owner' and owner is None and command == 'app-login':
             owner = rest[1]
         else:
@@ -205,17 +235,47 @@ def main(argv):
         return 2
     try:
         settings = read_settings(path)
-        template_from(settings, path)
-        if command == 'app-logins':
-            logins = app_logins(settings)
+        template = template_from(settings, path)
+    except OrganizationError as e:
+        print(f'organization: {e}', file=sys.stderr)
+        return 2
+    if owner is None:
+        repository = environ.get('GITHUB_REPOSITORY', '')
+        if repository:
+            candidate = repository.split('/', 1)[0]
+            if candidate:
+                owner = candidate
+    try:
+        if owner is not None:
+            facts = facts_for(owner, settings=settings, environ=environ)
+            if command == 'app-logins':
+                logins = app_logins(settings, facts)
+            else:
+                one = app_login(settings, owner, facts)
+                if one is None:
+                    print(f'organization: {path}: app.slug is missing or empty for {owner}',
+                          file=sys.stderr)
+                    return 2
+                logins = frozenset({one})
+        elif settings_given:
+            if command == 'app-logins':
+                logins = app_logins(settings)
+            else:
+                one = app_login(settings, owner)
+                if one is None:
+                    print(f'organization: {path}: app.slug is missing or empty for {owner}',
+                          file=sys.stderr)
+                    return 2
+                logins = frozenset({one})
         else:
-            one = app_login(settings, owner)
+            facts = facts_for(template['organization'], settings=settings, environ=environ)
+            one = app_login(settings, template['organization'], facts)
             if one is None:
-                print(f'organization: {path}: app.slug is missing or empty for {owner}',
-                      file=sys.stderr)
+                print(f'organization: {path}: app.slug is missing or empty for '
+                      f"{template['organization']}", file=sys.stderr)
                 return 2
             logins = frozenset({one})
-    except OrganizationError as e:
+    except (organization_variables.VariableError, OrganizationError) as e:
         print(f'organization: {e}', file=sys.stderr)
         return 2
     for login in sorted(logins):
@@ -315,6 +375,70 @@ def selftest():
            app_login({'app': {'slug': 'shared'}, 'owners': {'acme': {'app': {'slug': 'acme'}}}},
                      'acme'), 'acme[bot]')
     expect('no app slug means no login', app_login({}, 'acme'), None)
+    expect('facts override the app slug',
+           app_slug(settings, 'acme', {'app_slug': 'acme-smelter'}), 'acme-smelter')
+    expect('facts override the app login',
+           app_login(settings, 'acme', {'app_slug': 'acme-smelter'}), 'acme-smelter[bot]')
+    expect('facts override the app logins',
+           app_logins(settings, {'app_slug': 'acme-smelter'}), {'acme-smelter[bot]'})
+    expect('own_repositories empty excludes a repository elsewhere',
+           owns('nifeos', 'moho_abi', 'partsfoundry', template, own_repositories=[]), False)
+    expect('own_repositories absent keeps repositories elsewhere',
+           owns('nifeos', 'moho_abi', 'partsfoundry', template), True)
+    expect('facts_for falls back to the legacy app slug',
+           facts_for('partsfoundry', settings=settings, environ={})['app_slug'],
+           'partsfoundry-smelter')
+    expect('facts_for prefers the variable over the legacy app slug',
+           facts_for('partsfoundry', settings=settings,
+                     environ={'CRATE_WORKFLOWS_APP_SLUG': 'variable-smelter'})['app_slug'],
+           'variable-smelter')
+    import organization_variables
+    try:
+        facts_for('example', settings=settings, environ={})
+        ok = False
+        print('FAIL facts_for accepts an outside organization with no variable', file=sys.stderr)
+    except organization_variables.VariableError as e:
+        text = str(e)
+        missing = [name for name in ('CRATE_WORKFLOWS_APP_SLUG', 'example',
+                                     'docs/organization-variables.md') if name not in text]
+        if missing:
+            ok = False
+            print(f'FAIL facts_for outside organization error does not name {missing}: {text}',
+                  file=sys.stderr)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(['organization.py', 'app-logins'],
+                    environ={'GITHUB_REPOSITORY': 'o/r',
+                             'CRATE_WORKFLOWS_APP_SLUG': 'o-smelter'})
+    expect('the app-logins CLI reads the variable for the repository owner', code, 0)
+    expect('the app-logins CLI prints the variable app login', out.getvalue(),
+           'o-smelter[bot]\n')
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(['organization.py', 'app-logins'], environ={})
+    expect('the app-logins CLI prints the legacy login with no owner', code, 0)
+    expect('the app-logins CLI legacy output', out.getvalue(), 'partsfoundry-smelter[bot]\n')
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(['organization.py', 'app-logins', '--settings',
+                     'settings/repository-settings.json'], environ={})
+    expect('the app-logins CLI with --settings prints both legacy logins', code, 0)
+    expect('the app-logins CLI legacy output with --settings', out.getvalue(),
+           'nife-smelter[bot]\npartsfoundry-smelter[bot]\n')
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(['organization.py', 'app-logins'],
+                    environ={'GITHUB_REPOSITORY': 'example/other'})
+    expect('the app-logins CLI refuses an outside organization with exit 2', code, 2)
+    expect('the app-logins CLI prints nothing on a missing variable', out.getvalue(), '')
+    expect('the app-logins CLI missing variable names the variable, org and page',
+           all(name in err.getvalue() for name in ('CRATE_WORKFLOWS_APP_SLUG', 'example',
+                                                   'docs/organization-variables.md')), True)
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(['organization.py', 'app-login', '--owner', 'partsfoundry'], environ={})
+    expect('the app-login CLI prints the legacy login for its owner', code, 0)
+    expect('the app-login CLI legacy output', out.getvalue(), 'partsfoundry-smelter[bot]\n')
     # The CLI validates the template block and refuses malformed settings before printing logins.
     with tempfile.TemporaryDirectory() as d:
         bad = os.path.join(d, 'no-template.json')

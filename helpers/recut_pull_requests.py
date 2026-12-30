@@ -7,8 +7,9 @@
 `plan` reads the repository's open pull requests and changes nothing. It keeps a pull request when
 both hold:
 
-- our app armed it: the pull request's `auto_merge.enabled_by.login` is one of the trusted
-  `{slug}[bot]` logins in `settings/repository-settings.json` (helpers/organization.py);
+- our app armed it: the pull request's `auto_merge.enabled_by.login` is the repository owner's
+  `{app_slug}[bot]` from `CRATE_WORKFLOWS_APP_SLUG` (`docs/organization-variables.md`, with the
+  legacy settings fallback for a legacy organization); settings `owners` is no longer read;
 - it is behind its base: `GET /repos/<owner>/<repo>/compare/<base>...<head sha>` answers
   `behind_by > 0`.
 
@@ -39,6 +40,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import organization  # noqa: E402
+import organization_variables  # noqa: E402
 
 LIMIT = 500  # the most open pull requests one run reads
 
@@ -80,10 +82,11 @@ def behind_by(repository, base, head, run=gh):
     return int(answer['behind_by'])
 
 
-def plan(repository, run=gh, apps=None):
+def plan(repository, run=gh, apps=None, environ=None):
     """One `recut` line per armed app pull request that is behind its base, in list order."""
     if apps is None:
-        apps = organization.app_logins(organization.read_settings())
+        facts = organization.facts_for(repository.split('/', 1)[0], environ=environ)
+        apps = {facts['app_slug'] + '[bot]'}
     lines = []
     for listed in open_pull_requests(repository, run):
         if listed.get('isCrossRepository'):
@@ -117,8 +120,9 @@ def selftest():
             ok = False
             print(f'FAIL {name}: expected {want!r}, got {got!r}')
 
-    apps = organization.app_logins(organization.read_settings())
-    our_app, other_app = sorted(apps)
+    os.environ['CRATE_WORKFLOWS_APP_SLUG'] = 'partsfoundry-smelter'
+    our_app = organization.facts_for('o')['app_slug'] + '[bot]'
+    other_app = 'nife-smelter[bot]'
     head, base = 'a' * 40, 'b' * 40
 
     def listed(number, branch, fork=False):
@@ -166,11 +170,15 @@ def selftest():
     check('armed by our app and behind', got,
           ['recut 1 changelog-v24 release-weekly.yml refold=v24 behind=2'])
 
-    # The other app of ours is ours too.
+    # Another App is not ours: left alone, and the comparison is never read.
     armed_other = pull(other_app)
     _, got = case(listed(2, 'changelog-v24'), armed_other, 1)
-    check('armed by the other app', plan('o/r', got),
-          ['recut 2 changelog-v24 release-weekly.yml refold=v24 behind=1'])
+    check('armed by the other app', plan('o/r', got), [])
+    with contextlib.redirect_stdout(io.StringIO()) as printed:
+        status = main(['recut_pull_requests.py', 'plan', '--repository=o/r'], got)
+    check('main leaves a pull request armed by the other app', status, 0)
+    check('main prints nothing to re-cut for the other app', printed.getvalue(),
+          'nothing to re-cut\n')
 
     # A person armed it: left alone, and the comparison is never read.
     person = pull('calef')
@@ -242,11 +250,22 @@ def selftest():
     check('main prints nothing to re-cut when it keeps none', printed.getvalue(),
           'nothing to re-cut\n')
 
+    printed, errors = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(printed), contextlib.redirect_stderr(errors):
+        status = main(['recut_pull_requests.py', 'plan', '--repository=example/x'], no_read,
+                      environ={})
+    check('a missing variable exits 2', status, 2)
+    check('a missing variable prints nothing to stdout', printed.getvalue(), '')
+    check('a missing variable names the variable, organization and page',
+          'CRATE_WORKFLOWS_APP_SLUG is not set for organization example' in errors.getvalue()
+          and 'docs/organization-variables.md' in errors.getvalue(), True)
+
     print('recut_pull_requests selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
 
-def main(argv, run=gh):
+def main(argv, run=gh, environ=None):
+    environ = os.environ if environ is None else environ
     if argv[1:] == ['--selftest']:
         return selftest()
     parser = argparse.ArgumentParser(prog='recut_pull_requests.py', description=__doc__,
@@ -256,12 +275,13 @@ def main(argv, run=gh):
     planning.add_argument('--repository', required=True)
     arguments = parser.parse_args(argv[1:])
     try:
-        apps = organization.app_logins(organization.read_settings())
-    except organization.OrganizationError as error:
+        facts = organization.facts_for(arguments.repository.split('/', 1)[0], environ=environ)
+        apps = {facts['app_slug'] + '[bot]'}
+    except (organization.OrganizationError, organization_variables.VariableError) as error:
         print(f'recut_pull_requests: {error}', file=sys.stderr)
         return 2
     try:
-        lines = plan(arguments.repository, run, apps)
+        lines = plan(arguments.repository, run, apps, environ)
     except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
         detail = getattr(error, 'stderr', '') or error
         print(f'recut_pull_requests: cannot read the pull requests: {detail}', file=sys.stderr)
