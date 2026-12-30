@@ -759,7 +759,7 @@ jobs:
           [ "$LABELS" = "needs-architect,needs-bench,bump-blocked,held" ] || { echo "expected needs-architect,needs-bench,bump-blocked,held"; exit 1; }
           echo "==> the stale workflow listed its own exempt label, then the caller's"
 
-  # The arm workflow, live and dry: #202 is our app's weekly changelog pull request (arm), #206
+  # The arm workflow, live and dry: #625 is our app's weekly changelog pull request (arm), #206
   # is a person's (nothing), and #166 is a Dependabot bump (review). #421 is a fold that deletes
   # its fragments and #370 one that also writes CHANGELOG-archive.md; both run with the bot
   # paths of arm-this-repository.yml, which bot_pull_request.py's selftest holds equal to the
@@ -773,9 +773,13 @@ jobs:
       pull-requests: read
     uses: ./.github/workflows/arm.yml
     with:
-      bot-paths: CHANGELOG.md
+      bot-paths: |
+        CHANGELOG.md
+        CHANGELOG-archive.md
+        changelog.d/[1-9]*.md
+        changelog.d/+*.md
       dry-run: true
-      pull-request: 202
+      pull-request: 625
   arm-person:
     name: selftest (arm, a person's pull request)
     needs: lint
@@ -870,6 +874,7 @@ jobs:
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
+          CRATE_WORKFLOWS_APP_SLUG: ${{ vars.CRATE_WORKFLOWS_APP_SLUG }}
         run: python3 helpers/recut_pull_requests.py plan --repository "$GITHUB_REPOSITORY"
       - name: budget
         if: always()

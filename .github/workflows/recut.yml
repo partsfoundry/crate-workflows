@@ -60,6 +60,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
         env:
           GH_TOKEN: ${{ github.token }}
+          CRATE_WORKFLOWS_APP_SLUG: ${{ vars.CRATE_WORKFLOWS_APP_SLUG }}
       - name: dispatch the job that cut each pull request
         if: steps.plan.outputs.lines != '' && steps.plan.outputs.lines != 'nothing to re-cut'
         run: |

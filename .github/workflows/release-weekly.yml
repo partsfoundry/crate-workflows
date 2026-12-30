@@ -198,6 +198,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           TAG: ${{ steps.choose.outputs.tag }}
+          CRATE_WORKFLOWS_APP_SLUG: ${{ vars.CRATE_WORKFLOWS_APP_SLUG }}
       - name: wait for the missing fold
         id: fold
         if: failure() && steps.open.outcome == 'failure'
@@ -224,6 +225,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.choose.outputs.tag }}
+          CRATE_WORKFLOWS_APP_SLUG: ${{ vars.CRATE_WORKFLOWS_APP_SLUG }}
       - name: dispatch the refold
         if: failure() && steps.fold.outputs.missing_fold != ''
         run: |
@@ -282,6 +284,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REFOLD: ${{ inputs.refold }}
           FRAGMENTS_COMMIT: ${{ inputs.fragments-commit }}
+          CRATE_WORKFLOWS_APP_SLUG: ${{ vars.CRATE_WORKFLOWS_APP_SLUG }}
       - name: the app credentials exist
         if: steps.check.outputs.number != '' || steps.check.outputs.missing_fold != ''
         run: |
@@ -315,6 +318,7 @@ jobs:
           GH_TOKEN: ${{ steps.app.outputs.token }}
           REFOLD: ${{ inputs.refold }}
           FRAGMENTS_COMMIT: ${{ inputs.fragments-commit }}
+          CRATE_WORKFLOWS_APP_SLUG: ${{ vars.CRATE_WORKFLOWS_APP_SLUG }}
       - name: budget
         if: always()
         run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

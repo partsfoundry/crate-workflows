@@ -3,7 +3,7 @@
 
     python3 stranger_reports.py --selftest
 
-Step 4 of `docs/stranger-test.md` has a maintainer commit the report of a run unchanged as
+"Recording the run" in `docs/stranger-test.md` has a maintainer commit the report of a run unchanged as
 `docs/stranger-test-runs/YYYY-MM-DD.md`. It quotes terminal output, and a link in it is relative to
 where the stranger wrote it, so `service_model.py --prose` and `check_links.py` skip it. They skip
 nothing else: the folder sits at the repository's root or beside a `Cargo.toml`, the file sits
