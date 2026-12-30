@@ -13,8 +13,9 @@ problem). While the `kinds` table exists it is a fallback that must agree with t
 repository is counted and never named, because the settings file is public and the census runs in
 public logs. The census prints the count of each profile and each repository that is not a crate.
 
-`--org OWNER` (repeatable) and `--settings PATH` name the organizations and the settings file; with
-no `--org`, organizations are derived from `kinds` and `owners` while those tables exist.
+`--org OWNER` (repeatable) names the organizations and `--settings PATH` names the settings file.
+The organizations are arguments; with no `--org`, the historical default derives them from the
+owners of the `kinds` and `owners` tables while those tables remain.
 
 The profile is declared, not derived (ruled 2026-12-19 UTC). Publishing is a state a repository
 moves through, so a `publish` flag in a default branch and the presence of release tags both give
@@ -380,6 +381,21 @@ def selftest():
         expect(f'main keeps {start.strip()} of two organizations',
                any(line == start or (start.count(':') and line.startswith(start))
                    for line in lines), True)
+
+    scoped = dict(fixture, kinds={'o/a': 'published-crate', 'q/b': 'unpublished-crate'})
+    listed_q = {'q': [('b', False)]}
+    with tempfile.TemporaryDirectory() as scratch:
+        path = Path(scratch) / 'repository-settings.json'
+        path.write_text(json.dumps(scoped), encoding='utf-8')
+        shown = io.StringIO()
+        with contextlib.redirect_stdout(shown):
+            code = main(['settings-census', '--org', 'q', '--settings', str(path)],
+                        list_repositories=listed_q.get, fetch_file=no_file,
+                        package_of=lambda org, name: None,
+                        crates_ask=lambda name: None)
+    out = shown.getvalue()
+    expect('main with --org q names q repository', '  - q/b' in out, True)
+    expect('main with --org q never names o repository', 'o/' not in out, True)
 
     published_profiles = {'o/p': 'published-crate', 'o/u': 'unpublished-crate', 'o/n': 'not-rust',
                           'o/prog': 'program'}
