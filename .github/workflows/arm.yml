@@ -5,10 +5,11 @@
 #
 # The caller runs it on pull_request_target, because a Dependabot pull_request run gets a read-only
 # token and no secret. pull_request_target runs with the repository's secrets while the pull request
-# is open, so nothing here checks out or runs the pull request's code: it reads the pull request
-# through the API. Only the jobs that act mint the release app's token; the job that judges holds
-# no secret. The app's token acts because a merge that GITHUB_TOKEN armed starts no push run, and
-# the release gate reads that run.
+# is open, so nothing here runs the pull request's code: `judge` reads the pull request through the
+# API and holds no secret; the `sync` job checks out Dependabot's bump as data, to add the shared
+# copies, and runs none of its code; the jobs that act or push mint the release app's token. The
+# app's token acts because a merge that GITHUB_TOKEN armed starts no push run, and the release gate
+# reads that run.
 #
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
@@ -53,8 +54,105 @@ defaults:
     shell: bash
 
 jobs:
+  sync:
+    name: bring the shared copies to the bumped release
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    if: ${{ !inputs.dry-run && github.event.pull_request.user.login == 'dependabot[bot]' }}
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .crate-workflows
+          sparse-checkout: |
+            /helpers/
+            /shared-copies.toml
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: the app credentials exist
+        run: |
+          missing=""
+          [ -n "$APP_ID" ] || missing="$missing SMELTER_APP_ID"
+          [ -n "$APP_KEY" ] || missing="$missing SMELTER_PRIVATE_KEY"
+          if [ -n "$missing" ]; then
+            echo "missing secret(s):$missing"
+            echo "SMELTER_APP_ID and SMELTER_PRIVATE_KEY are organization secrets (the release app's"
+            echo "ID and private key), visible to this repository, and the caller passes them by name."
+            echo "They took these names in partsfoundry/crate-workflows#174; a repository-level secret"
+            echo "of either name shadows the organization one silently."
+            exit 1
+          fi
+        env:
+          APP_ID: ${{ secrets.SMELTER_APP_ID }}
+          APP_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
+      - name: plan the bump
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          python3 .crate-workflows/helpers/shared_copies.py bump-plan \
+            --repository "$GITHUB_REPOSITORY" \
+            --pull-request "${{ github.event.pull_request.number }}" \
+            --template-repo "${{ job.workflow_repository }}" \
+            --head "$HEAD_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.plan.outputs.tag != ''
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ steps.plan.outputs.sha }}
+          path: template
+          persist-credentials: false
+      - name: mint the release app's installation token
+        id: app
+        if: steps.plan.outputs.tag != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.SMELTER_APP_ID }}
+          private-key: ${{ secrets.SMELTER_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        if: steps.plan.outputs.tag != ''
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: repo
+          token: ${{ steps.app.outputs.token }}
+      - name: bring the shared copies and push
+        if: steps.plan.outputs.tag != ''
+        env:
+          TAG: ${{ steps.plan.outputs.tag }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          python3 .crate-workflows/helpers/shared_copies.py sync --repo repo --template template
+          if [ -z "$(git -C repo status --porcelain)" ]; then
+            echo "the shared copies already match $TAG; nothing to push"
+            exit 0
+          fi
+          git -C repo config user.name "${APP_SLUG}[bot]"
+          git -C repo config user.email "${APP_SLUG}[bot]@users.noreply.github.com"
+          git -C repo add -A
+          git -C repo commit -m "Bring the shared copies to $TAG" -m "[dependabot skip]"
+          git -C repo push origin "HEAD:refs/heads/$HEAD_REF"
+      - name: budget
+        if: always()
+        run: python3 .crate-workflows/helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
+
   judge:
     name: judge
+    needs: [sync]
+    if: ${{ !cancelled() && (needs.sync.result == 'success' || needs.sync.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -111,8 +209,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .crate-workflows
           sparse-checkout: |
-            helpers
-            settings
+            /helpers/
+            /settings/
+            /shared-copies.toml
+          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: classify
         id: classify
@@ -172,7 +272,7 @@ jobs:
   act:
     name: act
     needs: judge
-    if: ${{ !inputs.dry-run && needs.judge.outputs.action != 'none' }}
+    if: ${{ !cancelled() && needs.judge.result == 'success' && !inputs.dry-run && needs.judge.outputs.action != 'none' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
@@ -325,7 +425,7 @@ jobs:
   # touched.
   disarm-after-failure:
     name: disarm after a run that did not finish
-    needs: [judge, act]
+    needs: [sync, judge, act]
     if: ${{ !inputs.dry-run && (failure() || cancelled()) && github.event.pull_request.user.login != '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
