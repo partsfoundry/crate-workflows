@@ -3,9 +3,10 @@
 
     git diff --text --no-renames --unified=1000000 <base> HEAD -- '*.toml' | python3 architect-label-rules.py --base-rev <base> [--owner OWNER] [--repo OWNER/NAME] [--settings PATH]
 
-Exit 0 means a rule fired and the caller adds `needs-architect`; 1 means nothing fired; 2 usage; 3 a
-crash, or a tree this cannot judge, such as one with a submodule. The caller routes 2 and 3 to a
-person. `--ask` reads findings back and prints the question each one asks, for the finding comment.
+Exit 0 means a rule fired and the caller adds `needs-architect`; 1 means nothing fired; 2 usage, or a
+missing or malformed organization variable; 3 a crash, or a tree this cannot judge, such as one with
+a submodule. The caller routes 2 and 3 to a person. `--ask` reads findings back and prints the
+question each one asks, for the finding comment.
 
 This file holds two of the three rules a standalone crate keeps: the dependency rule and the
 repository settings file rule. `helpers/semver-rule.sh` holds the other. The dropped rules (the
@@ -31,8 +32,8 @@ entry naming both `rev` and `tag`, or an entry naming neither is a shape finding
 So is a `tag` that is not a release tag (`v<version>` or `<package>-v<version>`), or one on a
 repository outside the organization's `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` fact and outside the
 repositories `organization.owns` counts (the judging owner, `template.repository` and
-`repositories_elsewhere`). A missing variable on a fork pull request falls back to empty own
-organizations.
+`repositories_elsewhere`). In an organization the legacy settings do not name, a missing
+variable exits 2, except on a fork pull request, which is judged with empty own organizations.
 
 A dependency is new when the base's graph does not take its package from the same source. The
 package is the name cargo resolves: the `package =` of a renamed dependency, else its key. The
@@ -1083,6 +1084,30 @@ trybuild = "1"
                'our organizations\ndependency: Cargo.toml: foreign 0.4\n'))
         expect('the fork fallback line is printed once for the foreign tag pin',
                r.stderr.count(fork_line), 1)
+        # A tag pin on an organization named in the variable is read, so the dependency rule judges
+        # it; dropping the variable would turn the pin into a shape finding too.
+        own_env = {'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'example,other'}
+        pin_manifest = (base_manifest +
+                        'foreign = { git = "https://github.com/other/foreign", tag = "v0.4.0" }\n')
+        r = cli(pin_manifest, '--owner', 'example', env_extra=own_env)
+        expect('a new tag pin on an own organization is held only as a dependency',
+               (r.returncode, r.stdout), (0, 'dependency: Cargo.toml: foreign *\n'))
+        pin_rev = head()
+        with open(os.path.join(d, 'Cargo.toml'), 'w') as f:
+            f.write(pin_manifest.replace('log = "0.4"', 'log = "0.4.1"'))
+        git('add', 'Cargo.toml')
+        git('commit', '-q', '-m', 'change another entry beside the pin')
+        r = judge(pin_rev, '--owner', 'example', env_extra=own_env)
+        expect('an own-organization tag pin already in the base stays read',
+               (r.returncode, r.stdout), (1, ''))
+        # A crash while resolving the variable goes to a person as exit 3, never as nothing fired.
+        crash_settings = json.loads(json.dumps(organization.read_settings(organization.SETTINGS)))
+        crash_settings['owners']['nifeos']['rulesets'][0]['name'] = 'a ruleset the settings lack'
+        crash_settings_path = os.path.join(d, 'crash-settings.json')
+        with open(crash_settings_path, 'w') as f:
+            json.dump(crash_settings, f)
+        r = cli(base_manifest, '--owner', 'nifeos', '--settings', crash_settings_path)
+        expect('a crash while resolving the variable exits 3', (r.returncode, r.stdout), (3, ''))
         own_git = 'https://github.com/partsfoundry/byte_glob'
         cli(base_manifest +
             f'byte_glob = {{ git = "{own_git}", rev = "a", version = "0.1" }}\n',
@@ -1372,22 +1397,22 @@ def main(argv):
             print(f'architect-label-rules: GITHUB_REPOSITORY is not set; judging for '
                   f'template.organization {owner}', file=sys.stderr)
     repo = args.repo or os.environ.get('GITHUB_REPOSITORY') or None
-    import organization_variables
     try:
-        facts = organization_variables.resolve(
-            owner, keys=('own_organizations',), settings=settings,
-            settings_path=args.settings, environ=os.environ).facts
-        own_organizations = facts['own_organizations']
-    except organization_variables.VariableError as e:
-        if (os.environ.get('HEAD_FROM_FORK', '').strip() == 'true'
-                and str(e).startswith('CRATE_WORKFLOWS_OWN_ORGANIZATIONS is not set for organization ')):
-            print('architect-label-rules: organization variables are not available for this fork '
-                  'pull request; judging with empty own organizations', file=sys.stderr)
-            own_organizations = ()
-        else:
-            print(f'architect-label-rules: {e}', file=sys.stderr)
-            return 2
-    try:
+        import organization_variables
+        try:
+            facts = organization_variables.resolve(
+                owner, keys=('own_organizations',), settings=settings,
+                settings_path=args.settings, environ=os.environ).facts
+            own_organizations = facts['own_organizations']
+        except organization_variables.VariableError as e:
+            if (os.environ.get('HEAD_FROM_FORK', '').strip() == 'true'
+                    and str(e).startswith('CRATE_WORKFLOWS_OWN_ORGANIZATIONS is not set for organization ')):
+                print('architect-label-rules: organization variables are not available for this fork '
+                      'pull request; judging with empty own organizations', file=sys.stderr)
+                own_organizations = ()
+            else:
+                print(f'architect-label-rules: {e}', file=sys.stderr)
+                return 2
         found = run(args.base_rev, sys.stdin.read(), owner, template, settings, repo,
                     own_organizations)
     except subprocess.CalledProcessError as e:
