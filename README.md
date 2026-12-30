@@ -133,6 +133,11 @@ write here) and fails naming the secret when one is missing.
 difference. Its scope, the homepage rule and the architect rules are in
 [docs/repository-configuration.md](docs/repository-configuration.md).
 
+`script/settings-list` (provisional name) lists each repository's settings differences at the
+release it pins and puts apart what must not be applied yet. It changes nothing on GitHub. The
+command, its output and the approved-list JSON are in
+[docs/applying-and-checking-settings.md](docs/applying-and-checking-settings.md).
+
 ## An opt-in ratchet for a large debt
 
 A crate under the fixed limits never needs this, and `check.yml` does not call it. A caller whose debt is too large to pay at once may hold it with `helpers/ratchet.py`.
