@@ -18,10 +18,12 @@
 - `weekly / semver` and `weekly / stranger` are reports: a semver break between releases is
   deliberate waiting, and the stranger run needs a person, so neither fails a release. The release gate refuses only a record that still reads `none`. The
   per-pull-request semver rule in the labeler is the one that holds a merge.
-- The semver rule reads build code from tracked manifests and `.cargo` configuration files. A file
-  that unchanged build code reads or includes from elsewhere is not detected. Unchanged build code,
-  and an unchanged configuration file or a program it names, still takes effect in the `semver`
-  job. A configuration file or program outside a `.cargo` directory is not detected.
+- The semver rule reads build code from tracked manifests and `.cargo` configuration files.
+  `.cargo/mutants.toml` is not read as Cargo configuration. A file that unchanged build code reads
+  or includes from elsewhere is not detected. Unchanged build code, and an unchanged configuration
+  file or a program it names, still takes effect in the `semver` job. A dependency from outside the
+  repository is not read, so a new or moved one can run its own build code in the `semver` job. A
+  configuration file or program outside a `.cargo` directory is not detected.
   cargo-semver-checks applies the lint levels that the pull request's manifests set, so a level of
   `allow` there hides that break from this rule.
 - `check / standalone` skips a stranger run report in four checks only. The vocabulary and spelling

@@ -28,8 +28,9 @@ only a break the pull request introduces. It checks the merge base against the s
 already on the base branch had its own pull request and ruling, so the rule does not hold a later
 one. A diff that touches no `.rs` file (build scripts included) and no `Cargo.toml` does not run
 the tool. `Cargo.lock` is not in that filter: a dependent resolves its own lockfile, and the tool
-reads only the crate's own items. A semver rule it cannot judge goes to a person: an empty report,
-or a change to build code. A crate with no baseline stays nothing major yet. Everything else
+reads only the crate's own items. A pull request that the semver rule cannot judge goes to a
+person: the report is empty, or build code changed. A crate with no baseline stays nothing major
+yet. Everything else
 nife's labeler watched (the application binary interface (ABI) surface, the spawn protocol, the syscall errors, the decisions
 tree) lives in nife and stays there.
 
