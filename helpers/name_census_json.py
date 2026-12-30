@@ -30,6 +30,12 @@ is a `[[bin]]`, which is why an empty NAMES file is never legitimate.
 span, a renamed re-export takes the `use` line, and a glob re-export is expanded to the module's
 public names. Another crate's re-export is skipped: its names are that crate's contract.
 
+**Fingerprints.** Each row also carries `fingerprint`, a digest of the public declaration the name
+stands for (signature, type, generics, constant value, deprecation, attributes and trait
+implementations, without documentation comments, private members or item ids), which the
+stranger-test release gate compares between the tested commit and the release commit; `write` does
+not write it to NAMES.
+
 **Refusals, all exit 2.** A missing or malformed artifact, a `format_version` this reader does not
 know (`FORMAT_VERSION` below), an artifact whose root names another crate, and an artifact holding
 no name beyond the crate's own all stop the run. None of them may pass silently: a rustdoc format
@@ -46,6 +52,7 @@ request that adds them names all three for the naming pass.
 
 import argparse
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -66,6 +73,11 @@ FORMAT_VERSION = 62
 # What an item's `inner` holds, by the key the artifact uses.
 _DATA = ('struct', 'union', 'enum')
 _HIDDEN = re.compile(r'doc\s*\(\s*hidden\s*\)')
+_SPAN = re.compile(r'span: [^,{}\[\]]*?:\d+:\d+: \d+:\d+ \(#\d+\)')
+_DROP_ATTR_TEXT = re.compile(r'^#\[\s*(?:allow|warn|deny|forbid|doc|cfg_attr)\b')
+_DROP_ATTR_OBJECT = re.compile(r'^#\[\s*(?:doc\b|attr = (?:LintCheck|Inline)\b)')
+_DROP_KEYS = frozenset(('id', 'impls', 'items', 'implementations', 'variants',
+                        'default_unstable', 'is_synthetic', 'is_crate', 'is_stripped'))
 
 
 class Broken(Exception):
@@ -150,21 +162,253 @@ def field_ids(data):
     return []
 
 
+# ---- fingerprints -----------------------------------------------------------------------------
+# Provisional names: `fingerprint` and the helpers below, until calef's naming pass.
+
+def _attrs(item):
+    """The item's attributes with spans masked, dropping attributes that never shape the API."""
+    result = []
+    for attr in item.get('attrs') or []:
+        if isinstance(attr, str):
+            text = _SPAN.sub('span', attr)
+            if not _DROP_ATTR_TEXT.match(text):
+                result.append(text)
+        elif isinstance(attr, dict):
+            other = attr.get('other')
+            if isinstance(other, str):
+                if not _DROP_ATTR_OBJECT.match(other):
+                    copy = dict(attr)
+                    copy['other'] = _SPAN.sub('span', other)
+                    result.append(copy)
+            else:
+                result.append(dict(attr))
+        else:
+            result.append(attr)
+    return result
+
+
+def _resolved_path(data, index, paths):
+    """One resolved path with its item id replaced by a canonical path."""
+    if not isinstance(data, dict):
+        return _canonical(data, index, paths)
+    result = {}
+    for key, value in data.items():
+        if key == 'id':
+            continue
+        result[key] = _canonical(value, index, paths)
+    if 'id' in data:
+        item_id = data.get('id')
+        entry = paths.get(str(item_id))
+        resolved = None
+        if entry and entry.get('path'):
+            path = entry['path']
+            if entry.get('crate_id') == 0:
+                resolved = path[-1]
+            else:
+                resolved = '::'.join(path)
+        else:
+            item = index.get(str(item_id))
+            if item and item.get('name'):
+                resolved = item['name']
+        if resolved is not None:
+            result['path'] = resolved
+    return result
+
+
+def _fields(ids, index, paths, default=False):
+    """Canonical public fields of a struct, union or variant, keeping stripped tuple positions."""
+    allowed = ('public', 'default') if default else ('public',)
+    result = []
+    for field_id in ids or []:
+        if field_id is None:
+            result.append(None)
+            continue
+        field = index.get(str(field_id))
+        if field is None or field.get('visibility') not in allowed or hidden(field):
+            continue
+        result.append({'attrs': _attrs(field),
+                       'inner': _canonical_inner(field, index, paths)})
+    return result
+
+
+def _kind(value, index, paths, default=False):
+    """A struct, union or variant kind, with its fields canonicalized."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        if 'plain' in value and isinstance(value['plain'], dict):
+            plain = value['plain']
+            return {'plain': {'fields': _fields(plain.get('fields'), index, paths, default),
+                              'has_stripped_fields': plain.get('has_stripped_fields')}}
+        if 'struct' in value and isinstance(value['struct'], dict):
+            struct = value['struct']
+            return {'struct': {'fields': _fields(struct.get('fields'), index, paths, True),
+                               'has_stripped_fields': struct.get('has_stripped_fields')}}
+        if 'tuple' in value:
+            return {'tuple': _fields(value['tuple'], index, paths, default)}
+    return _canonical(value, index, paths)
+
+
+def _canonical(value, index, paths):
+    """A value with item ids, docs, private members and source spelling of paths removed."""
+    if isinstance(value, list):
+        return [_canonical(entry, index, paths) for entry in value]
+    if not isinstance(value, dict):
+        return value
+    signature = 'inputs' in value and 'output' in value
+    result = {}
+    for key, entry in value.items():
+        if key in _DROP_KEYS:
+            continue
+        if key == 'fields' and isinstance(entry, list):
+            result[key] = _fields(entry, index, paths)
+        elif key == 'resolved_path' and isinstance(entry, dict):
+            result[key] = _resolved_path(entry, index, paths)
+        elif key == 'attrs':
+            result[key] = _attrs({'attrs': entry})
+        elif key == 'trait' and isinstance(entry, dict) and 'id' in entry:
+            result[key] = _resolved_path(entry, index, paths)
+        elif key == 'inputs' and signature and isinstance(entry, list):
+            kept = []
+            for pair in entry:
+                if isinstance(pair, (list, tuple)) and len(pair) >= 2:
+                    kept.append(_canonical(pair[1], index, paths))
+                elif isinstance(pair, dict) and 'type' in pair:
+                    kept.append(_canonical(pair['type'], index, paths))
+                else:
+                    kept.append(_canonical(pair, index, paths))
+            result[key] = kept
+        elif key == 'params' and isinstance(entry, list):
+            kept = []
+            for param in entry:
+                if isinstance(param, dict) and isinstance(param.get('name'), str) \
+                        and param['name'].startswith('impl '):
+                    param = dict(param, name='impl')
+                kept.append(_canonical(param, index, paths))
+            result[key] = kept
+        else:
+            result[key] = _canonical(entry, index, paths)
+    return result
+
+
+def _canonical_inner(item, index, paths):
+    """Canonical `inner` of one item, by its kind."""
+    inner = item.get('inner') or {}
+    if not inner:
+        return {}
+    kind = next(iter(inner))
+    data = inner.get(kind) or {}
+    if kind in ('struct', 'union'):
+        result = {}
+        for key, entry in data.items():
+            if key == 'impls':
+                continue
+            if key == 'kind':
+                result[key] = _kind(entry, index, paths)
+            elif key == 'fields':
+                result[key] = _fields(entry, index, paths)
+            else:
+                result[key] = _canonical(entry, index, paths)
+        return result
+    if kind == 'enum':
+        return {key: _canonical(entry, index, paths)
+                for key, entry in data.items() if key not in ('impls', 'variants')}
+    if kind == 'variant':
+        result = {}
+        for key, entry in data.items():
+            if key == 'kind':
+                result[key] = _kind(entry, index, paths, True)
+            else:
+                result[key] = _canonical(entry, index, paths)
+        return result
+    if kind == 'trait':
+        return {key: _canonical(entry, index, paths)
+                for key, entry in data.items() if key not in ('items', 'implementations')}
+    if kind == 'use':
+        return {key: _canonical(entry, index, paths)
+                for key, entry in data.items() if key not in ('id', 'source')}
+    if kind == 'module':
+        return {key: _canonical(entry, index, paths)
+                for key, entry in data.items() if key not in ('items', 'is_crate', 'is_stripped')}
+    return _canonical({kind: data}, index, paths)
+
+
+def _trait_impls(item, index, paths):
+    """Trait implementations of a type that change its public interface."""
+    inner = item.get('inner') or {}
+    kind = next(iter(inner), None)
+    if kind not in _DATA:
+        return []
+    data = inner.get(kind) or {}
+    entries = []
+    for impl_id in data.get('impls') or []:
+        impl = index.get(str(impl_id))
+        if impl is None:
+            continue
+        impl_data = (impl.get('inner') or {}).get('impl')
+        if not isinstance(impl_data, dict):
+            continue
+        if impl_data.get('is_synthetic') or impl_data.get('blanket_impl') is not None:
+            continue
+        trait = impl_data.get('trait')
+        if trait is None:
+            continue
+        assoc = []
+        for member_id in impl_data.get('items') or []:
+            member = index.get(str(member_id))
+            if member is None:
+                continue
+            member_kind = next(iter(member.get('inner') or {}), None)
+            if member_kind in ('assoc_type', 'assoc_const'):
+                assoc.append((member.get('name'), _canonical_inner(member, index, paths)))
+        assoc.sort(key=lambda pair: (pair[0] or '', json.dumps(pair[1], sort_keys=True)))
+        entries.append({
+            'trait': _resolved_path(trait, index, paths) if isinstance(trait, dict)
+            else _canonical(trait, index, paths),
+            'generics': _canonical(impl_data.get('generics'), index, paths),
+            'is_unsafe': impl_data.get('is_unsafe'),
+            'is_negative': impl_data.get('is_negative'),
+            'assoc': assoc,
+        })
+    entries.sort(key=lambda entry: json.dumps(entry, sort_keys=True, separators=(',', ':')))
+    return entries
+
+
+def fingerprint(item, index, paths, extra=None):
+    """SHA-256 of the canonical public declaration of one item."""
+    payload = {
+        'attrs': _attrs(item),
+        'inner': _canonical_inner(item, index, paths),
+        'deprecation': _canonical(item.get('deprecation'), index, paths),
+    }
+    kind = next(iter(item.get('inner') or {}), None)
+    if kind in _DATA:
+        payload['trait_impls'] = _trait_impls(item, index, paths)
+    if extra:
+        payload.update(extra)
+    text = json.dumps(payload, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
 class Census:
     """Walk one artifact from its root module, collecting the names a client can write."""
 
     def __init__(self, document, crate, prefix=''):
+        self.document = document
         self.index = {str(key): value for key, value in document['index'].items()}
+        self.paths = {str(key): value for key, value in (document.get('paths') or {}).items()}
         self.root = str(document['root'])
         self.crate = crate
         self.prefix = prefix
         self.rows = []
-        self.seen = set()
+        self.seen = {}
+        self.foreign_uses = set()
+        self.aliases = frozenset()
 
     def item(self, item_id):
         return self.index.get(str(item_id))
 
-    def emit(self, item, path, at=None):
+    def emit(self, item, path, at=None, target=None, extra=None):
         """Add one row, from `at` (a re-export) or from the item's own span."""
         where = at or item
         file = file_of(where, self.prefix)
@@ -172,10 +416,19 @@ class Census:
         if not file or not line:
             raise Broken(f'`{path}` is client-nameable in {self.crate["name"]} and the artifact '
                          f'gives it no span, so the record cannot be located.')
-        if path in self.seen:
+        digest = fingerprint(target or item, self.index, self.paths, extra)
+        entry = self.seen.get(path)
+        if entry is None:
+            row = {'file': file, 'line': line, 'kind': 'item', 'path': path,
+                   'fingerprint': digest}
+            self.rows.append(row)
+            self.seen[path] = (row, {digest})
             return
-        self.seen.add(path)
-        self.rows.append({'file': file, 'line': line, 'kind': 'item', 'path': path})
+        row, digests = entry
+        digests.add(digest)
+        if len(digests) > 1:
+            row['fingerprint'] = hashlib.sha256(
+                json.dumps(sorted(digests), separators=(',', ':')).encode('utf-8')).hexdigest()
 
     def visit(self, item_id, parent, allow_restricted=False):
         """Visit one item under `parent`, emitting it and its members when it is nameable."""
@@ -251,12 +504,14 @@ class Census:
         data = impl['inner']['impl']
         if data.get('trait') is not None or data.get('is_synthetic'):
             return
+        impl_generics = _canonical(data.get('generics'), self.index, self.paths)
         for member_id in data.get('items', []):
             member = self.item(member_id)
             if member is None or member.get('visibility') != 'public' or hidden(member):
                 continue
             if member.get('name'):
-                self.emit(member, f'{path}::{member["name"]}')
+                self.emit(member, f'{path}::{member["name"]}',
+                          extra={'impl_generics': impl_generics})
 
     def trait_items(self, item, path):
         """A trait's required and provided items, which belong to its public surface."""
@@ -271,6 +526,8 @@ class Census:
         data = item['inner']['use']
         target = self.item(data.get('id')) if data.get('id') is not None else None
         if target is None:
+            source = data.get('source')
+            self.foreign_uses.add(source if source is not None else '')
             return      # another crate's name, which is that crate's contract
         if data.get('is_glob'):
             self.module(target['id'], parent)
@@ -280,7 +537,16 @@ class Census:
             return
         source = data.get('source') or ''
         if name != source.rsplit('::', 1)[-1]:
-            self.emit(item, f'{parent}::{name}')          # a renamed re-export owns its line
+            target_id = target.get('id')
+            pairs = []
+            if target_id not in self.aliases:
+                scratch = Census(self.document, self.crate, self.prefix)
+                scratch.aliases = self.aliases | {target_id}
+                scratch.visit(target_id, parent, allow_restricted=True)
+                target_prefix = f'{parent}::{target.get("name")}'
+                pairs = sorted((row['path'].removeprefix(target_prefix), row['fingerprint'])
+                               for row in scratch.rows)
+            self.emit(item, f'{parent}::{name}', at=item, extra={'reexported': pairs})
             return
         self.visit(target['id'], parent, allow_restricted=True)
 
@@ -302,6 +568,9 @@ class Census:
             raise Broken(f'the artifact for `{crate["name"]}` holds no name beyond the crate\'s '
                          f'own, so nothing was judged; the rustdoc build or its output path is '
                          f'broken.')
+        self.rows[0]['fingerprint'] = fingerprint(
+            root, self.index, self.paths,
+            {'crate_kind': crate['kind'], 'foreign_uses': sorted(self.foreign_uses)})
         return [self.rows[0]] + sorted(self.rows[1:],
                                        key=lambda row: (row['file'], row['line'], row['path']))
 
@@ -616,6 +885,326 @@ def selftest(require_live=False):
         if not lines or lines[0].split('\t') != ['src/lib.rs:1', 'crate', 'fixture_crate']:
             ok = False
             print(f'{LABEL}: selftest NAMES first line: {lines[:1]}')
+
+    # Fingerprint cases over written artifacts.
+    def fp_rows(document):
+        return census_rows(document, crate)
+
+    def fp_by_path(document):
+        return {row['path']: row['fingerprint'] for row in fp_rows(document)}
+
+    def doc_of(children, extra=(), paths=None):
+        top = _module('fixture_crate', list(children))
+        document = _json([(0, top)] + list(extra))
+        if paths is not None:
+            document['paths'] = paths
+        return document
+
+    def compare(label, left, right, same=True, path=None):
+        nonlocal ok
+        try:
+            a = fp_by_path(left)
+            b = fp_by_path(right)
+        except Broken as error:
+            ok = False
+            print(f'{LABEL}: selftest fingerprint {label}: refused: {error}')
+            return
+        if path is not None:
+            if path not in a or path not in b:
+                ok = False
+                print(f'{LABEL}: selftest fingerprint {label}: missing {path}')
+                return
+            a = {path: a[path]}
+            b = {path: b[path]}
+        if (a == b) != same:
+            ok = False
+            print(f'{LABEL}: selftest fingerprint {label}: equal={a == b}, wanted {same}')
+            if path is not None:
+                print(f'{LABEL}:   left {a.get(path)} right {b.get(path)}')
+
+    def fn(name, number, output='u8', attrs=(), line=2, header=None, generics=None,
+           inputs=None):
+        out = {'primitive': output} if isinstance(output, str) else output
+        data = {'sig': {'inputs': inputs if inputs is not None else [], 'output': out,
+                        'is_c_variadic': False},
+                'generics': generics or {'params': [], 'where_predicates': []},
+                'header': header or {'is_const': False, 'is_unsafe': False, 'is_async': False,
+                                     'abi': 'Rust'},
+                'has_body': True, 'default_unstable': None}
+        return _item(name, 'function', data, attrs=attrs, line=line, number=number)
+
+    def struct(name, number, fields=(), stripped=False, attrs=(), impls=(), line=2,
+               kind=None):
+        data = {'kind': kind or {'plain': {'fields': list(fields),
+                                           'has_stripped_fields': stripped}},
+                'generics': {'params': [], 'where_predicates': []},
+                'impls': list(impls)}
+        return _item(name, 'struct', data, attrs=attrs, line=line, number=number)
+
+    def enum(name, number, attrs=(), impls=(), line=2):
+        data = {'generics': {'params': [], 'where_predicates': []},
+                'has_stripped_variants': False, 'variants': [], 'impls': list(impls)}
+        return _item(name, 'enum', data, attrs=attrs, line=line, number=number)
+
+    def field(name, number, type_name='u8', visibility='public', line=3):
+        return _item(name, 'struct_field', {'type': {'primitive': type_name}},
+                     visibility=visibility, line=line, number=number)
+
+    def constant(name, number, value='1u8', expr='1', deprecation=None, line=2):
+        item = _item(name, 'constant', {'type': {'primitive': 'u8'},
+                                        'const': {'expr': expr, 'value': value,
+                                                  'is_literal': True}},
+                     line=line, number=number)
+        item['deprecation'] = deprecation
+        return item
+
+    def impl(number, trait=None, items=(), generics=None, is_synthetic=False,
+             blanket_impl=None):
+        data = {'trait': trait, 'is_synthetic': is_synthetic, 'blanket_impl': blanket_impl,
+                'items': list(items),
+                'generics': generics or {'params': [], 'where_predicates': []},
+                'is_unsafe': False, 'is_negative': False}
+        return _item(None, 'impl', data, visibility='default', number=number, line=1)
+
+    def method(name, number, output='u8', line=5):
+        return fn(name, number, output=output, line=line)
+
+    # A tuple struct with a stripped tuple field has a fingerprint and does not raise.
+    tuple_struct = _item('TupleStruct', 'struct',
+                         {'kind': {'tuple': [None, 5]},
+                          'generics': {'params': [], 'where_predicates': []}, 'impls': []},
+                         number=10, line=2)
+    tuple_doc = doc_of([10], [(10, tuple_struct), (5, field('value', 5, 'u8'))])
+    if not fp_by_path(tuple_doc).get('fixture_crate::TupleStruct'):
+        ok = False
+        print(f'{LABEL}: selftest fingerprint a tuple struct with a stripped field: '
+              'no fingerprint')
+
+    # Moving a cfg item down two lines leaves its fingerprint equal.
+    cfg_a = {'other': '#[attr = CfgTrace([NameValue { name: "feature", '
+                      'value: Some("extra"), span: src/lib.rs:141:7: 141:24 (#0) }])]'}
+    cfg_b = {'other': '#[attr = CfgTrace([NameValue { name: "feature", '
+                      'value: Some("extra"), span: src/lib.rs:143:7: 143:24 (#0) }])]'}
+    compare('a moved cfg item',
+            doc_of([10], [(10, fn('gated', 10, attrs=[cfg_a], line=10))]),
+            doc_of([10], [(10, fn('gated', 10, attrs=[cfg_b], line=12))]),
+            same=True, path='fixture_crate::gated')
+
+    # A function's output type and header change its fingerprint.
+    compare('a function output change',
+            doc_of([10], [(10, fn('f', 10, output='u8'))]),
+            doc_of([10], [(10, fn('f', 10, output='u16'))]),
+            same=False, path='fixture_crate::f')
+    for label, header in (
+            ('const', {'is_const': True, 'is_unsafe': False, 'is_async': False, 'abi': 'Rust'}),
+            ('async', {'is_const': False, 'is_unsafe': False, 'is_async': True, 'abi': 'Rust'}),
+            ('unsafe', {'is_const': False, 'is_unsafe': True, 'is_async': False, 'abi': 'Rust'})):
+        compare(f'a function header change ({label})',
+                doc_of([10], [(10, fn('f', 10))]),
+                doc_of([10], [(10, fn('f', 10, header=header))]),
+                same=False, path='fixture_crate::f')
+
+    # A doc string change leaves the fingerprint equal.
+    documented = fn('f', 10)
+    documented['docs'] = 'first'
+    redocumented = fn('f', 10)
+    redocumented['docs'] = 'second'
+    compare('a doc string change',
+            doc_of([10], [(10, documented)]), doc_of([10], [(10, redocumented)]),
+            same=True, path='fixture_crate::f')
+
+    # Adding a private field changes the first one and leaves a later one equal.
+    public_field = field('value', 5, 'u8')
+    compare('the first private field',
+            doc_of([10], [(10, struct('S', 10, fields=[5], stripped=False)), (5, public_field)]),
+            doc_of([10], [(10, struct('S', 10, fields=[5], stripped=True)), (5, public_field)]),
+            same=False, path='fixture_crate::S')
+    compare('a later private field',
+            doc_of([10], [(10, struct('S', 10, fields=[5], stripped=True)),
+                          (5, public_field),
+                          (6, field('hidden', 6, 'u8', visibility='private'))]),
+            doc_of([10], [(10, struct('S', 10, fields=[5], stripped=True)), (5, public_field)]),
+            same=True, path='fixture_crate::S')
+
+    # A public field's type change changes the fingerprint.
+    compare('a public field type change',
+            doc_of([10], [(10, struct('S', 10, fields=[5])), (5, field('value', 5, 'u8'))]),
+            doc_of([10], [(10, struct('S', 10, fields=[5])), (5, field('value', 5, 'u16'))]),
+            same=False, path='fixture_crate::S')
+
+    # Adding #[non_exhaustive] to an enum changes the fingerprint.
+    compare('a non_exhaustive enum',
+            doc_of([10], [(10, enum('E', 10))]),
+            doc_of([10], [(10, enum('E', 10, attrs=['non_exhaustive']))]),
+            same=False, path='fixture_crate::E')
+
+    # A constant's value and a #[deprecated] attribute change the fingerprint.
+    compare('a constant value change',
+            doc_of([10], [(10, constant('C', 10, '1u8', '1'))]),
+            doc_of([10], [(10, constant('C', 10, '2u8', '2'))]),
+            same=False, path='fixture_crate::C')
+    compare('a deprecated item',
+            doc_of([10], [(10, constant('C', 10))]),
+            doc_of([10], [(10, constant('C', 10, deprecation={'since': None, 'note': None}))]),
+            same=False, path='fixture_crate::C')
+
+    # A derive Clone or an impl Default trait impl changes the fingerprint.
+    trait_paths = {
+        '60': {'crate_id': 1, 'path': ['core', 'clone', 'Clone'], 'kind': 'trait'},
+        '61': {'crate_id': 1, 'path': ['core', 'default', 'Default'], 'kind': 'trait'},
+        '62': {'crate_id': 1, 'path': ['core', 'marker', 'Copy'], 'kind': 'trait'},
+    }
+    bare = doc_of([10], [(10, struct('S', 10))], paths=trait_paths)
+    compare('a derive Clone impl', bare,
+            doc_of([10], [(10, struct('S', 10, impls=[20])),
+                          (20, impl(20, trait={'id': 60, 'path': 'Clone'}))],
+                   paths=trait_paths),
+            same=False, path='fixture_crate::S')
+    compare('an impl Default', bare,
+            doc_of([10], [(10, struct('S', 10, impls=[21])),
+                          (21, impl(21, trait={'id': 61, 'path': 'Default'}))],
+                   paths=trait_paths),
+            same=False, path='fixture_crate::S')
+
+    # Tightening an inherent impl's generic bound changes its member.
+    def bound_doc(trait_id, trait_path):
+        bound = {'bound_predicate': {
+            'generic_params': [],
+            'bounds': [{'trait_bound': {'trait': {'id': trait_id, 'path': trait_path},
+                                        'generic_params': [], 'modifier': 'none'}}],
+            'type': {'generic': 'T'}}}
+        generics = {'params': [{'name': 'T', 'kind': {'type': {}}}],
+                    'where_predicates': [bound]}
+        return doc_of([10], [(10, struct('S', 10, impls=[20])),
+                             (20, impl(20, trait=None, items=[30], generics=generics)),
+                             (30, method('m', 30))], paths=trait_paths)
+    compare('a tightened inherent impl bound',
+            bound_doc(60, 'Clone'), bound_doc(62, 'Copy'),
+            same=False, path='fixture_crate::S::m')
+
+    # A renamed re-export's fingerprint follows its target's method signature.
+    def renamed_doc(output):
+        target = struct('Renamed', 80, impls=[82], line=5)
+        target['span'] = {'filename': 'src/inner.rs', 'begin': [5, 1]}
+        member = method('visible', 83, output=output, line=6)
+        member['span'] = {'filename': 'src/inner.rs', 'begin': [6, 1]}
+        return doc_of([90], [(80, target),
+                             (82, impl(82, trait=None, items=[83])),
+                             (83, member),
+                             (90, _use('inner::Renamed', 'BetterName', 80, 90, 100))])
+    compare('a renamed re-export target signature',
+            renamed_doc('u8'), renamed_doc('u16'),
+            same=False, path='fixture_crate::BetterName')
+
+    # Removing a foreign pub use changes the crate row.
+    compare('a removed foreign pub use',
+            doc_of([10, 93], [(10, fn('f', 10)),
+                              (93, _use('other::Foreign', 'Foreign', 404, 93, 103))]),
+            doc_of([10], [(10, fn('f', 10))]),
+            same=False, path='fixture_crate')
+
+    # Moving a local type between private modules leaves a signature equal.
+    def moved_type_doc(module_name):
+        out = {'resolved_path': {'id': 70, 'path': f'{module_name}::Thing', 'args': None}}
+        paths = {'70': {'crate_id': 0, 'path': ['fixture_crate', module_name, 'Thing'],
+                        'kind': 'struct'}}
+        return doc_of([10], [(10, fn('f', 10, output=out))], paths=paths)
+    compare('a local type moved between private modules',
+            moved_type_doc('private_a'), moved_type_doc('private_b'),
+            same=True, path='fixture_crate::f')
+
+    # Object-shaped LintCheck, Inline and doc(alias) attributes leave it equal.
+    base_fn = doc_of([10], [(10, fn('f', 10))])
+    for label, other in (
+            ('LintCheck', '#[attr = LintCheck([LintCheck {lint_name_normalized: LintName '
+                          '{ tool: None, name: "dead_code" },\\nkind: Allow}])]'),
+            ('Inline', '#[attr = Inline(Hint)]'),
+            ('doc(alias)', '#[doc(alias = "thing")]')):
+        compare(f'an object-shaped {label} attribute', base_fn,
+                doc_of([10], [(10, fn('f', 10, attrs=[{'other': other}]))]),
+                same=True, path='fixture_crate::f')
+
+    # A module and a function of one name share one row, and changing the function changes it.
+    shared_left = doc_of([5, 6], [(5, _module('thing', [], line=2)),
+                                  (6, fn('thing', 6, output='u8', line=4))])
+    shared_right = doc_of([5, 6], [(5, _module('thing', [], line=2)),
+                                   (6, fn('thing', 6, output='u16', line=4))])
+    shared_rows = [row for row in fp_rows(shared_left) if row['path'] == 'fixture_crate::thing']
+    if len(shared_rows) != 1:
+        ok = False
+        print(f'{LABEL}: selftest fingerprint a shared module and function name: '
+              f'{len(shared_rows)} rows')
+    compare('a shared module and function name', shared_left, shared_right,
+            same=False, path='fixture_crate::thing')
+
+    # Two spellings of one trait in a bound give equal fingerprints.
+    def trait_bound_doc(spelling):
+        bound = {'bound_predicate': {
+            'generic_params': [],
+            'bounds': [{'trait_bound': {'trait': {'id': 70, 'path': spelling},
+                                        'generic_params': [], 'modifier': 'none'}}],
+            'type': {'generic': 'T'}}}
+        generics = {'params': [{'name': 'T', 'kind': {'type': {}}}],
+                    'where_predicates': [bound]}
+        paths = {'70': {'crate_id': 0, 'path': ['fixture_crate', 'a', 'Trait'], 'kind': 'trait'}}
+        return doc_of([10], [(10, fn('f', 10, generics=generics))], paths=paths)
+    compare('two spellings of one trait bound',
+            trait_bound_doc('a::Trait'), trait_bound_doc('Trait'),
+            same=True, path='fixture_crate::f')
+
+    # Splitting an inherent impl block leaves the type's fingerprint equal.
+    one_impl = doc_of([10], [(10, struct('S', 10, impls=[20])),
+                             (20, impl(20, trait=None, items=[30, 31])),
+                             (30, method('m', 30, line=5)),
+                             (31, method('n', 31, line=6))])
+    two_impls = doc_of([10], [(10, struct('S', 10, impls=[20, 21])),
+                              (20, impl(20, trait=None, items=[30])),
+                              (30, method('m', 30, line=5)),
+                              (21, impl(21, trait=None, items=[31])),
+                              (31, method('n', 31, line=6))])
+    compare('splitting an inherent impl block', one_impl, two_impls,
+            same=True, path='fixture_crate::S')
+
+    # Renaming a parameter and respelling an impl Trait argument leave it equal.
+    def param_doc(name):
+        return doc_of([10], [(10, fn('f', 10, inputs=[[name, {'primitive': 'u8'}]]))])
+    compare('a renamed parameter', param_doc('a'), param_doc('b'),
+            same=True, path='fixture_crate::f')
+
+    def impl_trait_doc(param_name, spelling):
+        impl_type = {'impl_trait': [{'trait_bound': {
+            'trait': {'id': 70, 'path': spelling}, 'generic_params': [], 'modifier': 'none'}}]}
+        generics = {'params': [{'name': param_name, 'kind': {'type': {'bounds': []}}}],
+                    'where_predicates': []}
+        paths = {'70': {'crate_id': 0, 'path': ['fixture_crate', 'a', 'Trait'], 'kind': 'trait'}}
+        return doc_of([10], [(10, fn('f', 10, generics=generics,
+                                     inputs=[['arg', impl_type]]))], paths=paths)
+    compare('respelling the trait of an impl Trait argument',
+            impl_trait_doc('impl TraitA', 'a::Trait'),
+            impl_trait_doc('impl TraitB', 'Trait'),
+            same=True, path='fixture_crate::f')
+
+    # Moving and renaming the private target of a renamed re-export leaves it equal.
+    def target_doc(name, source, file, line):
+        target = struct(name, 80, line=line)
+        target['span'] = {'filename': file, 'begin': [line, 1]}
+        return doc_of([90], [(80, target), (90, _use(source, 'BetterName', 80, 90, 100))])
+    compare('a moved and renamed private target',
+            target_doc('Renamed', 'inner::Renamed', 'src/inner.rs', 5),
+            target_doc('Other', 'other::Other', 'src/other.rs', 9),
+            same=True, path='fixture_crate::BetterName')
+
+    # pub use crate as prelude gets a fingerprint and does not recurse without end.
+    prelude_doc = doc_of([90], [(90, _use('crate', 'prelude', 0, 90, 100))])
+    if not fp_by_path(prelude_doc).get('fixture_crate::prelude'):
+        ok = False
+        print(f'{LABEL}: selftest fingerprint pub use crate as prelude: no fingerprint')
+
+    # Every row of the existing fixture carries a non-empty fingerprint.
+    for row in census_rows(document, crate):
+        if not row.get('fingerprint'):
+            ok = False
+            print(f'{LABEL}: selftest fingerprint missing on {row.get("path")}')
 
     if require_live:
         ok = live() and ok
