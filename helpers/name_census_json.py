@@ -58,9 +58,10 @@ from pathlib import Path
 
 LABEL = 'name-census'   # provisional: the prefix of every line this module prints
 
-# The rustdoc format this reader was written against (nightly 2026-12-05). An unknown version is a
-# stop, not an empty census: the walk below would silently drop every item it does not recognize.
-FORMAT_VERSION = 61
+# The rustdoc format this reader was written against (nightly 2026-12-30, rustc
+# 1.103.0-nightly 86e1353db 2026-12-29). An unknown version is a stop, not an empty census: the
+# walk below would silently drop every item it does not recognize.
+FORMAT_VERSION = 62
 
 # What an item's `inner` holds, by the key the artifact uses.
 _DATA = ('struct', 'union', 'enum')
@@ -467,15 +468,18 @@ def _fixture():
                     line=13)
     inner = _module('inner', [80, 81], visibility='default')
     glob_module = _module('glob_module', [82], visibility='default')
-    static = _item('PUBLIC_STATIC', 'static', {'type': {}, 'mutable': False, 'expr': '0'},
-                   number=95, line=60)
+    static = _item('PUBLIC_STATIC', 'static',
+                   {'type': {}, 'is_mutable': False, 'expr': None, 'is_unsafe': False,
+                    'extern_abi': None}, number=95, line=60)
     alias = _item('PublicAlias', 'type_alias', {'type': {}, 'generics': {}}, number=96, line=64)
     union = _item('PublicUnion', 'union',
                   {'fields': [99], 'has_stripped_fields': False, 'impls': []}, number=97, line=68)
     union_field = _field('first', 99, 'public', line=69)
     constant = _item('PUBLIC_CONSTANT', 'constant', {'type': {}, 'const': {}}, number=98, line=72)
+    foreign_type = _item('ForeignType', 'extern_type',
+                         {'extern_abi': {'C': {'unwind': False}}}, number=100, line=76)
     top = _module('fixture_crate',
-                  [2, 3, 30, 20, 40, 50, 70, 90, 91, 92, 93, 94, 95, 96, 97, 98])
+                  [2, 3, 30, 20, 40, 50, 70, 90, 91, 92, 93, 94, 95, 96, 97, 98, 100])
     return _json([(0, top), (2, private_module), (10, private_child), (3, crate_visible),
                   (30, hidden_item), (20, private_struct), (21, private_field),
                   (22, private_impl), (23, private_method), (40, public_struct),
@@ -484,7 +488,7 @@ def _fixture():
                   (61, trait_impl_method), (70, enum), (71, variant), (72, variant_field),
                   (80, renamed), (81, kept), (82, globbed), (83, inner),
                   (84, glob_module), (95, static), (96, alias), (97, union), (98, constant),
-                  (99, union_field),
+                  (99, union_field), (100, foreign_type),
                   (90, _use('inner::Renamed', 'BetterName', 80, 90, 100)),
                   (91, _use('inner::Kept', 'Kept', 81, 91, 101)),
                   (92, _use('glob_module::*', None, 84, 92, 102, glob=True)),
@@ -550,6 +554,7 @@ def selftest(require_live=False):
                                           'fixture_crate::PublicUnion',
                                           'fixture_crate::PublicUnion::first',
                                           'fixture_crate::PUBLIC_CONSTANT',
+                                          'fixture_crate::ForeignType',
                                           'fixture_crate::builtins'])
 
     # A plain re-export takes the definition's span; a renamed one takes the `use` line.

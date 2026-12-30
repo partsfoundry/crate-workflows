@@ -135,6 +135,51 @@ for job, variables in expected.items():
 PY
 echo "ok"
 
+echo "==> arm.yml passes own organizations, withhold and environment to its judge and acts"
+"$py" - <<'PY' || fail "arm.yml: own organizations, withhold or environment is wired wrong"
+import yaml
+
+path = '.github/workflows/arm.yml'
+workflow = yaml.safe_load(open(path))
+call = workflow[True]['workflow_call']
+inputs = call['inputs']
+assert inputs['withhold'].get('type') == 'boolean', f'{path} withhold type is not boolean'
+assert inputs['withhold'].get('default') is False, f'{path} withhold default is not false'
+assert inputs['environment'].get('type') == 'string', f'{path} environment type is not string'
+assert inputs['environment'].get('default') == '', f'{path} environment default is not empty'
+for name in ('AUTOMATION_APP_ID', 'AUTOMATION_APP_KEY'):
+    secret = call['secrets'].get(name)
+    assert isinstance(secret, dict), f'{path} does not declare secret {name}'
+    assert secret.get('required') is False, f'{path} secret {name} is not required: false'
+jobs = workflow['jobs']
+judge_steps = {step.get('id'): step for step in jobs['judge']['steps'] if step.get('id')}
+classify_env = judge_steps['classify'].get('env') or {}
+assert classify_env.get('CRATE_WORKFLOWS_OWN_ORGANIZATIONS') == '${{ vars.CRATE_WORKFLOWS_OWN_ORGANIZATIONS }}', \
+    f'{path} judge classify does not pass CRATE_WORKFLOWS_OWN_ORGANIZATIONS'
+decide = judge_steps['decide']
+decide_env = decide.get('env') or {}
+assert decide_env.get('WITHHOLD') == '${{ inputs.withhold }}', f'{path} judge decide does not set WITHHOLD'
+assert '--withhold "$WITHHOLD"' in decide.get('run', ''), f'{path} judge decide does not pass --withhold'
+app_id = "${{ inputs.environment == '' && secrets.SMELTER_APP_ID || secrets.AUTOMATION_APP_ID }}"
+app_key = "${{ inputs.environment == '' && secrets.SMELTER_PRIVATE_KEY || secrets.AUTOMATION_APP_KEY }}"
+for name in ('act', 'disarm-after-failure'):
+    job = jobs[name]
+    assert job.get('environment') == '${{ inputs.environment }}', \
+        f'{path} job {name} does not set environment'
+    credentials = [s for s in job['steps'] if s.get('name') == 'the app credentials exist']
+    assert len(credentials) == 1, f'{path} job {name} does not have one credentials step'
+    env = credentials[0].get('env') or {}
+    assert env.get('APP_ID') == app_id, f'{path} job {name} credentials step APP_ID is wrong'
+    assert env.get('APP_KEY') == app_key, f'{path} job {name} credentials step APP_KEY is wrong'
+    tokens = [s for s in job['steps']
+              if s.get('uses', '').startswith('actions/create-github-app-token@')]
+    assert len(tokens) == 1, f'{path} job {name} does not have one token step'
+    token_with = tokens[0].get('with') or {}
+    assert token_with.get('app-id') == app_id, f'{path} job {name} token app-id is wrong'
+    assert token_with.get('private-key') == app_key, f'{path} job {name} token private-key is wrong'
+PY
+echo "ok"
+
 echo "==> the labeler's write grant and the pull request's code are in separate jobs"
 "$py" - <<'PY' || fail "label.yml or label-comment.sh: the labeler's write grant is not kept apart from the pull request"
 import os
