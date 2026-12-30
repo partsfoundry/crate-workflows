@@ -188,6 +188,9 @@ jobs:
     if: ${{ !cancelled() && (needs.sync.result == 'success' || needs.sync.result == 'skipped') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      CRATE_WORKFLOWS_APP_SLUG: ${{ vars.CRATE_WORKFLOWS_APP_SLUG }}
+      CRATE_WORKFLOWS_CRATES_IO_OWNERS: ${{ vars.CRATE_WORKFLOWS_CRATES_IO_OWNERS }}
     outputs:
       number: ${{ steps.target.outputs.number }}
       verdict: ${{ steps.classify.outputs.verdict }}
@@ -479,6 +482,8 @@ jobs:
     runs-on: ubuntu-latest
     environment: ${{ inputs.environment }}
     timeout-minutes: 10
+    env:
+      CRATE_WORKFLOWS_APP_SLUG: ${{ vars.CRATE_WORKFLOWS_APP_SLUG }}
     # contents: read is the checkout that carries helpers/bot_pull_request.py and the settings, read
     # at this workflow's own commit; nothing here reads the pull request's code.
     permissions:

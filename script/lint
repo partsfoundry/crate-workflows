@@ -201,6 +201,53 @@ PY
 fi
 echo "ok"
 
+echo "==> the remaining workflows pass the organization variables to the helper steps"
+if ! "$py" -c 'import yaml' 2>/dev/null; then
+	echo "skipped: $py has no PyYAML, so the remaining workflows' organization variables are not checked"
+else
+	"$py" - <<'PY' || fail "the remaining workflows do not pass the organization variables to the helper steps"
+import yaml
+
+part_c = ('.github/workflows/arm.yml', '.github/workflows/release-weekly.yml',
+          '.github/workflows/recut.yml', '.github/workflows/selftest.yml',
+          '.github/workflows/canary-adopt.yml', '.github/workflows/kani-bump.yml')
+for path in part_c:
+    text = open(path).read()
+    assert 'CRATE_WORKFLOWS_OWN_REPOSITORIES' not in text, \
+        f'{path} names CRATE_WORKFLOWS_OWN_REPOSITORIES'
+
+arm_path = '.github/workflows/arm.yml'
+arm_text = open(arm_path).read()
+for name in ('HEAD_IS_FORK', 'HEAD_FROM_FORK'):
+    assert name not in arm_text, f'{arm_path} names {name}'
+arm_jobs = yaml.safe_load(arm_text)['jobs']
+for job, variables in (
+        ('judge', ('CRATE_WORKFLOWS_APP_SLUG', 'CRATE_WORKFLOWS_CRATES_IO_OWNERS')),
+        ('disarm-after-failure', ('CRATE_WORKFLOWS_APP_SLUG',))):
+    env = arm_jobs[job].get('env') or {}
+    for name in variables:
+        value = '${{ vars.' + name + ' }}'
+        assert env.get(name) == value, f'{arm_path} job {job} does not set {name} to {value}'
+
+for path in ('.github/workflows/release-weekly.yml', '.github/workflows/recut.yml',
+             '.github/workflows/selftest.yml'):
+    jobs = yaml.safe_load(open(path))['jobs']
+    for job, body in jobs.items():
+        for step in body.get('steps', []):
+            run = step.get('run', '')
+            if 'changelog-pull-request.sh' not in run and 'recut_pull_requests.py' not in run:
+                continue
+            env = step.get('env') or {}
+            assert env.get('CRATE_WORKFLOWS_APP_SLUG') == '${{ vars.CRATE_WORKFLOWS_APP_SLUG }}', \
+                f'{path} job {job} step {step.get("name", "")!r} does not pass CRATE_WORKFLOWS_APP_SLUG'
+
+for path in ('.github/workflows/canary-adopt.yml', '.github/workflows/kani-bump.yml'):
+    assert 'nife-smelter[bot]' not in open(path).read(), \
+        f'{path} still names nife-smelter[bot]'
+PY
+fi
+echo "ok"
+
 echo "==> the labeler's write grant and the pull request's code are in separate jobs"
 "$py" - <<'PY' || fail "label.yml or label-comment.sh: the labeler's write grant is not kept apart from the pull request"
 import os
