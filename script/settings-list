@@ -19,13 +19,15 @@ the last completed push, schedule or workflow_dispatch run of its workflow on th
 A repository with no differences is clean and appears in neither list.
 
 The output starts with the marker `<!-- settings-list: <template> -->` and is meant for the
-consumer's tools to put on one open issue, rewritten and never repeated. `--from FILE` reads one
+consumer's tools to put on one open issue, rewritten and never repeated. The command prints one
+progress line per repository on standard error before comparing it. `--from FILE` reads one
 `owner/name` per line, skipping blank lines and lines whose first non-space character is `#`.
-`--members OWNER/NAME=CRATE[,CRATE...]` may repeat and passes the packages as given. With
-`--output FILE`, the approved-list JSON is written with two-space indent and a trailing newline,
-and the text prints `Approved list: sha256 <digest>` of those bytes; without it, the text says the
-list was not written. The JSON holds `version`, `generated_at`, `template`, `repositories` (only
-the repositories with differences) and `apart` (the repositories that must not be applied yet).
+`--members OWNER/NAME=CRATE[,CRATE...]` may repeat, must name a named repository, and passes the
+packages as given. With `--output FILE`, the approved-list JSON is written with two-space indent
+and a trailing newline, and the text prints `Approved list: sha256 <digest>` of those bytes;
+without it, the text says the list was not written. The JSON holds `version`, `generated_at`,
+`template`, `repositories` (only the repositories with differences) and `apart` (the repositories
+that must not be applied yet).
 
 Every new name here is provisional until calef's naming pass: `script/settings-list`,
 `helpers/settings_list.py`, the `--from`, `--members` and `--output` options, the JSON keys and

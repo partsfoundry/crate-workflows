@@ -310,6 +310,10 @@ def unrepairable(difference):
     """A reason sentence when applying the release's settings does not repair `difference`."""
     if re.match(r'^rulesets unreadable: environment .*\(HTTP 404\)$', difference):
         return None
+    if difference.startswith('metadata.description: '):
+        if difference.startswith('metadata.description: file says '):
+            return None
+        return f'applying does not repair: {difference}'
     if re.match(r'^label .*: not in the palette$', difference):
         return f'applying does not repair: {difference}'
     if re.match(r'^environment .*: the profile says this repository has none; remove it$',
@@ -323,9 +327,6 @@ def unrepairable(difference):
         return f'applying does not repair: {difference}'
     if (difference.startswith("required check '") and
             ': no job in the most recent run of workflow ' in difference):
-        return f'applying does not repair: {difference}'
-    if (difference.startswith('metadata.description: ') and
-            'repository has ' not in difference):
         return f'applying does not repair: {difference}'
     return None
 
@@ -427,7 +428,7 @@ def check_repository(repo, gh, template, cache, members_override=None,
             globs = [name for name in names if any(mark in name for mark in '*?[')]
             result['reasons'] = [
                 f'{repo}: workspace member {", ".join(globs)} is a glob; pass the packages with '
-                f'--members {repo}=<packages>']
+                f'--members {repo}=PACKAGE[,PACKAGE...]']
             return result
         members = names if len(names) >= 2 else []
     result['members'] = members
@@ -549,7 +550,7 @@ def render_text(document, digest=None):
     apart = document.get('apart') or []
     lines = [f'<!-- settings-list: {document.get("template")} -->']
     if repositories:
-        lines.append(f'Settings to approve ({len(repositories)}):')
+        lines += ['', f'Settings to approve ({len(repositories)}):', '']
         for entry in repositories:
             tag = entry.get('tag') or 'no release'
             sha = (entry.get('sha') or '')[:12]
@@ -557,7 +558,7 @@ def render_text(document, digest=None):
             for difference in entry.get('differences') or []:
                 lines.append(f'  - {difference}')
     if apart:
-        lines.append(f'Apart, do not apply yet ({len(apart)}):')
+        lines += ['', f'Apart, do not apply yet ({len(apart)}):', '']
         for entry in apart:
             tag = entry.get('tag') or 'no release'
             sha = (entry.get('sha') or '')[:12]
@@ -567,14 +568,14 @@ def render_text(document, digest=None):
                 lines.append(f'  - {difference}')
     if repositories:
         lines.append(
-            'Question for calef: approve applying these settings? The approved list records each '
-            "repository's pinned release and its differences; the apply command refuses a "
+            '\nQuestion for calef: approve applying these settings? The approved list records '
+            "each repository's pinned release and its differences; the apply command refuses a "
             'repository that has changed since.')
         if digest is not None:
-            lines.append(f'Approved list: sha256 {digest}')
+            lines.append(f'\nApproved list: sha256 {digest}')
         else:
             lines.append(
-                'Approved list: not written; pass --output FILE to write the list the apply '
+                '\nApproved list: not written; pass --output FILE to write the list the apply '
                 'command takes')
     if not repositories and not apart:
         total = getattr(document, 'total', len(repositories) + len(apart))
@@ -660,6 +661,11 @@ def main(argv, gh=None, fetch_release=fetch_release):
     if not repos:
         print(usage(), file=sys.stderr)
         return 2
+    for name in members_map:
+        if name not in seen:
+            print(f'settings-list: --members names {name}, which is not among the named '
+                  f'repositories', file=sys.stderr)
+            return 2
     try:
         template = organization.load()['repository']
     except organization.OrganizationError as e:
@@ -671,6 +677,7 @@ def main(argv, gh=None, fetch_release=fetch_release):
         cache = {ROOT_KEY: Path(tmp)}
         results = []
         for repo in repos:
+            print(f'settings-list: checking {repo}', file=sys.stderr)
             results.append(check_repository(
                 repo, github, template, cache,
                 members_override=members_map.get(repo), fetch_release=fetch_release))
@@ -876,6 +883,9 @@ def selftest():
                 'o/b', ["metadata.description: file says 'a', repository has 'b'"])},
             'o/head-mismatch': {'rc': 1, 'stdout': header(
                 'o/head-mismatch', ["metadata.description: file says 'a', repository has 'b'"])},
+            'o/mismatch': {'rc': 1, 'stdout': (
+                'check-settings: 2 difference(s) between the template and o/mismatch:\n'
+                "  - metadata.description: file says 'a', repository has 'b'\n")},
         })
         make_release('v41', settings_v41, {
             'o/old': {'rc': 1, 'stdout': header(
@@ -1119,7 +1129,7 @@ def selftest():
         result = check_repository('o/glob', gh, template,
                                   cache1, fetch_release=fake_fetch)
         check(result['state'] == 'apart' and any(
-            'crates/*' in r and '--members' in r and 'o/glob=' in r
+            'crates/*' in r and '--members o/glob=PACKAGE[,PACKAGE...]' in r and '<' not in r
             for r in result['reasons']),
             'a glob member gives apart asking for --members', repr(result))
         result = check_repository('o/override', gh, template,
@@ -1219,6 +1229,83 @@ def selftest():
         check('Approved list: not written; pass --output FILE to write the list the apply '
               'command takes' in render_text(document),
               'render_text prints the no-output line when digest is None')
+
+        # Case 13: Markdown separation and the glob placeholder.
+        spaced_digest = 'f' * 64
+        spaced = render_text(document, spaced_digest).splitlines()
+        for heading in ('Settings to approve (1):', 'Apart, do not apply yet (1):'):
+            idx = spaced.index(heading)
+            check(idx > 0 and spaced[idx - 1] == '',
+                  f'an empty line stands before the heading {heading!r}', repr(spaced))
+            check(idx + 1 < len(spaced) and spaced[idx + 1] == '',
+                  f'an empty line stands after the heading {heading!r}', repr(spaced))
+        question_index = next(
+            i for i, line in enumerate(spaced) if line.startswith('Question for calef:'))
+        check(question_index > 0 and spaced[question_index - 1] == '',
+              'an empty line stands before the question', repr(spaced))
+        approved_index = next(
+            i for i, line in enumerate(spaced) if line.startswith('Approved list: sha256 '))
+        check(approved_index > 0 and spaced[approved_index - 1] == '',
+              'an empty line stands before the digest line', repr(spaced))
+
+        # Case 14: the report count, competing pins and a later page of jobs.
+        gh = FakeGitHub(
+            workflow_files=workflow_map({'o/mismatch': pin38}),
+            tags={template: {'v38': sha38}},
+        )
+        result = check_repository('o/mismatch', gh, template, cache1, fetch_release=fake_fetch)
+        check(result['state'] == 'apart' and any(
+            'reported 2' in r and '1 were read' in r for r in result['reasons']),
+            'a header that says 2 with one difference below it gives apart', repr(result))
+        gh = FakeGitHub(
+            workflow_files={
+                'o/twopins': [('weekly.yml', weekly_text(pin38)),
+                              ('other.yml', weekly_text(pin41))],
+            },
+            tags={template: {'v38': sha38, 'v41': sha41}},
+        )
+        result = check_repository('o/twopins', gh, template, cache1, fetch_release=fake_fetch)
+        check(result['state'] == 'apart' and sha38 in result['reasons'][0] and
+              sha41 in result['reasons'][0],
+              'two weekly.yml calls with different SHAs give apart', repr(result))
+
+        def page_run(command, **kwargs):
+            path = command[-1]
+            if path == 'repos/o/page/actions/workflows?per_page=100':
+                return type('R', (), {'returncode': 0, 'stderr': '', 'stdout': json.dumps(
+                    {'workflows': [{'id': 1, 'name': 'check',
+                                    'path': '.github/workflows/check.yml'}]})})()
+            if path == ('repos/o/page/actions/workflows/1/runs?branch=main&status=completed'
+                        '&per_page=100'):
+                return type('R', (), {'returncode': 0, 'stderr': '', 'stdout': json.dumps(
+                    {'workflow_runs': [{'id': 44, 'event': 'push',
+                                        'head_repository': {'full_name': 'o/page'}}]})})()
+            if path == 'repos/o/page/actions/runs/44/jobs?per_page=100&page=1':
+                return type('R', (), {'returncode': 0, 'stderr': '', 'stdout': json.dumps(
+                    {'total_count': 101, 'jobs': [
+                        {'name': f'other {i}', 'conclusion': 'success'}
+                        for i in range(100)]})})()
+            if path == 'repos/o/page/actions/runs/44/jobs?per_page=100&page=2':
+                return type('R', (), {'returncode': 0, 'stderr': '', 'stdout': json.dumps(
+                    {'total_count': 101, 'jobs': [
+                        {'name': 'check / fmt', 'conclusion': 'success'}]})})()
+            return type('R', (), {'returncode': 1, 'stdout': '',
+                                  'stderr': f'gh: unexpected {path}'})()
+
+        jobs, reason = GitHub(run=page_run).last_run_jobs('o/page', 'main', 'check')
+        check(jobs is not None and reason is None and
+              any(job['name'] == 'check / fmt' for job in jobs),
+              'a run with more than 100 jobs whose wanted job is on page 2 finds it',
+              repr((jobs, reason)))
+
+        # Case 15: descriptions are decided first.
+        check(unrepairable(
+            "metadata.description: file says 'Recovers unreadable sectors', repository has 'Old'")
+            is None, 'a description that holds an unreadable word stays repairable')
+        check(unrepairable(
+            "metadata.description: description of r names nife; ...: 'This nife repository has "
+            "drivers'") is not None,
+            'a refused description that holds repository has is not repairable')
 
         # Case 11: the real GitHub with a fake run skips fork and pull request runs.
         def fake_run(command, **kwargs):
@@ -1325,6 +1412,36 @@ def selftest():
         check(guard_run.returncode == 1 and 'requires_linux:' in guard_run.stderr,
               'script/settings-list --selftest exits 1 with requires_linux on a non-Linux host',
               f'code {guard_run.returncode}, stderr {guard_run.stderr!r}')
+
+        # Case 16: an unused --members exits 2 before any GitHub read, and progress is printed.
+        reads = []
+
+        class NoRead:
+            def __getattr__(self, name):
+                reads.append(name)
+                raise ApiError('no GitHub read expected')
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = main(['settings-list', 'o/a', '--members', 'o/misspelled=pkg'],
+                        gh=NoRead(), fetch_release=fake_fetch)
+        check(code == 2 and 'o/misspelled' in stderr.getvalue() and not reads,
+              'a --members name that is not a named repository exits 2 with no GitHub read',
+              f'code {code}, reads {reads!r}, stderr {stderr.getvalue()!r}')
+        gh = FakeGitHub(
+            workflow_files=workflow_map({'o/a': pin38, 'o/b': pin38}),
+            tags={template: {'v38': sha38}},
+        )
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = main(['settings-list', 'o/a', 'o/b'], gh=gh, fetch_release=fake_fetch)
+        progress = [line for line in stderr.getvalue().splitlines()
+                    if line.startswith('settings-list: checking ')]
+        check(code == 0 and len(progress) == 2 and
+              any('o/a' in line for line in progress) and
+              any('o/b' in line for line in progress),
+              'each named repository gets a line on standard error',
+              f'code {code}, stderr {stderr.getvalue()!r}')
 
     print('settings_list selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
