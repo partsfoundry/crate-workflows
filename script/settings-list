@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""List each repository's settings differences at the release it pins.
+
+    script/settings-list <owner/name>... [--from FILE] [--members OWNER/NAME=CRATE[,CRATE...]]...
+                             [--output FILE]
+    script/settings-list --selftest
+
+The command reads each named repository's default branch, finds the `weekly.yml` call that pins
+`<template>/.github/workflows/weekly.yml@<40-hex sha>`, checks out that release of the template
+and runs that release's own `script/check-settings` for the repository. The template is always
+`template.repository` from this checkout's `settings/repository-settings.json` through
+`helpers/organization.py`. The command only reads and compares: it changes nothing on GitHub.
+
+A repository is put apart, and is not offered for approval, when applying the release's settings
+does not repair a difference, when a new or wrongly configured required check is not reported by
+the last completed push, schedule or workflow_dispatch run of its workflow on the default branch
+(or reported as anything but success or skipped), when the workspace has a glob member and
+`--members` does not name its packages, when a pin matches no release tag, or when a read fails.
+A repository with no differences is clean and appears in neither list.
+
+The output starts with the marker `<!-- settings-list: <template> -->` and is meant for the
+consumer's tools to put on one open issue, rewritten and never repeated. `--from FILE` reads one
+`owner/name` per line, skipping blank lines and lines whose first non-space character is `#`.
+`--members OWNER/NAME=CRATE[,CRATE...]` may repeat and passes the packages as given. With
+`--output FILE`, the approved-list JSON is written with two-space indent and a trailing newline,
+and the text prints `Approved list: sha256 <digest>` of those bytes; without it, the text says the
+list was not written. The JSON holds `version`, `generated_at`, `template`, `repositories` (only
+the repositories with differences) and `apart` (the repositories that must not be applied yet).
+
+Every new name here is provisional until calef's naming pass: `script/settings-list`,
+`helpers/settings_list.py`, the `--from`, `--members` and `--output` options, the JSON keys and
+the marker `<!-- settings-list: <template> -->`. The apply command and the release-notes section
+are later parts, partsfoundry/crate-workflows#652 and partsfoundry/crate-workflows#653.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+# The tooling expects a Linux host, and this script runs the helpers. helpers/requires_linux.sh
+# refuses any other and names the container to run instead (the Dockerfile at the repository root).
+guard = subprocess.run(['sh', str(Path(__file__).resolve().parent.parent / 'helpers' /
+                                  'requires_linux.sh')])
+if guard.returncode != 0:
+    raise SystemExit(guard.returncode)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
+import settings_list  # noqa: E402
+
+if __name__ == '__main__':
+    sys.exit(settings_list.main(sys.argv))
