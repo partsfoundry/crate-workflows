@@ -75,7 +75,7 @@ request and change nothing, as the selftest does. `withhold` (provisional name, 
 a caller passes `withhold: true` and the verdict is `arm`, `decide` withholds arming. It returns
 `disarm` when the pull request is armed or queued and `none` otherwise, adds no label and no
 comment, and leaves the verdict `arm`. `environment` (provisional name, default empty): when given,
-the `act` and `disarm-after-failure` jobs use that environment and read `AUTOMATION_APP_ID` and
+the `sync`, `act` and `disarm-after-failure` jobs use that environment and read `AUTOMATION_APP_ID` and
 `AUTOMATION_APP_KEY` secrets from it. A caller that passes `environment` also passes these two
 `workflow_call` secrets by name from that environment, never `secrets: inherit` and never
 `SMELTER_PRIVATE_KEY`. The caller sets the concurrency group, so that two pushes are judged one at a

@@ -77,6 +77,7 @@ jobs:
   sync:
     name: bring the shared copies to the bumped release
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -98,19 +99,31 @@ jobs:
       - name: the app credentials exist
         run: |
           missing=""
-          [ -n "$APP_ID" ] || missing="$missing SMELTER_APP_ID"
-          [ -n "$APP_KEY" ] || missing="$missing SMELTER_PRIVATE_KEY"
+          if [ -n "$ENVIRONMENT" ]; then
+            [ -n "$APP_ID" ] || missing="$missing AUTOMATION_APP_ID"
+            [ -n "$APP_KEY" ] || missing="$missing AUTOMATION_APP_KEY"
+          else
+            [ -n "$APP_ID" ] || missing="$missing SMELTER_APP_ID"
+            [ -n "$APP_KEY" ] || missing="$missing SMELTER_PRIVATE_KEY"
+          fi
           if [ -n "$missing" ]; then
             echo "missing secret(s):$missing"
-            echo "SMELTER_APP_ID and SMELTER_PRIVATE_KEY are organization secrets (the release app's"
-            echo "ID and private key), visible to this repository, and the caller passes them by name."
-            echo "They took these names in partsfoundry/crate-workflows#174; a repository-level secret"
-            echo "of either name shadows the organization one silently."
+            if [ -n "$ENVIRONMENT" ]; then
+              echo "AUTOMATION_APP_ID and AUTOMATION_APP_KEY are the environment secrets in"
+              echo "environment $ENVIRONMENT (the release app's ID and private key), and the caller"
+              echo "passes them by name from that environment."
+            else
+              echo "SMELTER_APP_ID and SMELTER_PRIVATE_KEY are organization secrets (the release app's"
+              echo "ID and private key), visible to this repository, and the caller passes them by name."
+              echo "They took these names in partsfoundry/crate-workflows#174; a repository-level secret"
+              echo "of either name shadows the organization one silently."
+            fi
             exit 1
           fi
         env:
-          APP_ID: ${{ secrets.SMELTER_APP_ID }}
-          APP_KEY: ${{ secrets.SMELTER_PRIVATE_KEY }}
+          APP_ID: ${{ inputs.environment == '' && secrets.SMELTER_APP_ID || secrets.AUTOMATION_APP_ID }}
+          APP_KEY: ${{ inputs.environment == '' && secrets.SMELTER_PRIVATE_KEY || secrets.AUTOMATION_APP_KEY }}
+          ENVIRONMENT: ${{ inputs.environment }}
       - name: plan the bump
         id: plan
         env:
@@ -136,8 +149,8 @@ jobs:
         if: steps.plan.outputs.tag != ''
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
-          app-id: ${{ secrets.SMELTER_APP_ID }}
-          private-key: ${{ secrets.SMELTER_PRIVATE_KEY }}
+          app-id: ${{ inputs.environment == '' && secrets.SMELTER_APP_ID || secrets.AUTOMATION_APP_ID }}
+          private-key: ${{ inputs.environment == '' && secrets.SMELTER_PRIVATE_KEY || secrets.AUTOMATION_APP_KEY }}
           permission-contents: write
           permission-workflows: write
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

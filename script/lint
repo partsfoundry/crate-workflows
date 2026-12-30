@@ -162,7 +162,7 @@ assert decide_env.get('WITHHOLD') == '${{ inputs.withhold }}', f'{path} judge de
 assert '--withhold "$WITHHOLD"' in decide.get('run', ''), f'{path} judge decide does not pass --withhold'
 app_id = "${{ inputs.environment == '' && secrets.SMELTER_APP_ID || secrets.AUTOMATION_APP_ID }}"
 app_key = "${{ inputs.environment == '' && secrets.SMELTER_PRIVATE_KEY || secrets.AUTOMATION_APP_KEY }}"
-for name in ('act', 'disarm-after-failure'):
+for name in ('sync', 'act', 'disarm-after-failure'):
     job = jobs[name]
     assert job.get('environment') == '${{ inputs.environment }}', \
         f'{path} job {name} does not set environment'
