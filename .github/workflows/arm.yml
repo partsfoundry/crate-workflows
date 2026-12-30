@@ -12,10 +12,11 @@
 # reads that run.
 #
 # A caller may pass `withhold: true` to withhold arming without a dependency review. `classify`
-# reads the caller organization's `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` organization variable. A
-# caller may pass `environment` and the two environment secrets AUTOMATION_APP_ID and
-# AUTOMATION_APP_KEY by name, to have the acting jobs read them from that environment instead of
-# passing SMELTER_APP_ID and SMELTER_PRIVATE_KEY.
+# reads the caller organization's `CRATE_WORKFLOWS_APP_SLUG`,
+# `CRATE_WORKFLOWS_CRATES_IO_OWNERS` and `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` organization
+# variables (`docs/organization-variables.md`). A caller may pass `environment` and the two
+# environment secrets AUTOMATION_APP_ID and AUTOMATION_APP_KEY by name, to have the acting jobs
+# read them from that environment instead of passing SMELTER_APP_ID and SMELTER_PRIVATE_KEY.
 #
 # Provisional name, for calef's naming pass, like the rest of this repository.
 

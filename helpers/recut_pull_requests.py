@@ -9,7 +9,7 @@ both hold:
 
 - our app armed it: the pull request's `auto_merge.enabled_by.login` is the repository owner's
   `{app_slug}[bot]` from `CRATE_WORKFLOWS_APP_SLUG` (`docs/organization-variables.md`, with the
-  legacy settings fallback for a legacy organization); settings `owners` is no longer read;
+  legacy settings fallback for a legacy organization).
 - it is behind its base: `GET /repos/<owner>/<repo>/compare/<base>...<head sha>` answers
   `behind_by > 0`.
 

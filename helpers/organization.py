@@ -11,9 +11,8 @@ pairs of our repositories that live in another organization. The module reads no
 time, so a helper that imports it can still fail cleanly when the file is absent.
 
 A repository `owner/name` is ours for a repository owned by `judging` when `owner` is `judging`, or
-`owner/name` is `template.repository`, or it is in `repositories_elsewhere` (or in the
-`own_repositories` list when `owns` is given one). The comparison is exact on both halves after
-lowercasing: a look-alike or a pattern is never ours.
+`owner/name` is `template.repository`, or it is in `repositories_elsewhere`. The comparison is exact
+on both halves after lowercasing: a look-alike or a pattern is never ours.
 
 `app_logins(settings)` is `{slug}[bot]` for the shared `app.slug` and each `owners` entry's
 `app.slug`, so the settings file names every trusted App once. `app_login(settings, owner)` is the
@@ -112,16 +111,14 @@ def load(path=SETTINGS):
     return template_from(read_settings(path), path)
 
 
-def owns(owner, name, judging, template, own_repositories=None):
+def owns(owner, name, judging, template):
     """True when repository `owner/name` is ours for a repository owned by `judging`."""
     if owner.lower() == judging.lower():
         return True
     full = f'{owner}/{name}'.lower()
     if full == template['repository'].lower():
         return True
-    if own_repositories is None:
-        own_repositories = template.get('repositories_elsewhere', [])
-    return any(full == entry.lower() for entry in own_repositories)
+    return any(full == entry.lower() for entry in template.get('repositories_elsewhere', []))
 
 
 def app_logins(settings, facts=None):
@@ -381,10 +378,6 @@ def selftest():
            app_login(settings, 'acme', {'app_slug': 'acme-smelter'}), 'acme-smelter[bot]')
     expect('facts override the app logins',
            app_logins(settings, {'app_slug': 'acme-smelter'}), {'acme-smelter[bot]'})
-    expect('own_repositories empty excludes a repository elsewhere',
-           owns('nifeos', 'moho_abi', 'partsfoundry', template, own_repositories=[]), False)
-    expect('own_repositories absent keeps repositories elsewhere',
-           owns('nifeos', 'moho_abi', 'partsfoundry', template), True)
     expect('facts_for falls back to the legacy app slug',
            facts_for('partsfoundry', settings=settings, environ={})['app_slug'],
            'partsfoundry-smelter')

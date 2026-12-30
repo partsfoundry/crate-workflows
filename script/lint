@@ -86,9 +86,10 @@ done
 echo "ok"
 
 echo "==> the trusted apps and the judging owner come from the workflow and the setting"
-# The arm workflow names no app login: it reads helpers/organization.py app-logins from the setting,
-# and the labeler passes the running repository's owner. A literal login here would silently arm
-# nothing in a repository in another organization.
+# The arm workflow names no app login: it reads helpers/organization.py app-logins, which answers
+# from the organization variable or the legacy setting, and the labeler passes the running
+# repository's owner. A literal login here would silently arm nothing in a repository in another
+# organization.
 py="$(command -v python3)"
 "$py" - <<'PY' || fail "a workflow names an app login from the setting instead of reading it"
 import json
