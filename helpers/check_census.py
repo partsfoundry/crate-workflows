@@ -2,8 +2,8 @@
 """Census a refusing check over every caller's main, and file one checklist issue for the callers it refuses.
 
     python3 helpers/check_census.py census --check CHECK [--workflow check.yml]
-        [--repo OWNER/NAME ...] [--own-issue OWNER/NAME ...] [--version V] [--work DIR]
-        [--file-issue] [--notes-file FILE] [--settings PATH]
+        [--org OWNER ...] [--repo OWNER/NAME ...] [--own-issue OWNER/NAME ...] [--version V]
+        [--work DIR] [--file-issue] [--notes-file FILE] [--settings PATH]
     python3 helpers/check_census.py --selftest
 
 A release that adds or tightens a check which can refuse a caller's code runs that check over
@@ -12,9 +12,11 @@ refuses, or a caller's own issue when its fix needs a design, a decision or more
 move, before the pull request that adds or tightens the check merges. Otherwise every caller turns
 red on its next pin bump, and no issue is assigned for the renames.
 
-**Callers.** The settings file names the served organizations: `template.organization`, the owner
-of every `kinds` key, the owner of every `owners` key, and the owner of every
-`template.repositories_elsewhere` entry. The census lists every repository of those organizations
+**Callers.** `--org OWNER` (repeatable) names the organizations the census serves. Without
+`--org` the legacy reading from `template.organization`, `kinds`, `owners` and
+`template.repositories_elsewhere` is used while those tables remain. Each
+`template.repositories_elsewhere` entry is censused whether or not `--org` names its organization.
+The census lists every repository of those organizations
 and keeps a caller when one of its `.github/workflows/*.yml` or `*.yaml` files on its default
 branch has a `uses:` line naming the template repository's workflow, check.yml by default and
 `--workflow` for another. The template repository is never a caller, and a private or archived
@@ -47,9 +49,10 @@ the same way, with the existing per-caller body and title. Each new issue has it
 field set to Medium, and its text carries no Priority level. A refused caller whose repository
 already has an open issue with this check's marker, opened by an owner, member or collaborator, is
 handled as if `--own-issue` named it. A caller whose own issue cannot be read or filed stays on
-the checklist, and the run exits 1. A full census (one with no `--repo`) that refuses no caller
-closes the checklist issue; a run narrowed with `--repo` changes or removes only the named
-callers' lines and leaves the other lines. A rerun whose lines differ rewrites the checklist
+the checklist, and the run exits 1. A full census (one with no `--repo` and no `--org`) that
+refuses no caller closes the checklist issue; a run narrowed with `--repo` or `--org` changes or
+removes only the lines of the callers it censused and leaves the others, and it never closes the
+issue for the others. A rerun whose lines differ rewrites the checklist
 issue and adds a comment; a rerun whose lines are unchanged but whose title or body differs
 refreshes it without a comment; an unchanged issue is left as it is. A caller the census cannot
 judge files or closes nothing at all.
@@ -157,9 +160,12 @@ def last_line(text):
     return lines[-1] if lines else ''
 
 
-def served(settings, template):
-    """The organizations a caller may live in: the template's own, every `kinds` and `owners`
-    entry's owner, and every `repositories_elsewhere` entry's owner."""
+def served(settings, template, orgs=()):
+    """The organizations a caller may live in: `orgs` when given, else the legacy reading from
+    the template's own organization, every `kinds` and `owners` entry's owner, and every
+    `repositories_elsewhere` entry's owner."""
+    if orgs:
+        return set(orgs)
     out = {template['organization']}
     for key in ('kinds', 'owners'):
         block = settings.get(key) if isinstance(settings, dict) else None
@@ -869,7 +875,8 @@ def census(args, api, fetch, today, out=None, err=None):
         print(f'check-census: {e}', file=err)
         return 2
     try:
-        callers = discover(api, template, served(settings, template), args.workflow, args.repo, out)
+        callers = discover(api, template, served(settings, template, args.org), args.workflow,
+                           args.repo, out)
     except (ApiError, CensusError) as e:
         print(f'check-census: {e}', file=err)
         return 2
@@ -954,7 +961,7 @@ def census(args, api, fetch, today, out=None, err=None):
                 own.discard(repo.lower())
                 continue
             refused.append((repo, number, 'own', False))
-        complete = not args.repo
+        complete = not args.repo and not args.org
         checklist_number = None
         if results:
             try:
@@ -1001,6 +1008,8 @@ def main(argv, api=gh_api, fetch=None, today=None):
     census_parser.add_argument('--check', required=True, help='the check to census')
     census_parser.add_argument('--workflow', default='check.yml',
                                help='the template workflow that runs the check')
+    census_parser.add_argument('--org', action='append', default=[],
+                               help='census this organization; repeatable')
     census_parser.add_argument('--repo', action='append', default=[],
                                help='census only this OWNER/NAME repository; repeatable')
     census_parser.add_argument('--own-issue', action='append', default=[],
@@ -1379,6 +1388,15 @@ def selftest():
         proof_names = [caller['repo'] for caller in proofs]
         want(proof_names == ['partsfoundry/other_workflow'],
              f'--workflow proofs.yml must find only its caller, found {proof_names}')
+        want(served(settings, template, ['acme', 'beta']) == {'acme', 'beta'},
+             'served with --org names the given organizations')
+        want(served(settings, template) == {'partsfoundry', 'nifeos'},
+             'served without --org keeps the legacy organizations')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--org', 'nifeos'],
+                                   api, fetch, root)
+        want(code == 0, f'a --org nifeos census must exit 0, got {code}: {errored}')
+        want('nifeos/elsewhere' in shown and 'partsfoundry/' not in shown,
+             f'--org nifeos must census only the nifeos caller: {shown}')
 
         def response_api(payload):
             return lambda method, path, body=None: payload
@@ -1793,6 +1811,45 @@ def selftest():
                  and 'This census refuses no caller; closing.'
                  in merge_api.comments.get('partsfoundry/template', []),
                  f'the merge checklist must close once every caller passes, got {merged[0]}')
+
+        # 8b2. A run narrowed with --org keeps the other organizations' checklist lines.
+        reset(api)
+        write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn second_boot() {}\n')
+        write_fixture('nifeos/elsewhere', 'src/lib.rs', 'pub fn second_boot() {}\n')
+        org_api = FakeApi()
+        org_api.repos = api.repos
+        org_api.workflows = api.workflows
+        org_api.orgs = {
+            'partsfoundry': [
+                {'full_name': 'partsfoundry/caller', 'default_branch': 'main',
+                 'private': False, 'archived': False}],
+            'nifeos': [
+                {'full_name': 'nifeos/elsewhere', 'default_branch': 'main',
+                 'private': False, 'archived': False}],
+        }
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue'],
+                                   org_api, fetch, root)
+        want(code == 0, f'a full --org census setup must exit 0, got {code}: {errored}')
+        checklist = org_api.issues.get('partsfoundry/template', [])
+        want(len(checklist) == 1, f'one full checklist must be opened, got {checklist}')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue',
+                                    '--org', 'nifeos'], org_api, fetch, root)
+        want(code == 0, f'a --org nifeos census must exit 0, got {code}: {errored}')
+        lines = scope_bullets(checklist[0]['body'])
+        want(any(line.startswith('- [ ] `partsfoundry/caller`: ') for line in lines),
+             f'a --org narrowed run must keep the partsfoundry/caller line, got {lines}')
+        want(checklist[0]['state'] == 'open',
+             f'a --org narrowed run must leave the checklist open, got {checklist[0]}')
+        write_fixture('nifeos/elsewhere', 'src/lib.rs', 'pub fn start() {}\n')
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue',
+                                    '--org', 'nifeos'], org_api, fetch, root)
+        want(code == 0, f'a passing --org nifeos census must exit 0, got {code}: {errored}')
+        lines = scope_bullets(checklist[0]['body'])
+        want(any(line.startswith('- [ ] `partsfoundry/caller`: ') for line in lines),
+             f'a passing --org run must keep the partsfoundry/caller line, got {lines}')
+        want(checklist[0]['state'] == 'open',
+             f'a passing --org run must leave the checklist open, got {checklist[0]}')
+        write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn start() {}\n')
 
         # 8c. The design-or-decision exception: --own-issue files the caller's own triaged issue.
         write_fixture('partsfoundry/caller', 'src/lib.rs', 'pub fn second_boot() {}\n')

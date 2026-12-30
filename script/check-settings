@@ -1,15 +1,24 @@
 #!/usr/bin/env python3
 """Read a crate repository's live settings back and fail on any difference.
 
-    script/check-settings <owner/name> [--settings PATH] [--member CRATE]... [--crate NAME]
+    script/check-settings <owner/name> [--settings PATH] [--member CRATE]... [--crate NAME] [--org-variable NAME=VALUE]...
 
 The weekly `settings-drift` job runs this against the pinned template's own settings file, so the
 comparison is always against the version of the template the caller actually runs. The profile and
 values come from `.github/repository-settings.toml` on the repository's default branch
 (`helpers/repository_settings.py`, provisional name), with the `kinds` table and the repository's
 row in `settings/repository-settings.json` as the fallback, and merge over the shared values
-(helpers/settings_profile.py); the values that differ by organization come from the file's `owners`
-entry for the repository's owner (helpers/settings_owner.py). The run prints `settings source:
+(helpers/settings_profile.py); the values that differ by organization come from
+`helpers/organization_variables.py` in this order: explicit `--org-variable NAME=VALUE`,
+environment, repository variables, organization variables and the legacy settings values
+(helpers/settings_owner.py). A `VariableReadError` appends the finding `variables unreadable on
+<repo>: <error>; SETTINGS_TOKEN needs the repository Variables: read permission to read the
+organization facts and report repository overrides` and resolution continues from the other
+sources. For every name in `resolved.overrides` the run prints one
+`::warning::check-settings: repository variable <NAME> on <repo> overrides the organization
+variable; the repository value wins (see <DOCS_URL>)` line and does not make it a difference. A
+`VariableError` prints `check-settings: <e>` and exits 2. An unknown or malformed `--org-variable`
+exits 2. The run prints `settings source:
 <label>` then `profile: <name>`, and a section the profile declines prints the sentence naming who
 judges it, so a declined section cannot read as a pass. A repository with no file and no table row
 exits 2 as `unclassified`: this template judges a repository only after a person says what it
@@ -72,6 +81,7 @@ import settings_labels  # noqa: E402
 import repository_settings  # noqa: E402
 import settings_profile  # noqa: E402
 import settings_topics  # noqa: E402
+import organization_variables  # noqa: E402
 
 SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
 
@@ -94,6 +104,13 @@ def notice_line(message):
     message holding a line break cannot split the annotation or the log line."""
     text = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
     return f'::notice::check-settings: {text}'
+
+
+def warning_line(message):
+    """One `::warning::check-settings:` line for `message`, with the same workflow-command escapes
+    as `notice_line`. Provisional name until calef's naming pass."""
+    text = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+    return f'::warning::check-settings: {text}'
 
 
 def rulesets_unreadable(repo, err):
@@ -674,6 +691,9 @@ def selftest():
     if notice_line('a 50% b\r\nc\nd') != '::notice::check-settings: a 50%25 b%0D%0Ac%0Ad':
         ok = False
         print('FAIL notice_line escaping: ' + repr(notice_line('a 50% b\r\nc\nd')))
+    if warning_line('a 50% b\r\nc\nd') != '::warning::check-settings: a 50%25 b%0D%0Ac%0Ad':
+        ok = False
+        print('FAIL warning_line escaping: ' + repr(warning_line('a 50% b\r\nc\nd')))
 
     real = json.loads(SETTINGS.read_text())
     not_judged = [repo for repo in (real.get('kinds') or {}) if not repo.startswith('_')
@@ -758,11 +778,25 @@ def main(argv):
             return 2
         crate = args[i + 1]
         args = args[:i] + args[i + 2:]
+    org_options = []
+    while '--org-variable' in args:
+        i = args.index('--org-variable')
+        if i + 1 >= len(args):
+            print('check-settings: --org-variable wants NAME=VALUE', file=sys.stderr)
+            return 2
+        org_options.append(args[i + 1])
+        args = args[:i] + args[i + 2:]
     if len(args) != 1:
         print(__doc__, file=sys.stderr)
         return 2
     repo = args[0]
     crate = crate or repo.split('/')[-1]
+    owner = repo.split('/')[0]
+    try:
+        explicit = organization_variables.parse_org_variable_options(org_options, owner)
+    except organization_variables.VariableOptionError as e:
+        print(f'check-settings: {e}', file=sys.stderr)
+        return 2
     raw = json.loads(settings.read_text())
     try:
         resolution = repository_settings.load(raw, repo)
@@ -774,8 +808,31 @@ def main(argv):
         print(f'check-settings: {e}', file=sys.stderr)
         return 2
     profile, by_profile, declined = resolution.profile, resolution.settings, resolution.declined
+    try:
+        organization_values, repository_values = organization_variables.read_repo_variables(repo)
+        refused = None
+    except organization_variables.VariableReadError as e:
+        refused = (f'variables unreadable on {repo}: {e}; SETTINGS_TOKEN needs the repository '
+                   'Variables: read permission to read the organization facts and report '
+                   'repository overrides')
+        organization_values, repository_values = {}, {}
+    try:
+        resolved = organization_variables.resolve(
+            owner,
+            keys=('team_slug', 'app_slug', 'tag_bypass_actor_id', 'environment_reviewers'),
+            explicit=explicit, organization_values=organization_values,
+            repository_values=repository_values, settings=raw)
+    except organization_variables.VariableError as e:
+        if refused:
+            print(f'check-settings: {refused}', file=sys.stderr)
+        print(f'check-settings: {e}', file=sys.stderr)
+        return 2
+    for name in resolved.overrides:
+        print(warning_line(
+            f'repository variable {name} on {repo} overrides the organization variable; '
+            f'the repository value wins (see {organization_variables.DOCS_URL})'))
     s = settings_members.expand(
-        settings_owner.for_owner(by_profile, repo.split('/')[0]), members)
+        settings_owner.for_owner(by_profile, owner, resolved.facts), members)
     # A Cargo workspace needs every member passed with --member, or the required checks name jobs
     # no caller has. Read the root manifest once here; the description step below reuses its text.
     cargo_toml = None
@@ -797,7 +854,7 @@ def main(argv):
         print(f'check-settings: {repo} is not judged by this template (profile: {profile})')
         return 0
     standalone = profile in ('published-crate', 'unpublished-crate')
-    diffs = []
+    diffs = [refused] if refused else []
 
     live, err = api(f'repos/{repo}')
     if live is None:

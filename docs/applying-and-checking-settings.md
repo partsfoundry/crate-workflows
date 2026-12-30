@@ -4,7 +4,7 @@ Run both scripts from a Linux checkout of this repository, with `gh` authenticat
 first push, run:
 
 ```sh
-script/apply-settings <owner/name> [--crate NAME] [--cargo-toml PATH] [--member CRATE]... [--dry-run] [--repository-settings PATH]
+script/apply-settings <owner/name> [--crate NAME] [--cargo-toml PATH] [--member CRATE]... [--org-variable NAME=VALUE]... [--dry-run] [--repository-settings PATH]
 ```
 
 The first push must wait for this: the Actions allowlist rejects a run that arrives before it.
@@ -17,9 +17,23 @@ fallback until removed. `--repository-settings PATH` (provisional) reads a local
 repository with no default branch yet.
 `apply-settings` merges `settings/repository-settings.json` for the repository's owner, reports
 every API refusal, and exits 1 with the list of what a person still owes. It never skips a setting.
-`script/check-settings <owner/name> [--member CRATE]... [--crate NAME]` reads the live settings
+`script/check-settings <owner/name> [--member CRATE]... [--crate NAME] [--org-variable NAME=VALUE]...` reads the live settings
 back and fails on any difference. The weekly `settings-drift` job runs the same check with
-`SETTINGS_TOKEN`.
+`SETTINGS_TOKEN`, which needs `Variables: read`.
+
+Organization facts come from [docs/organization-variables.md](organization-variables.md) in this
+order: explicit `--org-variable NAME=VALUE`, environment, repository variable, organization
+variable and the legacy fallback. The legacy values in `settings/repository-settings.json` and
+`helpers/crates-io-owners.txt` remain the fallback until the removal step. An unknown or malformed
+`--org-variable` exits 2. `--labels-only` resolves no organization facts. When the variable read
+fails, `apply-settings` prints one `::notice::apply-settings: variables unreadable: <error>` line
+and continues from what it has. `check-settings` appends the finding `variables unreadable
+on <repo>: <error>; SETTINGS_TOKEN needs the repository Variables: read permission to read the
+organization facts and report repository overrides`. A `VariableError` prints `apply-settings:
+<e>` and exits 1, or `check-settings: <e>` and exits 2. For each repository variable that overrides
+an organization variable, `check-settings` prints one `::warning::check-settings: repository
+variable <NAME> on <repo> overrides the organization variable; the repository value wins (see
+<DOCS_URL>)` line and does not fail on it.
 A Cargo workspace repository of several members passes each crate with `--member`: both scripts
 refuse such a workspace without it, naming the members they read from the root `Cargo.toml`.
 The homepage rule applies to every profile that judges metadata, which is all four. `--crate NAME`

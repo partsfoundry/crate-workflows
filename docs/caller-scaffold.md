@@ -12,11 +12,15 @@ python3 ../crate-workflows/helpers/scaffold_fill.py --name <repository> --pins <
 Each caller fixes its job ids, so `check / fmt` and the other required-check names resolve. In a
 workspace, `settings_members.py` expands the checks to `check-<crate> / ...` and
 `proofs-<crate> / ...`, and the tags become `<crate>-v<version>`. The `label`, `hold`, `ruled`,
-`arm`, `stale` and `agent-review` callers copy unchanged from `scaffold/caller-workflows/`. An
-adopter in another organization edits three files after copying. `CODEOWNERS` names its own
-`@<org>/<team>`, `deny.toml` sets `github = ["<org>"]`, and it creates `README.md` from
-[scaffold/README-crate.md](../scaffold/README-crate.md) with its organization in place of
-`partsfoundry`. The badge gate accepts a badge that points at the repository running the check or at the repository the crate's `Cargo.toml` names, and refuses any other.
+`arm`, `stale` and `agent-review` callers copy unchanged from `scaffold/caller-workflows/`. Every new repository
+edits `CODEOWNERS`, replacing `<organization>` and `<team>` with the organization and its
+`CRATE_WORKFLOWS_MAINTAINER_TEAM` value ([docs/organization-variables.md](organization-variables.md)).
+An adopter in another organization also sets `deny.toml`'s `github = ["<org>"]`, and creates
+`README.md` from [scaffold/README-crate.md](../scaffold/README-crate.md) with its organization in
+place of `partsfoundry`. The organization's values come from the six organization variables of
+[docs/organization-variables.md](organization-variables.md); the legacy values in
+`settings/repository-settings.json` and `helpers/crates-io-owners.txt` remain the fallback until
+the removal step. The badge gate accepts a badge that points at the repository running the check or at the repository the crate's `Cargo.toml` names, and refuses any other.
 
 The release carries the shared copies that `shared-copies.toml` lists: the whole files, the part
 of `docs/stranger-test.md` before `Last run:`, and the listed `CONTRIBUTING.md` sections. The

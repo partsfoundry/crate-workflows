@@ -24,8 +24,10 @@ green, and a green `mutation.yml` run there must have tested every mutant, or fo
 unchanged since a green full run. Before a real publish tags, `gate` refuses a dependency
 `cargo publish` cannot package (a git source, or a path without a version), naming it and its
 manifest; a rehearsal lists them (`helpers/publishable_dependencies.py`). It refuses, or lists, a
-dependency of ours in the same way when crates.io has no such package or names an owner that
-`helpers/crates-io-owners.txt` does not (`helpers/own_dependency_owners.py`). `tag` creates
+dependency of ours in the same way when crates.io has no such package or names an owner that the
+organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` value does not (legacy fallback:
+`helpers/crates-io-owners.txt` until the removal step;
+[docs/organization-variables.md](organization-variables.md)) (`helpers/own_dependency_owners.py`). `tag` creates
 `v<version>`, refusing a version the manifest does not state or a tag that exists. A failed
 publish resumes on its own tag at this commit, and no tag is moved or deleted
 (`helpers/existing_tag.py`).
@@ -50,15 +52,19 @@ provisional. The maintainer creates it limited to the crate name, with the `publ
 (`scaffold/caller-workflows/release.yml` does), since a called workflow sees only the secrets passed
 to it, environment secrets included. Present means trusted publishing only, even if the secret is
 still set. A failed lookup or a missing secret is a red job; nothing falls back. It passes the same
-gate and approval as every later publish, then adds each owner in `helpers/crates-io-owners.txt` the
-crate lacks; a dry run reports both. `helpers/publish-rehearsal.sh <manifest> [--token-present]`
+gate and approval as every later publish, then adds each owner in the organization's
+`CRATE_WORKFLOWS_CRATES_IO_OWNERS` value the crate lacks (legacy fallback:
+`helpers/crates-io-owners.txt` until the removal step;
+[docs/organization-variables.md](organization-variables.md)); a dry run reports both.
+`helpers/publish-rehearsal.sh <manifest> [--token-present]`
 runs the package build and the door by hand, with no credential, and publishes nothing.
 
 ### Release secrets
 
-`release / tag` creates the tag as the release app named by `app.slug` in
-`settings/repository-settings.json`, because the tags ruleset refuses every other actor. Two
-organization secrets, visible to every crate repository, feed it:
+`release / tag` creates the tag as the release app named by the organization's
+`CRATE_WORKFLOWS_APP_SLUG` value (legacy fallback: the settings app slug until the removal step;
+[docs/organization-variables.md](organization-variables.md)), because the tags ruleset refuses
+every other actor. Two organization secrets, visible to every crate repository, feed it:
 
 | secret | holds |
 |---|---|
@@ -112,7 +118,10 @@ python3 helpers/check_census.py census --check ordinals --version v<N> --file-is
   --notes-file /tmp/census-notes.md
 ```
 
-`helpers/check_census.py` (provisional name) reads `settings/repository-settings.json`. It lists
+`helpers/check_census.py` (provisional name) reads `settings/repository-settings.json`. Repeatable
+`--org OWNER` names the served organizations; without it the census reads them from the settings
+file as the legacy fallback, and each `repositories_elsewhere` entry is always censused
+([docs/organization-variables.md](organization-variables.md)). It lists
 every repository of the served organizations whose workflows call the template workflow that runs
 the check, `check.yml` by default and `--workflow` for another. It skips the template repository
 and any private or archived repository. It clones each caller's default branch into a temporary
@@ -148,8 +157,9 @@ whose fix needs a design, a decision or more than the pin move gets its own `tri
 its repository instead when `--own-issue <owner>/<name>` names it. A caller with an open issue
 of its own for the check keeps that issue and gets no line. A caller whose own issue cannot be
 read or filed stays on the checklist, and the run exits 1. A full census that refuses no
-caller closes the checklist issue; a run narrowed with `--repo` changes only the named callers'
-lines and leaves the others. A rerun rewrites the lines only when the refused findings change and
+caller closes the checklist issue; a run narrowed with `--repo` or `--org` changes or removes only
+the lines of the callers it censused and leaves the others, and it never closes the issue for the
+others. A rerun rewrites the lines only when the refused findings change and
 adds a comment; when a caller's main moves but the lines are unchanged, the census refreshes the
 commit and title without a comment. Filing the checklist needs write access to the issues of
 partsfoundry/crate-workflows, and `--own-issue` needs write access to each named caller's

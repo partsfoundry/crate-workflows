@@ -1,7 +1,7 @@
 # crate-workflows
 
 One CI template for the crate repositories of `partsfoundry`, and for another organization that
-changes the template identity in `settings/repository-settings.json`. A crate repository's own
+sets the organization variables of [docs/organization-variables.md](docs/organization-variables.md). A crate repository's own
 workflow files are a few lines each that call the reusable workflows here, pinned by commit SHA,
 the way nife pins every action it runs.
 
@@ -205,35 +205,20 @@ the placeholders. The callers, the shared copies, the job budgets and the strang
 the live settings back. The commands, the workspace handling, the homepage rule and the measured
 Actions reads are in [docs/applying-and-checking-settings.md](docs/applying-and-checking-settings.md).
 
-### The template block and the owners entry
+### The organization variables
 
-The shipped `template` block is:
-
-```json
-"organization": "partsfoundry",
-"repository": "partsfoundry/crate-workflows",
-"repositories_elsewhere": ["nifeos/moho_abi"]
-```
-
-`organization` names the organization the template serves. `repository` names the repository whose
-workflows callers pin. `repositories_elsewhere` lists exact `owner/name` entries that count as ours;
-the loader refuses a glob. A repository also counts when its owner is in
-`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`; an adopter sets that variable before it calls `arm.yml`, or
-`arm.yml` fails and names it. An adopter in another organization leaves the block unchanged. It adds
-one `owners.<org>` entry to `settings/repository-settings.json` in this repository, merged before
-apply and check. The entry carries its `team`, `app.slug`, `environment.reviewers`, and the tags
-ruleset `bypass_actors` naming its App's numeric `actor_id`. `helpers/settings_owner.py` merges a
-dictionary key by key and rulesets by name, and replaces any other value, lists included. A `_` key
-is a comment. The loader refuses an override of a ruleset the file does not name. The shared
-`actions.patterns_allowed` keeps `partsfoundry/crate-workflows/.github/workflows/*@*`, because every
-caller pins this template. `helpers/organization.py` derives the trusted `{slug}[bot]` logins from
-the shared `app.slug` and every owners entry's `app.slug`. No helper changes. The exact JSON is in
-[docs/adopting-this-template.md](docs/adopting-this-template.md).
+An organization's facts live in six GitHub Actions organization variables, documented in
+[docs/organization-variables.md](docs/organization-variables.md). The adopter sets all six in its
+own organization, visible to all repositories, and changes nothing in this repository. The local
+`--org-variable NAME=VALUE` option is repeatable and overrides every other source. The legacy
+values in `settings/repository-settings.json` and `helpers/crates-io-owners.txt` stay the fallback
+until the removal step.
 
 ### The App and the secrets
 
-One GitHub App serves one organization. Its slug is `owners.<org>.app.slug`, for example
-`example-smelter`. Install it on the repository with contents write, pull requests write and
+One GitHub App serves one organization. Its slug is the organization's `CRATE_WORKFLOWS_APP_SLUG`
+value, for example `example-smelter` (legacy fallback: the settings app slug until the removal
+step); see [docs/organization-variables.md](docs/organization-variables.md). Install it on the repository with contents write, pull requests write and
 workflows write. Its numeric ID and its whole private key are the organization secrets
 `SMELTER_APP_ID` and `SMELTER_PRIVATE_KEY`. A repository-level secret of either name shadows the
 organization one silently. A missing secret fails the job and names it; nothing falls back to
@@ -244,7 +229,7 @@ secret by name.
 |---|---|---|
 | `SMELTER_APP_ID` | organization | the App's numeric ID |
 | `SMELTER_PRIVATE_KEY` | organization | the App's whole Privacy-Enhanced Mail (PEM) private key |
-| `SETTINGS_TOKEN` | organization or repository | a fine-grained personal access token (PAT) with repository Administration read-only and Contents read and write, for `settings-drift`, because `GITHUB_TOKEN` cannot carry Administration |
+| `SETTINGS_TOKEN` | organization or repository | a fine-grained personal access token (PAT) with repository Administration read-only, Contents read and write, and `Variables: read`, for `settings-drift`, because `GITHUB_TOKEN` cannot carry Administration |
 | `CRATES_IO_FIRST_PUBLISH_TOKEN` | the `crates-io` environment | a crate's first publish only, with the `publish-new` and `change-owners` scopes, for one day |
 
 A crate absent from crates.io takes the first-publish token. A crate already there uses OpenID
@@ -309,8 +294,10 @@ copied configuration and exemption lists. It owns its pin-bump pull requests and
 lag or settings-drift failure. Its organization owns the App, the secrets, the team, the `crates-io`
 environment reviewer, the fork approval policy, the crates.io trusted publisher, the first-publish
 token and the crates.io owner list. An adopter requests an entry in this repository's shared data
-lists (`helpers/own-crates.txt`, `helpers/crates-io-owners.txt`, `extra_topics`, `descriptions`)
-by pull request here. This repository's releases, canary, settings and description remain
+lists (`helpers/own-crates.txt`, `extra_topics`, `descriptions`) by pull request here. The
+crates.io owners are the organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` variable (legacy
+fallback: `helpers/crates-io-owners.txt` until the removal step), documented in
+[docs/organization-variables.md](docs/organization-variables.md). This repository's releases, canary, settings and description remain
 `partsfoundry`'s.
 
 ## EXAMPLES

@@ -22,8 +22,8 @@ fact requires only that fact's variable.
 
 Sources apply in this order, and the first present one wins:
 
-1. an explicit value from the local `--org-variable` option (arriving with
-   partsfoundry/crate-workflows#602);
+1. an explicit value from the repeatable local `--org-variable NAME=VALUE` option; an unknown
+   name or malformed option exits 2;
 2. a non-empty value in the environment, because GitHub Actions presents an unset `vars.NAME` as
    an empty string;
 3. a repository variable of the same name;
@@ -31,7 +31,8 @@ Sources apply in this order, and the first present one wins:
 5. the legacy settings values for the organizations the legacy settings name.
 
 A repository variable overrides the organization variable, so the lowest level wins. This override
-is allowed, and no run checks it.
+is allowed. `script/check-settings` prints a warning for each variable that both the organization
+and the repository hold, and does not fail on it.
 
 The legacy fallback is allowed only for an organization that `settings/repository-settings.json`
 names. At present those organizations are `partsfoundry` and `nifeos`. Any other organization has
@@ -53,8 +54,12 @@ value counts as unset.
 The release Apps need no variables permission. The reader reads organization and repository
 variables through the GitHub API with `gh api`. Reading repository variables needs the repository
 `Variables: read` permission. `SETTINGS_TOKEN` needs that permission for `script/check-settings` to
-read variables and report overrides (arriving with partsfoundry/crate-workflows#602). Without it,
-the API call fails and the error names the endpoint, the error and the permission.
+read variables and report overrides. Without it, the API call fails and the error names the
+endpoint, the error and the permission.
+
+Measured 2026-12-30 (UTC) with `SETTINGS_TOKEN` in `nifeos/moho_abi` and
+`partsfoundry/crate-workflows-test`: both endpoints answered HTTP 200, the organization variables
+were the six `CRATE_WORKFLOWS_*` names, and no repository variables were present.
 
 ### Values to set
 
@@ -82,10 +87,7 @@ For `nifeos`:
 
 The legacy values remain in `settings/repository-settings.json` and
 `helpers/crates-io-owners.txt` until a later step removes them. That step waits until every reader
-that runs under a pull request from a fork has a tested answer for an empty variable. The local
-`--org-variable` option, the override report and the token permission arrive with
-partsfoundry/crate-workflows#602.
-Each later part removes its own mark.
+that runs under a pull request from a fork has a tested answer for an empty variable.
 
 ## Canary proof
 

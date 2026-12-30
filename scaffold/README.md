@@ -36,7 +36,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .github/pull_request_template.md | the `## Blocked on` prompt a draft needs, what changed and why, then the EXAMPLES and BUGS checks |
 | .github/ISSUE_TEMPLATE/ | bug report and feature request forms, blank issues off |
 | .github/shared-copy-exceptions | optional; a shared copy this repository keeps different, one line `<key> # <reason>` |
-| `CODEOWNERS` | the crate-maintainers team owns every path |
+| `CODEOWNERS` | the organization's maintainer team owns every path; the copy replaces `<organization>` and `<team>` with the organization and its `CRATE_WORKFLOWS_MAINTAINER_TEAM` value (https://github.com/partsfoundry/crate-workflows/blob/main/docs/organization-variables.md) |
 | caller `weekly.yml` | forwards the `SETTINGS_TOKEN` secret to the template's weekly workflow, and grants `issues: write` for the weekly and compared-crates issues |
 | `CONTRIBUTING.md` | that outside contributions are welcome, how they are reviewed, and that any tools may be used |
 | `SECURITY.md` | what a security report means here, and private reporting |

@@ -29,10 +29,12 @@ on:
         default: true
     secrets:
       SETTINGS_TOKEN:
-        description: A fine-grained PAT holding this repository's Administration read-only, for the
-          settings-drift reads, plus Contents read and write (GitHub returns the merge settings only to a
-          caller with push access). The GITHUB_TOKEN cannot hold the first scope; an organization
-          secret named SETTINGS_TOKEN covers every crate repository at once.
+        description: >-
+          A fine-grained PAT holding this repository's Administration read-only, for the
+          settings-drift reads, plus Contents read and write and Variables: read (GitHub returns
+          the merge settings only to a caller with push access). The GITHUB_TOKEN cannot hold the
+          first scope; an organization secret named SETTINGS_TOKEN covers every crate repository
+          at once.
         required: false
 
 # No top-level permissions: every job below names its own, contents: read, except compared-crates and
@@ -250,8 +252,10 @@ jobs:
   # cannot hold that scope: GitHub's parser refuses `administration` in any `permissions` block.
   # So the check authenticates as the SETTINGS_TOKEN secret instead, a fine-grained personal
   # access token with this repository's Administration read-only, stored once as an organization
-  # secret so every crate repository inherits it. Until the secret exists the job is red on its
-  # 403 with instructions, which is the check working, not failing.
+  # secret so every crate repository inherits it. The token also needs the repository
+  # `Variables: read` permission so `check-settings` can read the organization facts and report
+  # repository overrides. Until the secret exists the job is red on its 403 with instructions,
+  # which is the check working, not failing.
   settings-drift:
     name: settings drift
     runs-on: ubuntu-latest
