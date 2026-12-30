@@ -222,7 +222,7 @@ assert list(jobs) == ['report'], f'agent-review.yml jobs are {list(jobs)}'
 job = jobs['report']
 assert 'permissions' not in job, 'the report job names permissions, and must take the caller grant'
 assert job.get('runs-on') == 'ubuntu-latest', job.get('runs-on')
-assert job.get('timeout-minutes') == 5, job.get('timeout-minutes')
+assert job.get('timeout-minutes') == 10, job.get('timeout-minutes')
 concurrency = workflow['concurrency']
 assert concurrency.get('cancel-in-progress') is False, concurrency.get('cancel-in-progress')
 group = concurrency.get('group', '')

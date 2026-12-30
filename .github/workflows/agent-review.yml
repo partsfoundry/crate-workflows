@@ -6,14 +6,16 @@
 # readings made one after the other agree; otherwise the state is `pending`, never `failure`. On a
 # merge group every pull request of the group must qualify, the status goes on
 # `merge_group.head_sha`, and the job retries up to five pairs ten seconds apart while the queue
-# moves, still posting one status. Concurrency groups runs for one pull request: a newer waiting
+# moves or a reading in a pair fails, still posting one status. Concurrency groups runs for one
+# pull request: a newer waiting
 # run replaces an older waiting one, and a running job is not cancelled, because the newer run
 # reads the current state and this is harmless. A fork event or a dry run gets its own group. A
 # pull request from a fork cannot post a status from its events, so a maintainer starts the caller
 # by hand with `pull-request: <number>`; a dry run posts nothing. The job checks out only this
 # repository's helpers at `job.workflow_sha` and runs none of the pull request's code. It names no
 # permission of its own and takes the caller's grant. A failed read posts a `pending` status on the
-# commit it knows. Every name here is provisional until the naming pass.
+# commit it knows; a failed read of a merge group posts `pending` only when the last pair fails.
+# Every name here is provisional until the naming pass.
 
 name: agent review
 
@@ -41,7 +43,7 @@ jobs:
   report:
     name: report the review
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

@@ -49,7 +49,8 @@ event's base branch and finds the entry with that head commit. The entry must na
 in `merge_group.head_ref`, and the branch must be the default branch. The job reads every entry at
 or ahead of that entry, then reads each pull request again. Every pull request in the group must
 qualify for `success`. When the queue moves during the read, the job waits 10 seconds and reads a
-new pair, up to five pairs in all. It still posts one status, decided on the last pair. A malformed
+new pair, up to five pairs in all. A failed read in a pair also waits 10 seconds and reads a new
+pair, up to five pairs in all. It still posts one status, decided on the last pair. A malformed
 ref, a malformed base ref and a non-default base are not retried.
 
 A pull request from a fork cannot post a status from its events with a read-only token. The job
@@ -62,7 +63,8 @@ The workflow names no permission of its own and takes the caller's grant. The ca
 `contents: read`, `pull-requests: read` and `statuses: write`. The job checks out only this
 repository's helpers at the workflow commit and runs no code from the pull request. The dry-run
 selftest job grants only the two reads, because a dry run posts nothing. A failed read posts a
-`pending` status on the commit it knows.
+`pending` status on the commit it knows. For a merge group it posts `pending` only when the last
+pair fails.
 
 The status is on the commit. Two open pull requests with one head share it, and the last run wins.
 A `success` can therefore show on a pull request into another branch. Require the check on the

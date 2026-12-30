@@ -50,10 +50,11 @@ in `merge_group.head_ref` and that the queue's base branch is the default branch
 at or ahead of that entry in the position order (the pull requests of the group), and reads every
 one of them again. `success` requires every pull request of the group to qualify; otherwise the
 state is `pending`. A queue moves while a group is read: when the two readings differ, or a reason
-read from the queue does not match the event, or a pull request of the group is no longer open, the
-job waits 10 seconds and takes a new pair of readings, up to five pairs in all, decides on the last
-pair, and still posts one status. A malformed ref, a malformed base ref and a base that is not the
-default branch are not retried.
+read from the queue does not match the event, or a pull request of the group is no longer open, or a
+reading in a pair raises `ReadError` (or a timeout), the job waits 10 seconds and takes a new pair
+of readings, up to five pairs in all, decides on the last pair, and still posts one status. A
+failed read posts `pending` only when the last pair fails. A malformed ref, a malformed base ref
+and a base that is not the default branch are not retried.
 
 An event of a pull request from a fork cannot post a status with its read-only token: the job
 prints that and posts nothing. A maintainer starts the caller workflow by hand
@@ -1476,6 +1477,16 @@ def selftest():
                 'mergeQueue': {'entries': {
                     'pageInfo': {'hasNextPage': False, 'endCursor': None},
                     'nodes': [{'pullRequest': {'number': PR},
+                               'headCommit': {'oid': MG_HEAD}}]}},
+            }}}))))
+    raises_read_error(
+        'read_queue with an entry missing its pull request number raises',
+        lambda: read_queue(REPO, 'main', Runner(lambda arguments: json.dumps({
+            'data': {'repository': {
+                'defaultBranchRef': {'name': 'main'},
+                'mergeQueue': {'entries': {
+                    'pageInfo': {'hasNextPage': False, 'endCursor': None},
+                    'nodes': [{'position': 1, 'pullRequest': None,
                                'headCommit': {'oid': MG_HEAD}}]}},
             }}}))))
     raises_read_error(
