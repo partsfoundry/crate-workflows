@@ -58,7 +58,7 @@ The caller passes both (`scaffold/caller-workflows/release.yml` does). If either
 job fails naming it; it never falls back to `github.token`. The app must also be installed on the
 repository, with contents write.
 
-`arm.yml` uses the same two secrets, and the caller passes both (`scaffold/caller-workflows/arm.yml` does). For it the app also needs pull requests and workflows write on the repository.
+`arm.yml` uses the two `SMELTER` secrets by default; when a caller passes `environment` and the two environment secrets `AUTOMATION_APP_ID` and `AUTOMATION_APP_KEY` by name from that environment, the acting jobs read the App identity from the environment instead. For it the app also needs pull requests and workflows write on the repository.
 
 A release reaches a crate repository through the canary first: [testing-a-release.md](testing-a-release.md).
 
