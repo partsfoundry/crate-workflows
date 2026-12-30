@@ -17,10 +17,13 @@ exist. `script/apply-settings` reads a local file with `--repository-settings PA
 when the repository has no default branch yet. `script/check-settings` reports the source it read,
 refuses an unclassified repository and fails when the profile contradicts the root `Cargo.toml`.
 
-Its `template` block names the organization this template serves, the repository whose workflows
-callers pin, and the exact repositories elsewhere that count as ours. The `app` slugs name the
-trusted release Apps. `helpers/organization.py` (provisional name) reads both at run time, so a
-second organization changes the settings values and no helper.
+An organization's maintainer team, release App, tag bypass actor, environment reviewers, crates.io
+owners and own organizations come from the six GitHub Actions organization variables of
+[docs/organization-variables.md](organization-variables.md). A second organization sets those six
+variables and changes nothing in this repository. The legacy values in
+`settings/repository-settings.json` and `helpers/crates-io-owners.txt` remain the fallback until
+the removal step. `helpers/organization.py` (provisional name) reads the template identity and the
+trusted release Apps at run time.
 
 A crate repository keeps three architect rules. The first is a dependency new to the crate's graph.
 The second is a breaking change cargo-semver-checks reports against the previous release tag. The

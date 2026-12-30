@@ -1,4 +1,7 @@
-# Every path is owned by the crate-maintainers team. The
-# team must exist in the organization; until it does, this file names a team that is not there,
-# and review assignment for it is a no-op rather than an error.
-* @partsfoundry/crate-maintainers
+# Every path is owned by the organization's maintainer team, whose slug is the
+# CRATE_WORKFLOWS_MAINTAINER_TEAM organization variable
+# (https://github.com/partsfoundry/crate-workflows/blob/main/docs/organization-variables.md).
+# Replace <organization> and <team> with the organization and that value. The team must exist in
+# the organization; until it does, this file names a team that is not there, and review assignment
+# for it is a no-op rather than an error.
+* @<organization>/<team>

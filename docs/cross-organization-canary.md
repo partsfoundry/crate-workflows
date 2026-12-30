@@ -23,17 +23,28 @@ entry would outlive a throwaway repository.
 
 1. Create the `example-smelter` App in `example`, with contents write, pull requests write and
    workflows write. Read its numeric actor ID with `gh api /apps/example-smelter --jq .id`.
-2. Add the `owners.example` entry from
-   [the worked example](adopting-this-template.md#the-owners-entry) to
-   `settings/repository-settings.json` here, and merge it. `script/lint` must stay green.
+2. Set the six organization variables in `example`, visible to all repositories, with the values
+   from [docs/organization-variables.md](organization-variables.md):
+
+   | variable | example value |
+   |---|---|
+   | `CRATE_WORKFLOWS_MAINTAINER_TEAM` | `crate-maintainers` |
+   | `CRATE_WORKFLOWS_APP_SLUG` | `example-smelter` |
+   | `CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID` | `1234567` |
+   | `CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS` | `example-maintainer` |
+   | `CRATE_WORKFLOWS_CRATES_IO_OWNERS` | `example-maintainer,github:example:crate-maintainers` |
+   | `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` | `example` |
+
+   `1234567` is a stand-in for the numeric actor ID step 1 prints. No pull request in this
+   repository is needed. The legacy values in `settings/repository-settings.json` and
+   `helpers/crates-io-owners.txt` remain the fallback until the removal step.
 3. Create the organization secrets `SMELTER_APP_ID` and `SMELTER_PRIVATE_KEY` in `example`, visible
    to the canary. Never create repository-level secrets of either name. Create `SETTINGS_TOKEN`
-   with Administration read-only and Contents read and write on the canary. Create the `crates-io`
-   environment reviewer through `apply-settings` or by hand. Set the organization fork approval
-   policy in organization settings. The canary needs no `CRATES_IO_FIRST_PUBLISH_TOKEN` while
-   `publish = false`.
-4. From a checkout of this repository with that entry on `main`, run the settings apply before the
-   first push:
+   with Administration read-only, Contents read and write, and `Variables: read` on the canary.
+   Create the `crates-io` environment reviewer through `apply-settings` or by hand. Set the
+   organization fork approval policy in organization settings. The canary needs no
+   `CRATES_IO_FIRST_PUBLISH_TOKEN` while `publish = false`.
+4. From a checkout of this repository, run the settings apply before the first push:
 
    ```sh
    script/apply-settings example/crate-workflows-test --cargo-toml <path to the canary Cargo.toml>
@@ -81,13 +92,12 @@ entry would outlive a throwaway repository.
 
 ### What the outside adopter does differently
 
-The `owners.example` entry, its own App, its numeric actor ID and its own secrets are the
-adopter's. Each job prints one informational mismatch notice, because `template.organization`
-remains partsfoundry. `canary-adopt.yml` does not open this canary's adoption pull requests: it
-targets partsfoundry's owner and canary and uses partsfoundry's App. The adopter bumps the pins by
-hand, or with its own automation. The organization-scope setup is the adopter's: the team, the App
-installation and the fork approval policy. The crate's crates.io trusted publisher, its owners and
-`CRATES_IO_FIRST_PUBLISH_TOKEN` are the adopter's when it publishes. The template's shared data
-lists (`helpers/own-crates.txt`, `helpers/crates-io-owners.txt`, `extra_topics` and
-`descriptions`) name partsfoundry's crates and owners, and change only by pull request here. The
-canary stays `publish = false` and exercises the dry-run path only.
+The adopter sets the six organization variables and owns their values, and owns its App, its
+numeric actor ID and its secrets. `canary-adopt.yml` does not open this canary's adoption pull
+requests: it targets partsfoundry's owner and canary and uses partsfoundry's App. The adopter bumps
+the pins by hand, or with its own automation. The organization-scope setup is the adopter's: the
+team, the App installation and the fork approval policy. The crate's crates.io trusted publisher,
+its owners and `CRATES_IO_FIRST_PUBLISH_TOKEN` are the adopter's when it publishes. The template's
+shared data lists (`helpers/own-crates.txt`, `extra_topics` and `descriptions`) name partsfoundry's
+crates, and change only by pull request here. The canary stays `publish = false` and exercises the
+dry-run path only.

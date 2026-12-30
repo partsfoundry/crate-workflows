@@ -6,11 +6,14 @@ a pull request opens, reopens, takes a push or is marked ready. A Dependabot run
 gets a read-only token and no secret; `pull_request_target` gets both. `judge` reads the pull
 request through the API and never checks it out. The sync job checks out Dependabot's bump as data,
 to add the shared copies, and runs none of its code. The rules are in
-`helpers/bot_pull_request.py`'s module documentation, and the jobs that act or push mint the
-release app's token. A repository whose owner is one of the judging organization's own
-organizations (`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`, documented in
-[docs/organization-variables.md](organization-variables.md)) is ours, as are the template
-repository and `repositories_elsewhere`.
+`helpers/bot_pull_request.py`'s module documentation. The jobs that act or push mint the token of
+the release App named by `CRATE_WORKFLOWS_APP_SLUG`. A repository is ours when its owner is one of
+the judging organization's own organizations (`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`), or it is the
+template repository or in `repositories_elsewhere`. The release App slug and own organizations
+come from those variables ([docs/organization-variables.md](organization-variables.md)). The legacy
+`template.repository`, `repositories_elsewhere` and app slug values in
+`settings/repository-settings.json` stay the legacy fallback until the removal step, as
+[docs/organization-variables.md](organization-variables.md) records.
 
 | the verdict | what the workflow does |
 |---|---|

@@ -1,7 +1,9 @@
 ## Known limitations
 
 - Names are provisional: this repository's name, the workflow names, and the release cadence
-  wait for calef's naming pass; the team slug is ruled (`crate-maintainers`).
+  wait for calef's naming pass. The team slug is ruled (`crate-maintainers`), and the organization's
+  `CRATE_WORKFLOWS_MAINTAINER_TEAM` variable carries it (legacy fallback: the settings team slug
+  until the removal step; [docs/organization-variables.md](organization-variables.md)).
 - The required-check names above describe what GitHub shows for cross-repository reusable workflow
   calls. The canary repository's runs are the evidence; if GitHub names the checks
   differently, this section and the ruleset in the settings file are both wrong until they match.
@@ -42,7 +44,10 @@
   Administration read-only. The GITHUB_TOKEN cannot carry that scope: GitHub's parser refuses
   `administration` in any `permissions` block, at the workflow level as well as the job level
   (this repository's first selftest runs are the evidence). The check authenticates as the
-  caller's `SETTINGS_TOKEN` secret instead, a fine-grained personal access token (PAT) with that scope, stored once as an
+  caller's `SETTINGS_TOKEN` secret instead, a fine-grained personal access token (PAT) with that
+  scope and the repository `Variables: read` permission. That permission lets `check-settings`
+  read the organization facts and report repository overrides
+  ([docs/organization-variables.md](organization-variables.md)). The secret is stored once as an
   organization secret. Until it exists, the job is red on its 403 with instructions. The merge
   settings (`allow_merge_commit` and the other five) are returned only to a caller with push
   access, so the PAT also needs Contents read and write; without it each one is an "unreadable"
@@ -71,8 +76,10 @@
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.
 - A rehearsal of a crate with `publish = false` stands in for an unpublished dependency only when
-  its repository belongs to nifeos or partsfoundry (`helpers/unpublished_siblings.py`). A crate in a
-  third organization publishes such a dependency first.
+  its repository belongs to an organization in the repository's `CRATE_WORKFLOWS_OWN_ORGANIZATIONS`
+  value. The legacy fallback is the settings own-organizations values until the removal step
+  ([docs/organization-variables.md](organization-variables.md)) (`helpers/unpublished_siblings.py`).
+  A crate in a third organization publishes such a dependency first.
 - The repository's Actions allowlist is `patterns_allowed` in the settings file, and each pattern
   needs the `@*` suffix: `taiki-e/install-action` alone matches no reference. Every caller
   workflow using a third-party action then ends in `startup_failure` with empty `referenced_workflows`
@@ -97,9 +104,11 @@
   repository's default is approval for first-time outside contributors only.
 - Tag rules: the tags ruleset is a tag-target ruleset on every tag (`~ALL`: creation, update,
   deletion), because a push-target ruleset refuses ref_name conditions ("Target ref_name is not
-  supported for push rulesets"). Its only bypass actor is the release app named by `app.slug` in
-  `settings/repository-settings.json` (and an owner's overriding app slug and actor id), which the
-  release workflow's `tag` job authenticates as. The GitHub Actions integration is refused as a bypass
+  supported for push rulesets"). Its only bypass actor is the release app named by the
+  organization's `CRATE_WORKFLOWS_APP_SLUG` value and its numeric
+  `CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID` value, which the release workflow's `tag` job
+  authenticates as. The legacy fallback is the settings app slug and actor id until the removal
+  step ([docs/organization-variables.md](organization-variables.md)). The GitHub Actions integration is refused as a bypass
   actor ("must be part of the ruleset source or owner organization"), so `github.token` cannot
   tag. The app is accepted as a bypass actor only once it is installed on the repository. Measured
   on the canary 2026-10-17: a repository-level tag ruleset is accepted, a hand-made tag that
@@ -152,6 +161,8 @@ a choice this repository made:
 - `actions allowlist`: with every action allowed there is no allowlist to read.
 
 Do not run `script/apply-settings` on this repository. It leaves the rulesets alone, but it would
-replace these three settings with the crate policy, and give the team `crate-maintainers` maintain
-access, which `script/check-settings` does not read. A reader who runs `script/check-settings
+replace these three settings with the crate policy, and give the team named by
+`CRATE_WORKFLOWS_MAINTAINER_TEAM` (legacy fallback: `crate-maintainers` until the removal step;
+[docs/organization-variables.md](organization-variables.md)) maintain access, which
+`script/check-settings` does not read. A reader who runs `script/check-settings
 partsfoundry/crate-workflows` should expect these three differences, and its exit code 1.

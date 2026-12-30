@@ -13,10 +13,15 @@ Each caller fixes its job ids, so `check / fmt` and the other required-check nam
 workspace, `settings_members.py` expands the checks to `check-<crate> / ...` and
 `proofs-<crate> / ...`, and the tags become `<crate>-v<version>`. The `label`, `hold`, `ruled`,
 `arm` and `stale` callers copy unchanged from `scaffold/caller-workflows/`. An adopter in another
-organization edits three files after copying. `CODEOWNERS` names its own `@<org>/<team>`,
-`deny.toml` sets `github = ["<org>"]`, and it creates `README.md` from
+organization edits three files after copying. `CODEOWNERS` replaces `<organization>` and `<team>`
+with the organization and its `CRATE_WORKFLOWS_MAINTAINER_TEAM` value
+([docs/organization-variables.md](organization-variables.md)), `deny.toml` sets
+`github = ["<org>"]`, and it creates `README.md` from
 [scaffold/README-crate.md](../scaffold/README-crate.md) with its organization in place of
-`partsfoundry`. The badge gate refuses a badge that points at another repository.
+`partsfoundry`. The organization's values come from the six organization variables of
+[docs/organization-variables.md](organization-variables.md); the legacy values in
+`settings/repository-settings.json` and `helpers/crates-io-owners.txt` remain the fallback until
+the removal step. The badge gate refuses a badge that points at another repository.
 
 The release carries the shared copies that `shared-copies.toml` lists: the whole files, the part
 of `docs/stranger-test.md` before `Last run:`, and the listed `CONTRIBUTING.md` sections. The

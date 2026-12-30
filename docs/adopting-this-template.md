@@ -5,56 +5,37 @@ called `example/example_thing`. The values it shows are the ones to change. The 
 [the README](../README.md#adopting-this-template), and [the canary runbook](cross-organization-canary.md)
 applies them to a real repository.
 
-### The template block
+### The organization variables
 
-The shipped `template` block in `settings/repository-settings.json` reads:
+The organization's facts live in six GitHub Actions organization variables, documented in
+[docs/organization-variables.md](organization-variables.md):
 
-```json
-"template": {
-  "organization": "partsfoundry",
-  "repository": "partsfoundry/crate-workflows",
-  "repositories_elsewhere": ["nifeos/moho_abi"]
-}
+| key | variable | example value |
+|---|---|---|
+| `team_slug` | `CRATE_WORKFLOWS_MAINTAINER_TEAM` | `crate-maintainers` |
+| `app_slug` | `CRATE_WORKFLOWS_APP_SLUG` | `example-smelter` |
+| `tag_bypass_actor_id` | `CRATE_WORKFLOWS_TAG_BYPASS_ACTOR_ID` | `1234567` |
+| `environment_reviewers` | `CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS` | `example-maintainer` |
+| `crates_io_owners` | `CRATE_WORKFLOWS_CRATES_IO_OWNERS` | `example-maintainer,github:example:crate-maintainers` |
+| `own_organizations` | `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` | `example` |
+
+The adopter sets all six in its own organization, visible to all repositories. `1234567` is a
+stand-in; `gh api /apps/example-smelter --jq .id` prints the App's numeric ID. `example-maintainer`
+is the GitHub login of the person who approves a publish in the `crates-io` environment. The
+adopter sets `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` before it calls `arm.yml`, or `arm.yml` fails and
+names it. The shared labels, features, merging, security, Actions, and the `crates-io` environment
+name and wait timer stay as they are. `app.permission` stays `write`.
+
+The sources apply in this order, and the first present one wins: explicit `--org-variable`, the
+environment, a repository variable, an organization variable, and the legacy fallback. The local
+`--org-variable NAME=VALUE` option is repeatable:
+
+```sh
+script/check-settings example/example_thing --org-variable CRATE_WORKFLOWS_APP_SLUG=example-smelter
 ```
 
-`organization` names the organization the template serves. `repository` names the repository whose
-workflows callers pin. `repositories_elsewhere` lists the exact `owner/name` repositories in another
-organization that count as ours. The adopter leaves the block unchanged. The runtime repository
-owner decides what counts as ours: a repository counts when its owner is the organization running
-the job, when it is `template.repository`, or when it appears in `repositories_elsewhere`. A
-repository also counts when its owner is in `CRATE_WORKFLOWS_OWN_ORGANIZATIONS`, which
-[docs/organization-variables.md](organization-variables.md) documents. An adopter sets
-`CRATE_WORKFLOWS_OWN_ORGANIZATIONS` before it calls `arm.yml`, or `arm.yml` fails and names it.
-
-### The owners entry
-
-Add one entry to the `owners` table in `settings/repository-settings.json` in this repository:
-
-```json
-{
-  "owners": {
-    "example": {
-      "team": { "org": "example", "slug": "crate-maintainers", "permission": "maintain" },
-      "app": { "slug": "example-smelter" },
-      "environment": { "reviewers": ["example-maintainer"] },
-      "rulesets": [
-        {
-          "name": "tags: only the release workflow makes one",
-          "bypass_actors": [
-            { "actor_id": 1234567, "actor_type": "Integration", "bypass_mode": "always" }
-          ]
-        }
-      ]
-    }
-  }
-}
-```
-
-`1234567` is a stand-in. `gh api /apps/example-smelter --jq .id` prints the numeric ID to put there.
-`example-maintainer` is the GitHub login of the person who approves a publish in the `crates-io`
-environment. The adopter adds only the `owners` entry. The shared labels, features, merging, security,
-Actions, and the `crates-io` environment name and wait timer stay as they are. `app.permission`
-stays `write`.
+The legacy `template` and `owners` values in `settings/repository-settings.json` and the owners in
+`helpers/crates-io-owners.txt` stay the fallback until the removal step.
 
 ### The App and the secrets
 
@@ -66,7 +47,7 @@ workflows write, and the adopter installs it on `example/example_thing`. Read it
 |---|---|---|
 | `SMELTER_APP_ID` | organization | the App's numeric ID |
 | `SMELTER_PRIVATE_KEY` | organization | the App's whole Privacy-Enhanced Mail (PEM) private key |
-| `SETTINGS_TOKEN` | organization or repository | a fine-grained personal access token (PAT) with repository Administration read-only and Contents read and write, for `settings-drift`, because `GITHUB_TOKEN` cannot carry Administration |
+| `SETTINGS_TOKEN` | organization or repository | a fine-grained personal access token (PAT) with repository Administration read-only, Contents read and write, and `Variables: read`, for `settings-drift`, because `GITHUB_TOKEN` cannot carry Administration |
 | `CRATES_IO_FIRST_PUBLISH_TOKEN` | the `crates-io` environment | a crate's first publish only, with the `publish-new` and `change-owners` scopes, for one day |
 
 A crate absent from crates.io takes the first-publish token. A crate already there uses OpenID
@@ -104,7 +85,8 @@ its base pin reaches that release, bring the copies to the pinned release by han
 A copy this repository must keep different goes in `.github/shared-copy-exceptions` as
 `<key> # <reason>`. `scaffold/README.md` lists the copies and the repository-owned files.
 
-After the copy, make three edits. `CODEOWNERS` names `@example/crate-maintainers`. `deny.toml`
+After the copy, make three edits. `CODEOWNERS` names the organization's
+`CRATE_WORKFLOWS_MAINTAINER_TEAM` value, for example `@example/crate-maintainers`. `deny.toml`
 sets `github = ["example"]`. `README.md` comes from `scaffold/README-crate.md`, with `partsfoundry`
 replaced by `example` and every placeholder filled. [The scaffold](../scaffold/README.md) describes
 the copy and the placeholders.
@@ -140,7 +122,7 @@ A crate row for a partsfoundry repository adds the package name to `helpers/own-
 same change. The change that moves the row to `published-crate` adds `published` after the name, so
 that a requirement on the new release is not held. Its author first reads the package's owners on
 crates.io (`https://crates.io/api/v1/crates/<package>/owners`) and marks it only when they are those
-in `helpers/crates-io-owners.txt`. The selftest of `helpers/architect-label-rules.py` fails while the
+in the organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` variable ([docs/organization-variables.md](organization-variables.md); legacy fallback: `helpers/crates-io-owners.txt` until the removal step). The selftest of `helpers/architect-label-rules.py` fails while the
 name or the mark is missing; it does not ask crates.io.
 
 `script/settings-census` lists each organization's repositories that are not archived and fails for
