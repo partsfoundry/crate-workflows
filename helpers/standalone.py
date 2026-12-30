@@ -496,6 +496,7 @@ def findings(root, allow_unpublished, fork_file=None, fetch=fetch_url, notes=Non
 
 def selftest():
     import tempfile
+    from unittest import mock
     ok = True
 
     def expect(label, got, want):
@@ -601,6 +602,8 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
         expect('findings refuses another owner login',
                findings(root, False, repository='partsfoundry/example'),
                ["1 architect's name line(s), first src/lib.rs:1"])
+        with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'calef/example'}):
+            expect('findings reads the owner from GITHUB_REPOSITORY', findings(root, False), [])
         (root / 'Cargo.toml').write_text(
             manifest.replace('license = "MIT OR Apache-2.0"',
                              'license = "MIT OR Apache-2.0"\n'
