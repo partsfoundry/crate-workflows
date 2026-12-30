@@ -180,6 +180,27 @@ for name in ('act', 'disarm-after-failure'):
 PY
 echo "ok"
 
+echo "==> label.yml passes the organization variables to the labeler"
+if ! "$py" -c 'import yaml' 2>/dev/null; then
+	echo "skipped: $py has no PyYAML, so the labeler's organization variables are not checked"
+else
+	"$py" - <<'PY' || fail "label.yml does not pass the organization variables to the labeler"
+import yaml
+
+path = '.github/workflows/label.yml'
+text = open(path).read()
+assert 'CRATE_WORKFLOWS_OWN_REPOSITORIES' not in text, \
+    f'{path} names CRATE_WORKFLOWS_OWN_REPOSITORIES'
+jobs = yaml.safe_load(text)['jobs']
+env = jobs['dependency'].get('env') or {}
+assert env.get('CRATE_WORKFLOWS_OWN_ORGANIZATIONS') == '${{ vars.CRATE_WORKFLOWS_OWN_ORGANIZATIONS }}', \
+    f'{path} job dependency does not set CRATE_WORKFLOWS_OWN_ORGANIZATIONS'
+assert env.get('HEAD_FROM_FORK') == '${{ github.event.pull_request.head.repo.full_name != github.repository }}', \
+    f'{path} job dependency does not set HEAD_FROM_FORK'
+PY
+fi
+echo "ok"
+
 echo "==> the labeler's write grant and the pull request's code are in separate jobs"
 "$py" - <<'PY' || fail "label.yml or label-comment.sh: the labeler's write grant is not kept apart from the pull request"
 import os

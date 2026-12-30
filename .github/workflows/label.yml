@@ -74,6 +74,9 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+    env:
+      CRATE_WORKFLOWS_OWN_ORGANIZATIONS: ${{ vars.CRATE_WORKFLOWS_OWN_ORGANIZATIONS }}
+      HEAD_FROM_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
     outputs:
       skip: ${{ steps.stand-down.outputs.skip }}
       verdict: ${{ steps.rule.outputs.verdict }}
