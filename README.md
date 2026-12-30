@@ -242,7 +242,9 @@ The shipped `template` block is:
 
 `organization` names the organization the template serves. `repository` names the repository whose
 workflows callers pin. `repositories_elsewhere` lists exact `owner/name` entries that count as ours;
-the loader refuses a glob. An adopter in another organization leaves the block unchanged. It adds
+the loader refuses a glob. A repository also counts when its owner is in
+`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`; an adopter sets that variable before it calls `arm.yml`, or
+`arm.yml` fails and names it. An adopter in another organization leaves the block unchanged. It adds
 one `owners.<org>` entry to `settings/repository-settings.json` in this repository, merged before
 apply and check. The entry carries its `team`, `app.slug`, `environment.reviewers`, and the tags
 ruleset `bypass_actors` naming its App's numeric `actor_id`. `helpers/settings_owner.py` merges a

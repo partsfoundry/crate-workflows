@@ -7,7 +7,10 @@ gets a read-only token and no secret; `pull_request_target` gets both. `judge` r
 request through the API and never checks it out. The sync job checks out Dependabot's bump as data,
 to add the shared copies, and runs none of its code. The rules are in
 `helpers/bot_pull_request.py`'s module documentation, and the jobs that act or push mint the
-release app's token.
+release app's token. A repository whose owner is one of the judging organization's own
+organizations (`CRATE_WORKFLOWS_OWN_ORGANIZATIONS`, documented in
+[docs/organization-variables.md](organization-variables.md)) is ours, as are the template
+repository and `repositories_elsewhere`.
 
 | the verdict | what the workflow does |
 |---|---|
@@ -67,11 +70,17 @@ disarm names the state it found, and a queued entry leaves the queue through `de
 when it was judged for the same reason.
 
 Inputs: `bot-paths`, the paths our app may change, one pattern a line (the scaffold's caller names
-`CHANGELOG.md` and `.github/workflows/*.yml`); `dry-run` and `pull-request`, which judge the named
-pull request and change nothing, as the selftest does. The caller sets the concurrency group, so
-that two pushes are judged one at a time (`scaffold/caller-workflows/arm.yml` does). Run
-`script/apply-settings` on a repository before it takes the caller: it creates the label, and
-without it a review fails naming the label.
+`CHANGELOG.md` and `.github/workflows/*.yml`). `dry-run` and `pull-request` judge the named pull
+request and change nothing, as the selftest does. `withhold` (provisional name, default false): when
+a caller passes `withhold: true` and the verdict is `arm`, `decide` withholds arming. It returns
+`disarm` when the pull request is armed or queued and `none` otherwise, adds no label and no
+comment, and leaves the verdict `arm`. `environment` (provisional name, default empty): when given,
+the `act` and `disarm-after-failure` jobs use that environment and read `AUTOMATION_APP_ID` and
+`AUTOMATION_APP_KEY` secrets from it. A caller that passes `environment` also passes these two
+`workflow_call` secrets by name from that environment, never `secrets: inherit` and never
+`SMELTER_PRIVATE_KEY`. The caller sets the concurrency group, so that two pushes are judged one at a
+time (`scaffold/caller-workflows/arm.yml` does). Run `script/apply-settings` on a repository before
+it takes the caller: it creates the label, and without it a review fails naming the label.
 
 This repository's own caller, `.github/workflows/arm-this-repository.yml`, names the paths the
 weekly fold writes: `CHANGELOG.md`, `CHANGELOG-archive.md`, and the fragments it deletes,
@@ -113,3 +122,4 @@ list. A fold that reaches any other path is left for a person.
   changes nothing, and a person dispatches it again with the commit.
 - The selftest's dry runs judge and decide but change nothing, so the jobs that arm, label and
   comment run only on a real pull request.
+- The `environment` form is not shown live until nifeos/nife#5539's first run.
