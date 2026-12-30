@@ -17,6 +17,7 @@
 | `.github/workflows/arm.yml` (provisional name) | every pull request event, through `pull_request_target` | `sync`, `judge`, `act`, `disarm-after-failure` |
 | `.github/workflows/arm-this-repository.yml` (provisional name) | this repository only: its own pull request events | `arm` |
 | `.github/workflows/stale-pull-requests.yml` (provisional name; read [stale-pull-requests.md](stale-pull-requests.md)) | a schedule the caller sets | `stale` |
+| `.github/workflows/agent-review.yml` (provisional name; read [agent-review.md](agent-review.md)) | pull request, review, merge group and dispatch events, through its caller | `report` |
 
 Inputs, optional unless named: `manifest-path` (default `Cargo.toml`),
 `targets` (space-separated bare-metal targets, default none), `toolchain`
@@ -84,4 +85,5 @@ Callers grant `issues: write`; without it, filing only warns. It never changes t
 The label, hold and ruled workflows act on a pull request's events, and the gate table at
 [nife-gates.md](nife-gates.md) holds the rule behind each one. The arming workflow has a document of
 its own, [arming-bot-pull-requests.md](arming-bot-pull-requests.md), and the stale-pull-request
-workflow [stale-pull-requests.md](stale-pull-requests.md).
+workflow [stale-pull-requests.md](stale-pull-requests.md). The agent review workflow has a document
+of its own, [agent-review.md](agent-review.md).
