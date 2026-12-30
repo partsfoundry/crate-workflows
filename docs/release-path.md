@@ -15,7 +15,7 @@ or an issue such as `owner/repository#<number>`. A `Correction:` line that the r
 commit also holds belongs to an earlier run and is ignored. A `Correction:` line covers its file
 until a release ships it. When a release tag (`v<version>` or `<crate>-v<version>`, without a
 pre-release suffix) before the release commit has a record that holds the line, the line covers the
-file only as that release shipped it, and a later change needs a new line or a new run. A release
+file only as that release shipped it. And a later change needs a new line or a new run. A release
 whose README and public interface equal those of the last tested version needs no new run. The gate reads the public interface from the rustdoc JSON census at the tested
 commit and the release commit, each public name with a fingerprint of its declaration. A tag-only
 run creates the pre-release tag that the run tests, and a dry run publishes nothing, so neither

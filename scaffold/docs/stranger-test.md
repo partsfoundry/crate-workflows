@@ -12,7 +12,7 @@ changed file. `<finding>` is `finding <number> of YYYY-MM-DD`, with the date of 
 issue such as `owner/repository#<number>`. A `Correction:` line covers its file until a release
 ships it. When a release tag (`v<version>` or `<crate>-v<version>`, without a pre-release suffix)
 before the release commit has a record that holds the line, the line covers the file only as that
-release shipped it, and a later change needs a new line or a new run. A release whose README and
+release shipped it. And a later change needs a new line or a new run. A release whose README and
 public interface equal those of the last tested version needs no new run.
 
 ## The two steps

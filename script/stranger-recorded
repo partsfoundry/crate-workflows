@@ -15,7 +15,7 @@ repository-relative path and its finding on a `Correction: <path> answers <findi
 `Correction:` line that the record at the tested commit also holds belongs to an earlier run and is
 ignored. A `Correction:` line covers its file until a release ships it. When a release tag
 (`v<version>` or `<crate>-v<version>`, without a pre-release suffix) before the release commit has a
-record that holds the line, the line covers the file only as that release shipped it, and a later
+record that holds the line, the line covers the file only as that release shipped it. And a later
 change needs a new line or a new run.
 
 The public interface is the rustdoc JSON census of the crate at the tested commit and at the
