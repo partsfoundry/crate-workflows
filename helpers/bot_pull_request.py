@@ -160,7 +160,7 @@ class NotFound(ReadError):
 
 
 class ModeError(Exception):
-    """A file's mode is not a regular file mode this helper accepts."""
+    """A file's mode is not a regular file mode this helper accepts (name provisional)."""
 
 
 class HttpReader:
@@ -292,7 +292,7 @@ def tree_modes(reader, repository, sha, cache):
 
 
 def read_contents(reader, repository, path, sha, cache):
-    """(bytes, executable) at a commit, or None; another mode raises ModeError."""
+    """(bytes, executable) at a commit, or None; another mode raises ModeError (name provisional)."""
     data = read_file_bytes(reader, repository, path, sha)
     if data is None:
         return None
@@ -305,7 +305,7 @@ def read_contents(reader, repository, path, sha, cache):
 
 
 def read_text_at(reader, repository, path, sha):
-    """A file's text at a commit, or None; non-UTF-8 raises ReadError."""
+    """A file's text at a commit, or None; non-UTF-8 raises ReadError (name provisional)."""
     data = read_file_bytes(reader, repository, path, sha)
     if data is None:
         return None
@@ -328,6 +328,7 @@ def local_manifest(manifest=None):
 
 
 def shared_copy_paths(manifest):
+    """The manifest's whole files and part pages (name provisional)."""
     return set(manifest['files']) | set(manifest['parts'])
 
 

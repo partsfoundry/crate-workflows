@@ -409,7 +409,8 @@ def check(repo, template):
 def synced_path(manifest, path, old_bytes, template_bytes, exceptions=()):
     """(new_bytes, changed, error): the bytes sync writes for manifest path, given the
     repository's old_bytes (None when missing) and the template's template_bytes; changed is the
-    note keys sync records; error is a string when sync refuses. Pure: reads no file."""
+    note keys sync records; error is a string when sync refuses. Pure: reads no file (name
+    provisional)."""
     exceptions = set(exceptions)
     if path in manifest['files']:
         if path in exceptions:
@@ -827,8 +828,6 @@ def bump_plan(repository, number, template_repository, head, api=gh_api):
 
     if moved_pins and (len(new_shas) != 1 or len(tags) != 1):
         not_clean.append('the moved pins do not name one release')
-    if len(new_shas) == 1 and next(iter(new_shas)) in old_shas:
-        raise PlanError(f'the new pin {next(iter(new_shas))} equals an old pin')
 
     if not_clean:
         if any_pin_moved:
@@ -836,6 +835,8 @@ def bump_plan(repository, number, template_repository, head, api=gh_api):
         return None
     if not any_pin_moved or not moved_pins:
         return None
+    if len(new_shas) == 1 and next(iter(new_shas)) in old_shas:
+        raise PlanError(f'the new pin {next(iter(new_shas))} equals an old pin')
 
     new_sha = next(iter(new_shas))
     tag = next(iter(tags))
@@ -1533,9 +1534,8 @@ def selftest():
                 ('a non-pin line', pin_text, pin_text + '  extra: 1\n'),
                 ('an added line', pin_text, pin_text.replace('jobs:\n', 'jobs:\n  x: 1\n')),
                 ('a third-party pin', pin_text,
-                 pin_text.replace('jobs:\n  ci:\n',
-                                  'jobs:\n  ci:\n    uses: taiki-e/install-action@' + '4' * 40
-                                  + ' # v1\n')),
+                 pin_text.replace(plan_pin(plan_old_sha, 'v39'),
+                                  'taiki-e/install-action@' + '4' * 40 + ' # v1')),
                 ('a prefix difference', pin_text, pin_text.replace('    uses:', '  uses:')),
                 ('a workflow swap', pin_text,
                  pin_text.replace('check.yml', 'weekly.yml'))):
