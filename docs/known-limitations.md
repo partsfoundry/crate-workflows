@@ -21,8 +21,10 @@
 - The stranger-test release gate compares the public interface through the rustdoc JSON census:
   each public name with a fingerprint of its declaration. It does not see a change to an auto
   trait, or to an implementation of a trait of this crate for a type of another crate. It cannot
-  tell apart two local types of one name that both sit behind private modules. The census builds
-  the library target, so the release of a crate with only `src/main.rs` fails.
+  tell apart two local types of one name that both sit behind private modules. An item whose value
+  comes from `env!("CARGO_PKG_VERSION")` changes its fingerprint with the version, and a constant
+  computed by a private `const fn` does not show a change to that function's result. The census
+  builds the library target, so the release of a crate with only `src/main.rs` fails.
 - `check / standalone` skips a stranger run report in four checks only. The vocabulary and spelling
   checks skip all of `docs/stranger-test-runs/`. The service-model prose and link checks skip only
   `docs/stranger-test-runs/YYYY-MM-DD.md`, so another file name there is still read. A report with a
