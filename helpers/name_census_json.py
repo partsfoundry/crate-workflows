@@ -73,7 +73,7 @@ FORMAT_VERSION = 62
 # What an item's `inner` holds, by the key the artifact uses.
 _DATA = ('struct', 'union', 'enum')
 _HIDDEN = re.compile(r'doc\s*\(\s*hidden\s*\)')
-_SPAN = re.compile(r'span: [^,{}\[\]]*?:\d+:\d+: \d+:\d+ \(#\d+\)')
+_SPAN = re.compile(r'(?:span: )?[^\s,{}\[\]()]*:\d+:\d+: \d+:\d+ \(#\d+\)')
 _DROP_ATTR_TEXT = re.compile(r'^#\[\s*(?:allow|warn|deny|forbid|doc|cfg_attr)\b')
 _DROP_ATTR_OBJECT = re.compile(r'^#\[\s*(?:doc\b|attr = (?:LintCheck|Inline)\b)')
 _DROP_KEYS = frozenset(('id', 'impls', 'items', 'implementations', 'variants',
@@ -989,6 +989,37 @@ def selftest(require_live=False):
             doc_of([10], [(10, fn('gated', 10, attrs=[cfg_a], line=10))]),
             doc_of([10], [(10, fn('gated', 10, attrs=[cfg_b], line=12))]),
             same=True, path='fixture_crate::gated')
+
+    # The cfg forms rustdoc writes with spans that have no `span: ` prefix.
+    cfg_forms = (
+        ('any',
+         '#[attr = CfgTrace([Any([NameValue { name: "feature", value: Some("a"), '
+         'span: src/lib.rs:1:11: 1:24 (#0) }, NameValue { name: "feature", value: '
+         'Some("b"), span: src/lib.rs:1:26: 1:39 (#0) }], src/lib.rs:1:10: 1:40 (#0))])]',
+         '#[attr = CfgTrace([Any([NameValue { name: "feature", value: Some("a"), '
+         'span: src/lib.rs:3:11: 3:24 (#0) }, NameValue { name: "feature", value: '
+         'Some("b"), span: src/lib.rs:3:26: 3:39 (#0) }], src/lib.rs:3:10: 3:40 (#0))])]'),
+        ('all',
+         '#[attr = CfgTrace([All([NameValue { name: "feature", value: Some("a"), '
+         'span: src/lib.rs:4:11: 4:24 (#0) }, NameValue { name: "feature", value: '
+         'Some("b"), span: src/lib.rs:4:26: 4:39 (#0) }], src/lib.rs:4:10: 4:40 (#0))])]',
+         '#[attr = CfgTrace([All([NameValue { name: "feature", value: Some("a"), '
+         'span: src/lib.rs:6:11: 6:24 (#0) }, NameValue { name: "feature", value: '
+         'Some("b"), span: src/lib.rs:6:26: 6:39 (#0) }], src/lib.rs:6:10: 6:40 (#0))])]'),
+        ('not',
+         '#[attr = CfgTrace([Not(NameValue { name: "feature", value: Some("a"), '
+         'span: src/lib.rs:7:11: 7:24 (#0) }, src/lib.rs:7:10: 7:25 (#0))])]',
+         '#[attr = CfgTrace([Not(NameValue { name: "feature", value: Some("a"), '
+         'span: src/lib.rs:9:11: 9:24 (#0) }, src/lib.rs:9:10: 9:25 (#0))])]'),
+        ('true',
+         '#[attr = CfgTrace([Bool(true, src/lib.rs:10:7: 10:11 (#0))])]',
+         '#[attr = CfgTrace([Bool(true, src/lib.rs:12:7: 12:11 (#0))])]'),
+    )
+    for label, before, after in cfg_forms:
+        compare(f'a moved cfg {label} item',
+                doc_of([10], [(10, fn('gated', 10, attrs=[{'other': before}], line=10))]),
+                doc_of([10], [(10, fn('gated', 10, attrs=[{'other': after}], line=12))]),
+                same=True, path='fixture_crate::gated')
 
     # A function's output type and header change its fingerprint.
     compare('a function output change',
