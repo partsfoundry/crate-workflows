@@ -29,7 +29,10 @@ test.
 A `git` source is read with a `rev` or a `tag`, with or without a `version`; a `branch`, an
 entry naming both `rev` and `tag`, or an entry naming neither is a shape finding.
 So is a `tag` that is not a release tag (`v<version>` or `<package>-v<version>`), or one on a
-repository outside nifeos and partsfoundry.
+repository outside the organization's `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` fact and outside the
+repositories `organization.owns` counts (the judging owner, `template.repository` and
+`repositories_elsewhere`). A missing variable on a fork pull request falls back to empty own
+organizations.
 
 A dependency is new when the base's graph does not take its package from the same source. The
 package is the name cargo resolves: the `package =` of a renamed dependency, else its key. The
@@ -132,8 +135,6 @@ GITHUB_GIT_URL = re.compile(r'https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_
 # A release tag as the release workflow names it (`tag_prefix` in helpers/crate_info.py),
 # without the package prefix, which `unread_entry` strips.
 RELEASE_TAG = re.compile(r'v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?')
-# The organizations whose repositories a `tag` may pin.
-TAG_ORGANIZATIONS = ('nifeos', 'partsfoundry')
 # The keys that leave a dependency a plain crates.io requirement.
 PLAIN_REQUIREMENT_KEYS = frozenset({'version', 'features', 'default-features', 'default_features',
                                     'optional'})
@@ -217,7 +218,7 @@ def dependency_tables(data, keys=DEPENDENCY_KEYS):
     return [(table, node) for table, node in out if isinstance(node, dict)]
 
 
-def unread_entry(name, spec):
+def unread_entry(name, spec, own_organizations=(), judging=None, template=None):
     """What `SHAPES` does not list in the dependency entry `name`, in words; '' when the rule reads it."""
     if isinstance(spec, str):
         return ''
@@ -231,14 +232,18 @@ def unread_entry(name, spec):
         return f'the wrong type is given for {json.dumps(wrong)}'
     if 'tag' in spec:
         repository = GITHUB_GIT_URL.fullmatch(spec['git'])
-        if repository is None or repository.group(1).lower() not in TAG_ORGANIZATIONS:
+        allowed = repository is not None and (
+            repository.group(1).lower() in {str(o).lower() for o in own_organizations}
+            or (judging is not None and template is not None
+                and organization.owns(repository.group(1), repository.group(2), judging, template)))
+        if not allowed:
             return 'a tag on a repository outside our organizations'
         if not RELEASE_TAG.fullmatch(spec['tag'].removeprefix(f'{name}-')):
             return f'the tag {json.dumps(spec["tag"])} is not a release tag'
     return ''
 
 
-def unread_shapes(data, path):
+def unread_shapes(data, path, own_organizations=(), judging=None, template=None):
     """One finding for each table, key or entry of a parsed manifest that `SHAPES` does not list."""
     out = []
 
@@ -252,7 +257,7 @@ def unread_shapes(data, path):
 
     def entries(where, node):
         for name, spec in table(where, node, set()).items():
-            unread = unread_entry(name, spec)
+            unread = unread_entry(name, spec, own_organizations, judging, template)
             if unread:
                 out.append(f'shape: {path}: {where}, entry {json.dumps(name)}: {unread}')
 
@@ -281,7 +286,7 @@ def dependency_sources(spec, unpublished):
 
 
 def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None, judging=None,
-                  template=None, only_read=False):
+                  template=None, only_read=False, own_organizations=()):
     """{Dependency} from one manifest's dependency tables, or () when it parses to nothing.
 
     A path dependency that resolves to a directory in `member_dirs` is left out, and so is one a
@@ -301,7 +306,7 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
     out = set()
     for table, node in dependency_tables(data, SHAPES['target'] if only_read else DEPENDENCY_KEYS):
         for name, spec in node.items():
-            if only_read and unread_entry(name, spec):
+            if only_read and unread_entry(name, spec, own_organizations, judging, template):
                 continue
             package = spec.get('package') if isinstance(spec, dict) else None
             package = package if isinstance(package, str) else name
@@ -427,7 +432,7 @@ def base_manifests(base_rev):
     return out
 
 
-def run(base_rev, diff_text, judging, template, settings, repo):
+def run(base_rev, diff_text, judging, template, settings, repo, own_organizations):
     notice = organization.mismatch_notice('architect-label-rules', judging, template)
     if notice:
         print(notice, file=sys.stderr)
@@ -454,7 +459,8 @@ def run(base_rev, diff_text, judging, template, settings, repo):
     own = organization.own_crate_names()
     base = set()
     for path, text in base_manifests(base_rev).items():
-        base |= manifest_deps(text, path, only_read=True)
+        base |= manifest_deps(text, path, only_read=True, judging=judging, template=template,
+                              own_organizations=own_organizations)
     for path in changed:
         try:
             head = open(path).read()
@@ -462,13 +468,14 @@ def run(base_rev, diff_text, judging, template, settings, repo):
             continue  # deleted in this diff; a deletion adds nothing to the graph
         if os.path.basename(path) == 'Cargo.toml':
             try:
-                found.extend(unread_shapes(tomllib.loads(head), path))
+                found.extend(unread_shapes(tomllib.loads(head), path, own_organizations,
+                                           judging, template))
             except tomllib.TOMLDecodeError as e:
                 found.append(f'shape: {path}: does not parse: {e}')
                 continue
         crate_name = package_name(os.path.join(os.path.dirname(os.path.dirname(path)), 'Cargo.toml'))
         head_deps = manifest_deps(head, path, workspace_member_dirs(path), crate_name, own,
-                                  judging, template)
+                                  judging, template, own_organizations=own_organizations)
         found.extend(finding(path, d) for d in new_dependencies(base, head_deps))
     return found
 
@@ -665,8 +672,13 @@ trybuild = "1"
            new_dependencies(manifest_deps('[dependencies]\nlog = "0.4"\n', 'a/Cargo.toml'),
                             manifest_deps('[dependencies]\nlog = "0.4.1"\n', 'b/Cargo.toml')), [])
 
+    import organization_variables
+    legacy_own_organizations = organization_variables.resolve(
+        'partsfoundry', keys=('own_organizations',), environ={}).facts['own_organizations']
+
     def unread(text):
-        return unread_shapes(tomllib.loads(text), 'Cargo.toml')
+        return unread_shapes(tomllib.loads(text), 'Cargo.toml', legacy_own_organizations,
+                             judging=owner, template=template)
 
     for spec in ('"0.4"', '{ version = "0.4" }', '{ path = "a" }', '{ path = "a", version = "0.4" }',
                  '{ git = "u", rev = "a" }', '{ git = "u", rev = "a", version = "0.4" }',
@@ -712,6 +724,21 @@ trybuild = "1"
                    [f'shape: Cargo.toml: [{table}], entry "log": {want}'])
     expect('an entry under a target is named with it', unread("[target.'cfg(a)'.dependencies]\nlog = 1\n"),
            ['shape: Cargo.toml: [target."cfg(a)".dependencies], entry "log": the value is of type int'])
+    example_tag = ('[dependencies]\nbyte_glob = { git = "https://github.com/example/byte_glob", '
+                   'tag = "v0.1.0" }\n')
+    expect('a tag pin on an own organization is read',
+           unread_shapes(tomllib.loads(example_tag), 'Cargo.toml', ('example',), 'example', template),
+           [])
+    expect('a tag pin outside own organizations and the judging owner is a shape finding',
+           unread_shapes(tomllib.loads(
+               '[dependencies]\nbyte_glob = { git = "https://github.com/partsfoundry/byte_glob", '
+               'tag = "v0.1.0" }\n'), 'Cargo.toml', ('example',), 'example', template),
+           ['shape: Cargo.toml: [dependencies], entry "byte_glob": a tag on a repository outside '
+            'our organizations'])
+    expect('a tag pin on a judging-organization repository is read through organization.owns',
+           unread_shapes(tomllib.loads(
+               '[dependencies]\nbyte_glob = { git = "https://github.com/partsfoundry/byte_glob", '
+               'tag = "v0.1.0" }\n'), 'Cargo.toml', (), 'partsfoundry', template), [])
     for key in ('patch', 'replace', 'dev_dependencies', 'build_dependencies', 'project', 'badges', 'x'):
         expect(f'[{key}] is not read', unread(f'[{key}]\n'),
                [f'shape: Cargo.toml: the manifest: the key "{key}"'])
@@ -979,30 +1006,38 @@ trybuild = "1"
             diff = subprocess.run(
                 ['git', '-C', d, 'diff', '--unified=1000000', base_rev, 'HEAD'],
                 check=True, capture_output=True, text=True).stdout
-            env = {k: v for k, v in os.environ.items() if k != 'GITHUB_REPOSITORY'}
+            env = {k: v for k, v in os.environ.items()
+                   if k != 'GITHUB_REPOSITORY' and k != 'HEAD_FROM_FORK'
+                   and not k.startswith('CRATE_WORKFLOWS_')}
             env.update(env_extra or {})
             return subprocess.run([sys.executable, script, '--base-rev', base_rev, *args], cwd=d,
                                   input=diff, capture_output=True, text=True, env=env)
 
         notice = ('this repository is owned by example, and template.organization names '
                   'partsfoundry: judging for example')
+        fork_line = ('architect-label-rules: organization variables are not available for this fork '
+                     'pull request; judging with empty own organizations')
         example_head = (base_manifest +
                         'byte_glob = { git = "https://github.com/example/byte_glob", rev = "a", version = "0.1" }\n')
-        r = cli(example_head, '--owner', 'example')
+        r = cli(example_head, '--owner', 'example',
+                env_extra={'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'example'})
         expect('--owner example approves its own repository', (r.returncode, r.stdout), (1, ''))
         expect('--owner example prints the mismatch notice once', r.stderr.count(notice), 1)
         r = cli(example_head, '--owner', 'example',
-                env_extra={'GITHUB_REPOSITORY': 'partsfoundry/other'})
+                env_extra={'GITHUB_REPOSITORY': 'partsfoundry/other',
+                           'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'example'})
         expect('--owner wins over GITHUB_REPOSITORY', (r.returncode, r.stderr.count(notice)),
                (1, 1))
-        r = cli(example_head, env_extra={'GITHUB_REPOSITORY': 'example/other'})
+        r = cli(example_head, env_extra={'GITHUB_REPOSITORY': 'example/other',
+                                         'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'example'})
         expect('GITHUB_REPOSITORY example approves its own repository',
                (r.returncode, r.stdout), (1, ''))
         expect('GITHUB_REPOSITORY example prints the mismatch notice once',
                r.stderr.count(notice), 1)
         parts_head = (base_manifest +
                       'byte_glob = { git = "https://github.com/partsfoundry/byte_glob", rev = "a", version = "0.1" }\n')
-        r = cli(parts_head, '--owner', 'example')
+        r = cli(parts_head, '--owner', 'example',
+                env_extra={'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'example'})
         expect('--owner example fires on a template-organization repository',
                (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
         expect('the firing case still prints the mismatch notice once', r.stderr.count(notice), 1)
@@ -1010,6 +1045,44 @@ trybuild = "1"
         expect('GITHUB_REPOSITORY partsfoundry fires on an example repository',
                (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
         expect('a matching owner prints no mismatch notice', r.stderr, '')
+        # An organization the legacy settings do not name must set the variable.
+        r = cli(example_head, '--owner', 'example')
+        expect('--owner example without the variable exits 2', (r.returncode, r.stdout), (2, ''))
+        expect('--owner example without the variable names it and the docs page', (
+            'CRATE_WORKFLOWS_OWN_ORGANIZATIONS is not set for organization example' in r.stderr,
+            'docs/organization-variables.md' in r.stderr), (True, True))
+        r = cli(example_head, '--owner', 'example',
+                env_extra={'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': '-bad',
+                           'HEAD_FROM_FORK': 'true'})
+        expect('a malformed variable on a fork still exits 2', (
+            r.returncode, r.stdout, 'malformed' in r.stderr,
+            'docs/organization-variables.md' in r.stderr), (2, '', True, True))
+        fork_env = {'HEAD_FROM_FORK': 'true'}
+        fork_tag = (base_manifest +
+                    'byte_glob = { git = "https://github.com/example/byte_glob", tag = "v0.1.0" }\n')
+        r = cli(fork_tag, '--owner', 'example', env_extra=fork_env)
+        expect('a fork pull request without the variable reads an example tag pin',
+               (r.returncode, r.stdout), (1, ''))
+        expect('the fork fallback line is printed once for the example tag pin',
+               r.stderr.count(fork_line), 1)
+        template_tag = (base_manifest +
+                        'crate_workflows = { git = "https://github.com/partsfoundry/crate-workflows", '
+                        'tag = "v0.1.0" }\n')
+        r = cli(template_tag, '--owner', 'example', env_extra=fork_env)
+        expect('a fork pull request without the variable reads a template.repository tag pin',
+               (r.returncode, r.stdout), (1, ''))
+        expect('the fork fallback line is printed once for the template.repository tag pin',
+               r.stderr.count(fork_line), 1)
+        foreign_fork = (base_manifest +
+                        'foreign = { git = "https://github.com/other/foreign", tag = "v0.4.0", '
+                        'version = "0.4" }\n')
+        r = cli(foreign_fork, '--owner', 'example', env_extra=fork_env)
+        expect('a fork pull request without the variable holds a foreign tag pin', (
+            r.returncode, r.stdout), (
+            0, 'shape: Cargo.toml: [dependencies], entry "foreign": a tag on a repository outside '
+               'our organizations\ndependency: Cargo.toml: foreign 0.4\n'))
+        expect('the fork fallback line is printed once for the foreign tag pin',
+               r.stderr.count(fork_line), 1)
         own_git = 'https://github.com/partsfoundry/byte_glob'
         cli(base_manifest +
             f'byte_glob = {{ git = "{own_git}", rev = "a", version = "0.1" }}\n',
@@ -1231,6 +1304,21 @@ trybuild = "1"
         expect('a settings file that is a link exits 3', (r.returncode, r.stdout), (3, ''))
         git('rm', '-q', settings_path)
         git('commit', '-qm', 'no settings file')
+        # A fork pull request in an organization the legacy settings do not name is judged with
+        # empty own organizations, and its changed settings file is still judged.
+        before_settings = head()
+        os.makedirs(os.path.join(d, '.github'), exist_ok=True)
+        with open(os.path.join(d, settings_path), 'w') as f:
+            f.write(published_text)
+        git('add', settings_path)
+        git('commit', '-qm', 'a settings file on a fork')
+        r = judge(before_settings, '--owner', 'example', '--repo', 'example/crate',
+                  env_extra={'HEAD_FROM_FORK': 'true'})
+        expect('a fork pull request in an unnamed organization judges its settings file', (
+            r.returncode, r.stdout), (0, prefix + 'the file is added for the first time\n'))
+        expect('the fork settings case prints the fork line once', r.stderr.count(fork_line), 1)
+        git('rm', '-q', settings_path)
+        git('commit', '-qm', 'no settings file after the fork case')
 
         # The labeler checks its helpers out over `.crate-workflows`, so nothing there is judged.
         os.mkdir(os.path.join(d, '.crate-workflows'))
@@ -1284,8 +1372,24 @@ def main(argv):
             print(f'architect-label-rules: GITHUB_REPOSITORY is not set; judging for '
                   f'template.organization {owner}', file=sys.stderr)
     repo = args.repo or os.environ.get('GITHUB_REPOSITORY') or None
+    import organization_variables
     try:
-        found = run(args.base_rev, sys.stdin.read(), owner, template, settings, repo)
+        facts = organization_variables.resolve(
+            owner, keys=('own_organizations',), settings=settings,
+            settings_path=args.settings, environ=os.environ).facts
+        own_organizations = facts['own_organizations']
+    except organization_variables.VariableError as e:
+        if (os.environ.get('HEAD_FROM_FORK', '').strip() == 'true'
+                and str(e).startswith('CRATE_WORKFLOWS_OWN_ORGANIZATIONS is not set for organization ')):
+            print('architect-label-rules: organization variables are not available for this fork '
+                  'pull request; judging with empty own organizations', file=sys.stderr)
+            own_organizations = ()
+        else:
+            print(f'architect-label-rules: {e}', file=sys.stderr)
+            return 2
+    try:
+        found = run(args.base_rev, sys.stdin.read(), owner, template, settings, repo,
+                    own_organizations)
     except subprocess.CalledProcessError as e:
         print(f'architect-label-rules: git failed: {e.stderr}', file=sys.stderr)
         return 3
