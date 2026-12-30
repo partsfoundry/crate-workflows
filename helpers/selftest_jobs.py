@@ -348,6 +348,7 @@ def selection_problems(tree):
          {'check', 'check-contract', 'check-fixture', 'release'}),
         ('.github/workflows/arm.yml', arm | {'release'}),
         ('.github/workflows/hold.yml', {'release'}),
+        ('.github/workflows/agent-review.yml', {'agent-review-dry-run', 'release'}),
     )
     for path, want in exact:
         check(f'{path} selects {sorted(want)}', jobs(path) == want)

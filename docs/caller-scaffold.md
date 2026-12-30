@@ -12,9 +12,9 @@ python3 ../crate-workflows/helpers/scaffold_fill.py --name <repository> --pins <
 Each caller fixes its job ids, so `check / fmt` and the other required-check names resolve. In a
 workspace, `settings_members.py` expands the checks to `check-<crate> / ...` and
 `proofs-<crate> / ...`, and the tags become `<crate>-v<version>`. The `label`, `hold`, `ruled`,
-`arm` and `stale` callers copy unchanged from `scaffold/caller-workflows/`. An adopter in another
-organization edits three files after copying. `CODEOWNERS` names its own `@<org>/<team>`,
-`deny.toml` sets `github = ["<org>"]`, and it creates `README.md` from
+`arm`, `stale` and `agent-review` callers copy unchanged from `scaffold/caller-workflows/`. An
+adopter in another organization edits three files after copying. `CODEOWNERS` names its own
+`@<org>/<team>`, `deny.toml` sets `github = ["<org>"]`, and it creates `README.md` from
 [scaffold/README-crate.md](../scaffold/README-crate.md) with its organization in place of
 `partsfoundry`. The badge gate refuses a badge that points at another repository.
 

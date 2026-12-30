@@ -16,7 +16,8 @@ publishing from the template's release workflow. This repository is where all th
 ## The reusable workflows
 
 The workflows are `check`, `proofs`, `weekly`, `mutation`, `fuzz` and `release`, with the label,
-hold, ruled and arm workflows beside them. Each one's jobs, inputs and defaults, and the full
+hold, ruled and arm workflows beside them. The agent review workflow has its own document,
+[docs/agent-review.md](docs/agent-review.md). Each one's jobs, inputs and defaults, and the full
 mutation run, are in [docs/reusable-workflows.md](docs/reusable-workflows.md); the stale-pull-request
 workflow has its own document, [docs/stale-pull-requests.md](docs/stale-pull-requests.md).
 

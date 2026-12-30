@@ -195,6 +195,95 @@ PY
 fi
 echo "ok"
 
+echo "==> agent-review.yml reports one status from the reviewer App's approval"
+if ! "$py" -c 'import yaml' 2>/dev/null; then
+	echo "skipped: $py has no PyYAML, so the agent review workflow is not checked"
+else
+	"$py" - <<'PY' || fail "agent-review.yml or its caller: the workflow shape or the grant is wired wrong"
+import yaml
+
+workflow = yaml.safe_load(open('.github/workflows/agent-review.yml'))
+call = workflow[True]['workflow_call']
+inputs = call['inputs']
+assert inputs['pull-request'].get('type') == 'number', inputs['pull-request']
+assert inputs['pull-request'].get('default') == 0, inputs['pull-request']
+assert inputs['dry-run'].get('type') == 'boolean', inputs['dry-run']
+assert inputs['dry-run'].get('default') is False, inputs['dry-run']
+assert 'permissions' not in workflow, 'agent-review.yml names permissions, and must take the caller grant'
+jobs = workflow['jobs']
+assert list(jobs) == ['report'], f'agent-review.yml jobs are {list(jobs)}'
+job = jobs['report']
+assert 'permissions' not in job, 'the report job names permissions, and must take the caller grant'
+assert job.get('runs-on') == 'ubuntu-latest', job.get('runs-on')
+assert job.get('timeout-minutes') == 10, job.get('timeout-minutes')
+concurrency = workflow['concurrency']
+assert concurrency.get('cancel-in-progress') is False, concurrency.get('cancel-in-progress')
+group = concurrency.get('group', '')
+for needle in ('inputs.dry-run', 'github.run_id', 'github.event.pull_request',
+               'github.event.pull_request.head.repo.full_name',
+               'github.event.merge_group.head_ref', 'inputs.pull-request'):
+    assert needle in group, f'the concurrency group does not name {needle}'
+steps = job['steps']
+checkouts = [s for s in steps if s.get('uses', '').startswith('actions/checkout@')]
+assert len(checkouts) == 1, f'report has {len(checkouts)} checkout steps, and must have one'
+with_ = checkouts[0].get('with') or {}
+assert with_.get('repository') == '${{ job.workflow_repository }}', with_
+assert with_.get('ref') == '${{ job.workflow_sha }}', with_
+assert with_.get('path') == '.crate-workflows', with_
+assert with_.get('sparse-checkout') == 'helpers', with_
+assert with_.get('persist-credentials') is False, with_
+for step in steps:
+    assert 'continue-on-error' not in step, f'a step of report sets continue-on-error: {step.get("name")}'
+report_steps = [s for s in steps if 'helpers/agent_review.py report' in s.get('run', '')]
+assert len(report_steps) == 1, f'{len(report_steps)} steps run helpers/agent_review.py report'
+report = report_steps[0]
+env = report.get('env') or {}
+assert env.get('GH_TOKEN') == '${{ github.token }}', env.get('GH_TOKEN')
+for name in ('EVENT_NAME', 'EVENT_PR', 'EVENT_HEAD', 'HEAD_FROM_FORK', 'MERGE_GROUP_HEAD_SHA',
+             'MERGE_GROUP_BASE_REF', 'MERGE_GROUP_HEAD_REF', 'INPUT_PR', 'DRY_RUN'):
+    value = env.get(name, '')
+    assert ('${{ github.event' in value or '${{ inputs.' in value), (name, value)
+assert 'TARGET_URL' in env, 'report does not set TARGET_URL'
+assert '${{' not in report.get('run', ''), 'a run of report expands an expression into its script'
+caller = yaml.safe_load(open('scaffold/caller-workflows/agent-review.yml').read().replace('@PINS@', '@main'))
+on = caller[True]
+assert 'edited' in on['pull_request']['types'], 'the caller does not run on an edited pull request'
+assert on['pull_request_review']['types'] == ['submitted', 'edited', 'dismissed'], on['pull_request_review']
+assert on['merge_group']['types'] == ['checks_requested'], on['merge_group']
+dispatch = on['workflow_dispatch']['inputs']['pull-request']
+assert dispatch.get('type') == 'number', dispatch
+assert dispatch.get('required') is True, dispatch
+three = {'contents': 'read', 'pull-requests': 'read', 'statuses': 'write'}
+caller_grant = caller.get('permissions') or {}
+if caller_grant != three:
+    wrong = [f'{name}: {level}' for name, level in sorted(three.items())
+             if caller_grant.get(name) != level]
+    wrong += [f'{name}: {level}' for name, level in sorted(caller_grant.items())
+              if name not in three]
+    raise AssertionError('the caller grants ' + ', '.join(wrong) + f', not exactly {three}')
+caller_jobs = caller['jobs']
+assert list(caller_jobs) == ['agent-review'], list(caller_jobs)
+caller_job = caller_jobs['agent-review']
+assert 'permissions' not in caller_job, 'the agent-review job overrides the caller permissions'
+assert caller_job.get('uses') == 'partsfoundry/crate-workflows/.github/workflows/agent-review.yml@main', caller_job.get('uses')
+pr_value = (caller_job.get('with') or {}).get('pull-request', '')
+assert 'inputs.pull-request' in pr_value and '0' in pr_value, pr_value
+selftest = yaml.safe_load(open('.github/workflows/selftest.yml'))['jobs']
+dry = selftest['agent-review-dry-run']
+assert dry.get('permissions') == {'contents': 'read', 'pull-requests': 'read'}, dry.get('permissions')
+assert 'statuses' not in (dry.get('permissions') or {}), dry.get('permissions')
+assert dry.get('uses') == './.github/workflows/agent-review.yml', dry.get('uses')
+dry_with = dry.get('with') or {}
+assert dry_with.get('dry-run') is True, dry_with
+assert dry_with.get('pull-request') == 202, dry_with
+release_needs = selftest['release'].get('needs', [])
+if isinstance(release_needs, str):
+    release_needs = [release_needs]
+assert 'agent-review-dry-run' in release_needs, 'release does not need agent-review-dry-run'
+PY
+fi
+echo "ok"
+
 echo "==> the remaining workflows pass the organization variables to the helper steps"
 if ! "$py" -c 'import yaml' 2>/dev/null; then
 	echo "skipped: $py has no PyYAML, so the remaining workflows' organization variables are not checked"
@@ -377,7 +466,7 @@ echo "==> python selftests"
 # gap in this list rather than an invisible gap in a grep.
 for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names error_names british_spelling stranger_reports service_model contract_names question_shape ordinals organization organization_variables standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
 	base_token_head_check clippy_record issue_forms native_priority memory_fence organization_rename workflow_checkout_retry workflow_parses observed_failing counted_claims stdlib_imports cache_save_scope \
-	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies own_dependency_owners existing_tag newest_tag semver_baseline semver_build_code semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage settings_labels repository_settings settings_list scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on selftest_jobs shared_copies; do
+	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions agent_review kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies own_dependency_owners existing_tag newest_tag semver_baseline semver_build_code semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage settings_labels repository_settings settings_list scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on selftest_jobs shared_copies; do
 	"$py" "helpers/$f.py" --selftest
 done
 "$py" script/check-settings --selftest

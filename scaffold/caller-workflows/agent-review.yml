@@ -1,0 +1,30 @@
+# Calls the shared agent review workflow (provisional name) on pull request events, review events,
+# merge group checks, and a manual dispatch for a pull request from a fork. The workflow posts one
+# commit status with context `agent review`, which is the required-check context and not the job
+# name. Nothing requires it yet.
+name: agent review
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited]
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  merge_group:
+    types: [checks_requested]
+  workflow_dispatch:
+    inputs:
+      pull-request:
+        description: The pull request to report on, when its events cannot post a status (a pull request from a fork).
+        required: true
+        type: number
+
+permissions:
+  contents: read
+  pull-requests: read
+  statuses: write
+
+jobs:
+  agent-review:
+    uses: partsfoundry/crate-workflows/.github/workflows/agent-review.yml@PINS@
+    with:
+      pull-request: ${{ inputs.pull-request || 0 }}
