@@ -20,7 +20,7 @@ An adopter in another organization also sets `deny.toml`'s `github = ["<org>"]`,
 place of `partsfoundry`. The organization's values come from the six organization variables of
 [docs/organization-variables.md](organization-variables.md); the legacy values in
 `settings/repository-settings.json` and `helpers/crates-io-owners.txt` remain the fallback until
-the removal step. The badge gate refuses a badge that points at another repository.
+the removal step. The badge gate accepts a badge that points at the repository running the check or at the repository the crate's `Cargo.toml` names, and refuses any other.
 
 The release carries the shared copies that `shared-copies.toml` lists: the whole files, the part
 of `docs/stranger-test.md` before `Last run:`, and the listed `CONTRIBUTING.md` sections. The

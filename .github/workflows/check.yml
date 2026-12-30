@@ -541,8 +541,9 @@ jobs:
       # The badge row directly under the README's title (helpers/readme_badges.py): the check and
       # proofs status of this repository's own caller workflows on main, the license and the
       # minimum Rust version, each in the one form the helper's header states, so a badge that
-      # links another repository or a minimum Rust version that disagrees with `rust-version` is a
-      # finding, and a finding fails this job, a required check. The crates.io and docs.rs pair
+      # links a repository that is neither the one running the check nor the one `Cargo.toml`
+      # names, or a minimum Rust version that disagrees with `rust-version`, is a finding, and a
+      # finding fails this job, a required check. The crates.io and docs.rs pair
       # belongs to a crate that is on crates.io and to no other, so the step asks crates.io; trouble
       # reaching it prints a notice and leaves the pair unjudged for the run, never a red job
       # (weekly / crates.io badges judges the pair again and does fail). A crate that may not be

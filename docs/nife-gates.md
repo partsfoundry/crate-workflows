@@ -22,7 +22,7 @@
 | toolchain drift and bump | weekly build on newest stable and beta | `weekly / drift` |
 | MSRV build | the manifest's `rust-version` builds and tests | `weekly / msrv` |
 | semver check | cargo-semver-checks against the previous release tag (`--baseline-rev`), weekly, as a report | `weekly / semver`; the labeler runs it per pull request (below) |
-| `script/crate-standalone` | the file, license, vocabulary and lint checks run in the repository itself; the vocabulary check skips `docs/stranger-test-runs/`, where a stranger run's report is committed unchanged | `check / standalone` |
+| `script/crate-standalone` | the file, license, vocabulary and lint checks run in the repository itself; the vocabulary check skips `docs/stranger-test-runs/`, where a stranger run's report is committed unchanged, and does not report the owner login of the crate's own repository (from its `Cargo.toml` `repository` or `GITHUB_REPOSITORY`) | `check / standalone` |
 | file-length ratchet, 2,000 lines | same limit, no baseline file (a new repository starts under the cap) | `check / standalone` |
 | comment-block ratchet, 40 lines | same rule | `check / standalone` |
 | workspace lints | `unsafe_op_in_unsafe_fn`, `missing_docs`, and `unexpected_cfgs` naming `cfg(kani)` required in the crate's own `[lints]` | `check / standalone` |
