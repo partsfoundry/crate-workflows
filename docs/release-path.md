@@ -156,10 +156,11 @@ change, or for `caller_permissions` the missing permission in the named file and
 whose fix needs a design, a decision or more than the pin move gets its own `triaged` issue in
 its repository instead when `--own-issue <owner>/<name>` names it. A caller with an open issue
 of its own for the check keeps that issue and gets no line. A caller whose own issue cannot be
-read or filed stays on the checklist, and the run exits 1. A full census that refuses no
-caller closes the checklist issue; a run narrowed with `--repo` or `--org` changes or removes only
-the lines of the callers it censused and leaves the others, and it never closes the issue for the
-others. A rerun rewrites the lines only when the refused findings change and
+read or filed stays on the checklist, and the run exits 1. A full census of every served
+organization (`--org` without `--repo`) replaces every line whose owner was named with `--org`. It
+closes the checklist issue when no caller line remains. A run narrowed with `--repo` changes or
+removes only the lines of the callers it censused and leaves the others; it never closes the issue
+for the others. A rerun rewrites the lines only when the refused findings change and
 adds a comment; when a caller's main moves but the lines are unchanged, the census refreshes the
 commit and title without a comment. Filing the checklist needs write access to the issues of
 partsfoundry/crate-workflows, and `--own-issue` needs write access to each named caller's

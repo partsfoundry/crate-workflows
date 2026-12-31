@@ -307,7 +307,9 @@ first commit by [the empty-repository bootstrap order](docs/adopting-this-templa
 
 ```sh
 gh repo create partsfoundry/example_thing --public --clone
-script/apply-settings partsfoundry/example_thing --cargo-toml /path/to/Cargo.toml   # before the first push
+# create example_thing/.github/repository-settings.toml with its profile, description, topics and site
+script/apply-settings partsfoundry/example_thing --cargo-toml /path/to/Cargo.toml \
+  --repository-settings example_thing/.github/repository-settings.toml   # before the first push
 cd example_thing
 cp -R ../crate-workflows/scaffold/. .
 python3 ../crate-workflows/helpers/scaffold_fill.py --name example_thing --pins <release SHA> --tag <release tag> .

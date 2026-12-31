@@ -43,10 +43,13 @@ Add the `description` to the manifest, not a `description` key to
    Create the `crates-io` environment reviewer through `apply-settings` or by hand. Set the
    organization fork approval policy in organization settings. The canary needs no
    `CRATES_IO_FIRST_PUBLISH_TOKEN` while `publish = false`.
-4. From a checkout of this repository, run the settings apply before the first push:
+4. From a checkout of this repository, create `.github/repository-settings.toml` in the canary
+   with `profile = "unpublished-crate"` (the manifest carries its description; add `topics` for
+   any the canary needs beyond the shared ones), then run the settings apply before the first push:
 
    ```sh
-   script/apply-settings example/crate-workflows-test --cargo-toml <path to the canary Cargo.toml>
+   script/apply-settings example/crate-workflows-test --cargo-toml <path to the canary Cargo.toml> \
+     --repository-settings <path to the canary .github/repository-settings.toml>
    ```
 
    Finish by hand any refused organization-scope step: create the `crate-maintainers` team and

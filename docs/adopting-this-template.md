@@ -153,8 +153,18 @@ Run these from a Linux checkout of this repository, with `gh` authenticated. Run
 the first push:
 
 ```sh
-script/apply-settings example/example_thing --cargo-toml <path to Cargo.toml>
+script/apply-settings example/example_thing --cargo-toml <path to Cargo.toml> \
+  --repository-settings <path to .github/repository-settings.toml>
 script/check-settings example/example_thing
+```
+
+Create `.github/repository-settings.toml` before that run. It carries the profile, description,
+topics and site; a library before its first release starts with:
+
+```toml
+profile = "unpublished-crate"
+description = "Example thing."
+topics = ["example"]
 ```
 
 A repository that is a Cargo workspace of several members passes each crate with `--member`; both
@@ -168,8 +178,8 @@ takes only a deferrable rule name, so a typo fails rather than deferring nothing
 The first push must wait for `apply-settings`, because the Actions allowlist rejects a run that
 arrives before it. Before `apply-settings`, the root `Cargo.toml` needs a `description`, or
 `.github/repository-settings.toml` needs one; `apply-settings` refuses a crate with none of them.
-`--cargo-toml` reads a local manifest, since a new
-repository has no default branch yet. The check ends with:
+`--cargo-toml` reads a local manifest and `--repository-settings` reads the local settings file,
+since a new repository has no default branch yet to read either from. The check ends with:
 
 ```text
 ==> check-settings: example/example_thing matches the template

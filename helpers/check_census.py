@@ -48,10 +48,10 @@ the same way, with the existing per-caller body and title. Each new issue has it
 field set to Medium, and its text carries no Priority level. A refused caller whose repository
 already has an open issue with this check's marker, opened by an owner, member or collaborator, is
 handled as if `--own-issue` named it. A caller whose own issue cannot be read or filed stays on
-the checklist, and the run exits 1. A census that refuses no caller closes the checklist issue
-when no other caller line remains; a run narrowed with `--repo` or `--org` changes or removes only
-the lines of the callers it censused and leaves the others, and it never closes the issue for the
-others. A rerun whose lines differ rewrites the checklist
+the checklist, and the run exits 1. A run with `--org` and no `--repo` replaces every line whose owner was
+named with `--org`, and closes the checklist issue when no line remains; a run with `--repo`
+changes or removes only the lines of the callers it censused and leaves the others, and it never
+closes the issue for the others. A rerun whose lines differ rewrites the checklist
 issue and adds a comment; a rerun whose lines are unchanged but whose title or body differs
 refreshes it without a comment; an unchanged issue is left as it is. A caller the census cannot
 judge files or closes nothing at all.
@@ -713,17 +713,22 @@ def file_issue(api, caller, findings, check, version, template, sha, out=None, e
     return number
 
 
-def file_checklist_issue(api, repo, check, version, results, own, today, complete, out=None,
-                         err=None):
-    """Open, leave, refresh or rewrite the template repository's checklist issue; return its number."""
+def file_checklist_issue(api, repo, check, version, results, own, today, replace_owners,
+                         out=None, err=None):
+    """Open, leave, refresh or rewrite the template repository's checklist issue; return its number.
+    `replace_owners` names the lowercase owners whose old checklist lines this run replaces; a line
+    of any other owner is kept."""
     out, err = out or sys.stdout, err or sys.stderr
     existing = open_issue(api, repo, check, trusted_author=True)
     entries = {}
-    if not complete and existing is not None:
+    if existing is not None:
         for bullet in scope_bullets(existing.get('body')):
             found = CHECKLIST_BULLET.match(bullet)
             if found:
-                entries[found.group(1)] = bullet
+                name = found.group(1)
+                owner = name.split('/', 1)[0].lower()
+                if owner not in replace_owners:
+                    entries[name] = bullet
     for result in results:
         caller_repo = result['caller']['repo']
         key = caller_repo.lower()
@@ -952,13 +957,13 @@ def census(args, api, fetch, today, out=None, err=None):
                 own.discard(repo.lower())
                 continue
             refused.append((repo, number, 'own', False))
-        complete = not args.repo and not args.org
+        replace_owners = set() if args.repo else {org.lower() for org in args.org}
         checklist_number = None
         if results:
             try:
                 checklist_number = file_checklist_issue(
                     api, template['repository'], args.check, args.version, results, own, today,
-                    complete, out, err)
+                    replace_owners, out, err)
             except ApiError as e:
                 print(f'::error:: check-census: checklist issue not filed in '
                       f'{template["repository"]}: {e}', file=err)
@@ -1852,6 +1857,36 @@ def selftest():
         want(checklist[0]['state'] == 'open',
              f'a passing --org run must leave the checklist open, got {checklist[0]}')
         write_fixture('example/caller', 'src/lib.rs', 'pub fn start() {}\n')
+
+        # 8b3. A full census of the served organizations drops a stale line and closes the issue.
+        close_api = FakeApi()
+        close_api.repos = api.repos
+        close_api.workflows = api.workflows
+        close_api.orgs = {
+            'example': [
+                {'full_name': 'example/clean', 'default_branch': 'main',
+                 'private': False, 'archived': False},
+                {'full_name': 'example/archived_caller', 'default_branch': 'main',
+                 'private': False, 'archived': True}],
+            'other': [],
+        }
+        close_api.issues['example/template'] = [{
+            'number': 1, 'title': 'old checklist', 'state': 'open', 'priority': None,
+            'author_association': 'OWNER', 'labels': [],
+            'body': '<!-- check-census: ordinals -->\n\n### Scope\n\n'
+                    '- [ ] `example/archived_caller`: in `src/lib.rs`, rename the fn '
+                    '`second_boot` (line 1) by the standing naming rule\n\n'
+                    '### Acceptance\n\nnone'}]
+        code, shown, errored = run(['census', '--check', 'ordinals', '--file-issue',
+                                    '--org', 'example', '--org', 'other'],
+                                   close_api, fetch, root)
+        want(code == 0, f'a full census closing a stale line must exit 0, got {code}: {errored}')
+        stale = close_api.issues['example/template'][0]
+        want(stale['state'] == 'closed' and stale.get('state_reason') == 'completed' and
+             'This census refuses no caller; closing.'
+             in close_api.comments.get('example/template', []),
+             f'a full census must drop a stale line from an archived repository and close the '
+             f'issue, got {stale} and {close_api.comments.get("example/template")}')
 
         # 8c. The design-or-decision exception: --own-issue files the caller's own triaged issue.
         write_fixture('example/caller', 'src/lib.rs', 'pub fn second_boot() {}\n')
