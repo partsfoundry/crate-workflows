@@ -153,7 +153,7 @@
 
 ## The template's own settings
 
-`settings/repository-settings.json` gives this repository the profile `not-rust`. The profile leaves
+`.github/repository-settings.toml` gives this repository the profile `not-rust`. The profile leaves
 features, merging, topics, the environment and rulesets to this repository, and `script/check-settings
 partsfoundry/crate-workflows` prints each as declined. It then reports three differences, and each is
 a choice this repository made:

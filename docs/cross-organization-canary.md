@@ -15,9 +15,8 @@ reference canary. Copy [sample/](../sample) as the fixture crate, and set the pa
 `[package]` table. Add `docs/stranger-test.md` with `Last run: YYYY-MM-DD` and `Tested: <tag or commit>` lines from a stranger run. Add
 `allow-unpublished: true` under `with:` in the copied `ci.yml`.
 
-Add the `description` to the manifest, not a `descriptions` entry to
-`settings/repository-settings.json`: the text belongs to the canary's own manifest, and a shared
-entry would outlive a throwaway repository.
+Add the `description` to the manifest, not a `description` key to
+`.github/repository-settings.toml`: the text belongs to the canary's own manifest.
 
 ### The steps
 
@@ -44,10 +43,13 @@ entry would outlive a throwaway repository.
    Create the `crates-io` environment reviewer through `apply-settings` or by hand. Set the
    organization fork approval policy in organization settings. The canary needs no
    `CRATES_IO_FIRST_PUBLISH_TOKEN` while `publish = false`.
-4. From a checkout of this repository, run the settings apply before the first push:
+4. From a checkout of this repository, create `.github/repository-settings.toml` in the canary
+   with `profile = "unpublished-crate"` (the manifest carries its description; add `topics` for
+   any the canary needs beyond the shared ones), then run the settings apply before the first push:
 
    ```sh
-   script/apply-settings example/crate-workflows-test --cargo-toml <path to the canary Cargo.toml>
+   script/apply-settings example/crate-workflows-test --cargo-toml <path to the canary Cargo.toml> \
+     --repository-settings <path to the canary .github/repository-settings.toml>
    ```
 
    Finish by hand any refused organization-scope step: create the `crate-maintainers` team and
@@ -98,6 +100,6 @@ requests: it targets partsfoundry's owner and canary and uses partsfoundry's App
 the pins by hand, or with its own automation. The organization-scope setup is the adopter's: the
 team, the App installation and the fork approval policy. The crate's crates.io trusted publisher,
 its owners and `CRATES_IO_FIRST_PUBLISH_TOKEN` are the adopter's when it publishes. The template's
-shared data lists (`helpers/own-crates.txt`, `extra_topics` and `descriptions`) name partsfoundry's
-crates, and change only by pull request here. The canary stays `publish = false` and exercises the
+shared data list (`helpers/own-crates.txt`) names partsfoundry's crates, and changes only by pull
+request here. The canary stays `publish = false` and exercises the
 dry-run path only.

@@ -6,8 +6,7 @@
 The weekly `settings-drift` job runs this against the pinned template's own settings file, so the
 comparison is always against the version of the template the caller actually runs. The profile and
 values come from `.github/repository-settings.toml` on the repository's default branch
-(`helpers/repository_settings.py`, provisional name), with the `kinds` table and the repository's
-row in `settings/repository-settings.json` as the fallback, and merge over the shared values
+(`helpers/repository_settings.py`, provisional name), and merge over the shared values
 (helpers/settings_profile.py); the values that differ by organization come from
 `helpers/organization_variables.py` in this order: explicit `--org-variable NAME=VALUE`,
 environment, repository variables, organization variables and the legacy settings values
@@ -20,12 +19,11 @@ variable; the repository value wins (see <DOCS_URL>)` line and does not make it 
 `VariableError` prints `check-settings: <e>` and exits 2. An unknown or malformed `--org-variable`
 exits 2. The run prints `settings source:
 <label>` then `profile: <name>`, and a section the profile declines prints the sentence naming who
-judges it, so a declined section cannot read as a pass. A repository with no file and no table row
-exits 2 as `unclassified`: this template judges a repository only after a person says what it
-delivers. A file read that is not a 404 (an API failure), an invalid file, or a file that disagrees
-with its row is a distinct error and exits 2, never a pass. The run fails when the profile
-contradicts whether the root `Cargo.toml` exists, and treats an unreadable evidence read as a
-finding. A setting
+judges it, so a declined section cannot read as a pass. A repository with no file exits 2 as
+`unclassified`: this template judges a repository only after a person says what it delivers. A
+file read that is not a 404 (an API failure) or an invalid file is a distinct error and exits 2,
+never a pass. The run fails when the profile contradicts whether the root `Cargo.toml` exists, and
+treats an unreadable evidence read as a finding. A setting
 changed by hand in the web interface is a red run, not a surprise; the run's output names the
 setting, the value the file rules, and the value the repository now has.
 A Cargo workspace repository of several members passes every member with `--member`. Without a
@@ -50,8 +48,9 @@ policy) and allowlist (patterns compared exactly), the `crates-io` environment's
 rule with its parameters), and the label set. The label comparison checks the colors of both kinds
 of palette label and reports a live label the palette does not name; a second-kind label the
 repository lacks is not reported. The homepage follows the rule in
-helpers/settings_homepage.py: an own-site entry is used as it stands, a package on crates.io whose
-`repository` field names this repository takes `https://docs.rs/<package>`, and every other
+helpers/settings_homepage.py: a `site` key in `.github/repository-settings.toml` is used as it
+stands, a package on crates.io whose `repository` field names this repository takes
+`https://docs.rs/<package>`, and every other
 repository has the empty homepage. `--crate` names the package looked up, defaulting to the
 repository name. Trouble reaching crates.io prints a notice and skips that one judgment. What it
 does not read: team membership and app installation permissions, which need organization scopes;
@@ -280,10 +279,9 @@ def required_check_diffs(repo, required, jobs_for):
 
 def description_diffs(repo, live, s, cargo_toml=None, standalone=True):
     """The live description against the repository's Cargo.toml `description` (read from the default
-    branch when `cargo_toml` is None), or a `description` key in `.github/repository-settings.toml`
-    (fallback: its entry in the `descriptions` table). A repository with no description is a
-    finding, never a fallback. `standalone` is the crate rule that a description may not name nife;
-    a program's description may."""
+    branch when `cargo_toml` is None), or a `description` key in `.github/repository-settings.toml`.
+    A repository with no description is a finding, never a fallback. `standalone` is the crate rule
+    that a description may not name nife; a program's description may."""
     try:
         want = settings_description.description(
             s, repo, cargo_toml if cargo_toml is not None
@@ -517,9 +515,9 @@ def selftest():
             ('own-site match without a lookup', 'o/theirsite', 'https://theirsite.example',
              'theirsite', must_not_ask, 0, None, None),
             ('own-site drift', 'o/theirsite', 'https://other.example', 'theirsite', {}, 1, None, None),
-            ('wrong owner for ext4', 'nifeos/ext4', 'https://docs.rs/ext4', 'ext4',
+            ('wrong owner for ext4', 'example/ext4', 'https://docs.rs/ext4', 'ext4',
              {'ext4': (True, 'https://github.com/FauxFaux/ext4-rs')}, 1, None, 'FauxFaux/ext4-rs'),
-            ('wrong owner for rsext4', 'partsfoundry/rsext4', 'https://docs.rs/rsext4', 'rsext4',
+            ('wrong owner for rsext4', 'example/rsext4', 'https://docs.rs/rsext4', 'rsext4',
              {'rsext4': (True, 'https://github.com/Starry-OS/rsext4')}, 1, None,
              'Starry-OS/rsext4'),
             ('a docs link to a missing crate', 'o/r', 'https://docs.rs/ghost', 'r',
@@ -695,21 +693,14 @@ def selftest():
         ok = False
         print('FAIL warning_line escaping: ' + repr(warning_line('a 50% b\r\nc\nd')))
 
-    real = json.loads(SETTINGS.read_text())
-    not_judged = [repo for repo in (real.get('kinds') or {}) if not repo.startswith('_')
-                  and not settings_profile.judged(
-                      settings_profile.for_repository(real, repo)[2], 'metadata')]
-    if not_judged:
-        ok = False
-        print(f'FAIL every profile judges metadata; these do not: {not_judged}')
     workspace = (Path(__file__).resolve().parent.parent / 'fixtures' / 'settings-runs' /
                  'workspace-Cargo.toml').read_text()
-    refusal = ('partsfoundry/rsext4 is a workspace of ext4_server, rsext4_volume, '
+    refusal = ('example/rsext4 is a workspace of ext4_server, rsext4_volume, '
                'ext4_server_program, ext4_oracle; pass each with --member')
-    if settings_members.workspace_refusal('partsfoundry/rsext4', workspace, []) != refusal:
+    if settings_members.workspace_refusal('example/rsext4', workspace, []) != refusal:
         ok = False
         print('FAIL the workspace refusal is not the one the fixture manifest gives')
-    if settings_members.workspace_refusal('partsfoundry/rsext4', workspace,
+    if settings_members.workspace_refusal('example/rsext4', workspace,
                                           ['ext4_server']) is not None:
         ok = False
         print('FAIL a workspace with a member still refuses')
@@ -803,8 +794,7 @@ def main(argv):
     except settings_profile.Unclassified as e:
         print(f'check-settings: {e}', file=sys.stderr)
         return 2
-    except (repository_settings.Unreadable, repository_settings.Invalid,
-            repository_settings.Disagreement) as e:
+    except (repository_settings.Unreadable, repository_settings.Invalid) as e:
         print(f'check-settings: {e}', file=sys.stderr)
         return 2
     profile, by_profile, declined = resolution.profile, resolution.settings, resolution.declined

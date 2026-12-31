@@ -1,22 +1,20 @@
 #!/usr/bin/env python3
-"""Read a repository's own settings file, `.github/repository-settings.toml`, or its table row.
+"""Read a repository's own settings file, `.github/repository-settings.toml`, the only source.
 
     python3 repository_settings.py --selftest
 
 A repository's own values live in `.github/repository-settings.toml` on its default branch, read
-through the GitHub API (`fetch`), and fall back to the repository's row in
-`settings/repository-settings.json` when the file is absent (HTTP 404). `load` returns a
-`Resolution` that says which source answered and what label names it; when both the file and the
-table row exist they must resolve to the same values, or `load` raises `Disagreement` naming the
-fields. `parse`, `resolve` and `from_text` refuse a file that is not TOML or not what the template
-accepts with `Invalid` without naming the file, so `load` can prefix the label it would carry.
+through the GitHub API (`fetch`). `load` returns a `Resolution` that says which source answered
+(the file) and what label names it. A repository with no file raises
+`settings_profile.Unclassified`, because the settings tables no longer carry a row. `parse`,
+`resolve` and `from_text` refuse a file that is not TOML or not what the template accepts with
+`Invalid` without naming the file, so `load` can prefix the label it would carry.
 
 Name: provisional, from partsfoundry/crate-workflows#534. The module, its public names and the
 `.github/repository-settings.toml` path are provisional until calef's naming pass.
 """
 
 import collections
-import copy
 import json
 import subprocess
 import sys
@@ -45,17 +43,6 @@ class Unreadable(Exception):
 
 class Invalid(Exception):
     """The file was read, but it is not TOML or not what the template accepts."""
-
-
-class Disagreement(Exception):
-    """The file and the table row exist and resolve differently."""
-
-    def __init__(self, repo, fields):
-        self.repo = repo
-        self.fields = list(fields)
-        super().__init__(
-            f'{repo}: the table row in settings/repository-settings.json and {SETTINGS_PATH} '
-            f'differ in: {", ".join(self.fields)}')
 
 
 Resolution = collections.namedtuple('Resolution', 'profile settings declined source label')
@@ -163,67 +150,8 @@ def from_text(settings, repo, text):
     return resolve(settings, repo, parse(text))
 
 
-def from_table(settings, repo):
-    """(profile, merged settings, declined sections) for `repo`'s row in the table, narrowed to the
-    repository's own entries in the per-repository tables."""
-    profile, merged, declined = settings_profile.for_repository(settings, repo)
-    name = repo.split('/')[-1]
-    for key in OWN_TABLES:
-        table = merged.get(key)
-        entry = table.get(name) if isinstance(table, dict) else None
-        if entry:
-            merged[key] = {name: entry}
-        else:
-            merged.pop(key, None)
-    return profile, merged, declined
-
-
-def _strip_readme(value):
-    """`value` without any key named `_readme`, at any depth."""
-    if isinstance(value, dict):
-        return {k: _strip_readme(v) for k, v in value.items() if k != '_readme'}
-    if isinstance(value, list):
-        return [_strip_readme(v) for v in value]
-    return value
-
-
-def _canonical(settings):
-    """The merged settings with `_readme` removed and the unordered lists sorted."""
-    value = _strip_readme(settings)
-    if not isinstance(value, dict):
-        return value
-    actions = value.get('actions')
-    if isinstance(actions, dict) and isinstance(actions.get('patterns_allowed'), list):
-        value['actions'] = dict(actions, patterns_allowed=sorted(actions['patterns_allowed']))
-    metadata = value.get('metadata')
-    if isinstance(metadata, dict) and isinstance(metadata.get('topics'), list):
-        value['metadata'] = dict(metadata, topics=sorted(metadata['topics']))
-    extra = value.get('extra_topics')
-    if isinstance(extra, dict):
-        value['extra_topics'] = {
-            key: sorted(topics) if isinstance(topics, list) else topics
-            for key, topics in extra.items()}
-    return value
-
-
-def diff_fields(table, file):
-    """The fields in which the table resolution `table` and the file resolution `file` differ."""
-    table_profile, table_settings, table_declined = table
-    file_profile, file_settings, file_declined = file
-    if table_profile != file_profile:
-        return ['profile']
-    if _strip_readme(table_declined or {}) != _strip_readme(file_declined or {}):
-        return ['declined']
-    table_canonical = _canonical(table_settings)
-    file_canonical = _canonical(file_settings)
-    keys = sorted(set(table_canonical) | set(file_canonical))
-    return [key for key in keys
-            if key not in table_canonical or key not in file_canonical
-            or table_canonical[key] != file_canonical[key]]
-
-
 def load(settings, repo, local=None, fetch_fn=None):
-    """A `Resolution` for `repo`: from its own file when one exists, else from its table row."""
+    """A `Resolution` for `repo` from its own file; `Unclassified` when it has no file."""
     if local is not None:
         label = f'{SETTINGS_PATH} (local {local})'
         try:
@@ -235,21 +163,13 @@ def load(settings, repo, local=None, fetch_fn=None):
         try:
             text = (fetch_fn or fetch)(repo)
         except Missing:
-            profile, merged, declined = from_table(settings, repo)
-            return Resolution(profile, merged, declined, 'table',
-                              'settings/repository-settings.json (table row)')
+            profiles = settings_profile.tables(settings)['profiles']
+            raise settings_profile.Unclassified(
+                repo, sorted(profiles) or settings_profile.PROFILES) from None
     try:
         profile, merged, declined = from_text(settings, repo, text)
     except Invalid as e:
         raise Invalid(f'{label}: {e}') from e
-    try:
-        table = from_table(settings, repo)
-    except settings_profile.Unclassified:
-        table = None
-    if table is not None:
-        fields = diff_fields(table, (profile, merged, declined))
-        if fields:
-            raise Disagreement(repo, fields)
     return Resolution(profile, merged, declined, 'file', label)
 
 
@@ -299,12 +219,6 @@ def selftest():
                             'declined': {'rulesets': 'the repository own record'}},
                 'not-rust': {'_readme': 'no Rust', 'declined': {'rulesets': 'none'}},
             },
-            'kinds': {'_readme': 'the kinds', 'o/crate': 'published-crate',
-                      'o/prog': 'program', 'o/nr': 'not-rust'},
-            'overrides': {'_readme': 'the overrides'},
-            'descriptions': {'_readme': 'the descriptions', 'other': 'Another crate'},
-            'extra_topics': {'_readme': 'the topics', 'other': ['other']},
-            'own_sites': {'_readme': 'the sites', 'other': 'https://other.example'},
         }
 
     good_text = (
@@ -319,11 +233,11 @@ def selftest():
     settings = fixture()
     profile, merged, declined = from_text(settings, 'o/crate', good_text)
     expect('the minimal good file picks its profile', profile, 'published-crate')
-    expect('the file description replaces the table', merged['descriptions'],
+    expect('the file description is carried', merged['descriptions'],
            {'crate': 'A crate with its own words'})
-    expect('the file topics replace the table', merged['extra_topics'],
+    expect('the file topics are carried', merged['extra_topics'],
            {'crate': ['embedded', 'usb']})
-    expect('the file site replaces the table', merged['own_sites'],
+    expect('the file site is carried', merged['own_sites'],
            {'crate': 'https://crate.example'})
     expect('the actions add to the shared patterns', merged['actions']['patterns_allowed'],
            ['taiki-e/install-action@*', 'shared/.github/workflows/*@*',
@@ -405,111 +319,29 @@ def selftest():
     expect('a program description may name nife', program_merged['descriptions'],
            {'prog': 'The nife kernel'})
 
-    good_table = fixture()
-    good_table['descriptions']['crate'] = 'A crate with its own words'
-    good_table['extra_topics']['crate'] = ['embedded', 'usb']
-    good_table['own_sites']['crate'] = 'https://crate.example'
-    good_table['overrides']['o/crate'] = {
-        'actions': {'patterns_allowed': [
-            'o/crate/.github/workflows/*@*',
-            'shared/.github/workflows/*@*',
-            'taiki-e/install-action@*',
-        ]}}
-    table_triple = from_table(good_table, 'o/crate')
-    file_triple = from_text(fixture(), 'o/crate', good_text)
-    expect('the file resolution equals the table resolution', diff_fields(table_triple,
-                                                                          file_triple), [])
-    _, narrowed, _ = from_table(fixture(), 'o/prog')
-    for key in OWN_TABLES:
-        expect(f'from_table omits an absent {key} entry', key in narrowed, False)
-    empty = fixture()
-    empty['extra_topics']['prog'] = []
-    _, empty_narrowed, _ = from_table(empty, 'o/prog')
-    expect('from_table omits an empty entry', 'extra_topics' in empty_narrowed, False)
-
-    changed = copy.deepcopy(file_triple)
-    changed[1]['_readme'] = 'another readme'
-    expect('a profile difference answers profile alone',
-           diff_fields(copy.deepcopy(table_triple),
-                       ('program', changed[1], {'rulesets': 'another sentence'})), ['profile'])
-    changed = copy.deepcopy(file_triple)
-    expect('a declined difference answers declined',
-           diff_fields(copy.deepcopy(table_triple),
-                       (changed[0], changed[1], {'labels': 'judged elsewhere'})), ['declined'])
-    changed = copy.deepcopy(file_triple)
-    changed[1]['extra_topics']['crate'].append('extra')
-    expect('a topics difference answers extra_topics',
-           diff_fields(copy.deepcopy(table_triple), changed), ['extra_topics'])
-    expect('no field is named topics', 'topics' in diff_fields(copy.deepcopy(table_triple),
-                                                               changed), False)
-    changed = copy.deepcopy(file_triple)
-    changed[1]['descriptions'] = {'crate': 'Changed'}
-    expect('a description difference answers descriptions',
-           diff_fields(copy.deepcopy(table_triple), changed), ['descriptions'])
-    changed = copy.deepcopy(file_triple)
-    changed[1]['own_sites'] = {'crate': 'https://changed.example'}
-    expect('an own-site difference answers own_sites',
-           diff_fields(copy.deepcopy(table_triple), changed), ['own_sites'])
-    changed = copy.deepcopy(file_triple)
-    changed[1]['actions']['patterns_allowed'].append('other/action@*')
-    expect('an actions difference answers actions',
-           diff_fields(copy.deepcopy(table_triple), changed), ['actions'])
-    changed = copy.deepcopy(file_triple)
-    changed[1]['metadata']['_readme'] = 'different'
-    changed[2]['_readme'] = 'different'
-    expect('_readme differences are ignored',
-           diff_fields(copy.deepcopy(table_triple), changed), [])
-    changed = copy.deepcopy(file_triple)
-    changed[1]['own_sites'] = {'crate': 'https://changed.example'}
-    changed[1]['_readme'] = 'changed'
-    changed[1]['metadata']['_readme'] = 'changed'
-    expect('a _readme never names a field',
-           diff_fields(copy.deepcopy(table_triple), changed), ['own_sites'])
-    changed = copy.deepcopy(file_triple)
-    changed[1]['metadata']['topics'] = list(reversed(changed[1]['metadata']['topics']))
-    changed[1]['extra_topics']['crate'] = list(reversed(changed[1]['extra_topics']['crate']))
-    expect('unordered topic lists sort before comparison',
-           diff_fields(copy.deepcopy(table_triple), changed), [])
-    changed = copy.deepcopy(file_triple)
-    del changed[1]['actions']
-    expect('a key only one side holds differs',
-           diff_fields(copy.deepcopy(table_triple), changed), ['actions'])
-
     def missing(_repo):
         raise Missing('no file')
 
-    resolution = load(good_table, 'o/crate', fetch_fn=lambda repo: good_text)
+    resolution = load(fixture(), 'o/crate', fetch_fn=lambda repo: good_text)
     expect('load reads the file when fetch returns it', resolution.source, 'file')
     expect('the file resolution carries the file label', resolution.label, SETTINGS_PATH)
     expect('the file resolution carries the profile', resolution.profile, 'published-crate')
-    resolution = load(good_table, 'o/crate', fetch_fn=missing)
-    expect('load falls back to the table row', resolution.source, 'table')
-    expect('the table resolution carries the table label', resolution.label,
-           'settings/repository-settings.json (table row)')
-    expect('the table resolution carries the profile', resolution.profile, 'published-crate')
-    raises('load raises Unclassified when no row exists',
-           lambda: load(good_table, 'o/missing', fetch_fn=missing),
-           settings_profile.Unclassified, 'o/missing')
-    differing = good_text.replace('A crate with its own words', 'Another description')
-    e = raises('load complains when both exist and differ',
-               lambda: load(good_table, 'o/crate', fetch_fn=lambda repo: differing),
-               Disagreement, 'descriptions')
-    if e is not None:
-        expect('Disagreement names the repository', e.repo, 'o/crate')
-        expect('Disagreement names the field', e.fields, ['descriptions'])
-        expect('Disagreement message names both sources', str(e),
-               'o/crate: the table row in settings/repository-settings.json and '
-               '.github/repository-settings.toml differ in: descriptions')
+    e = raises('load raises Unclassified when there is no file',
+               lambda: load(fixture(), 'o/missing', fetch_fn=missing),
+               settings_profile.Unclassified, 'o/missing')
+    if e is not None and '.github/repository-settings.toml' not in str(e):
+        ok = False
+        print(f'FAIL the Unclassified refusal does not name the file: {e}')
 
     def unreadable(_repo):
         raise Unreadable('the API failed')
 
     raises('load propagates Unreadable',
-           lambda: load(good_table, 'o/crate', fetch_fn=unreadable),
+           lambda: load(fixture(), 'o/crate', fetch_fn=unreadable),
            Unreadable, 'the API failed')
     invalid = 'profile = "missing-profile"\n'
     e = raises('load wraps an invalid file with the label',
-               lambda: load(good_table, 'o/crate', fetch_fn=lambda repo: invalid), Invalid)
+               lambda: load(fixture(), 'o/crate', fetch_fn=lambda repo: invalid), Invalid)
     if e is not None:
         expect('an Invalid message starts with the label and a colon',
                str(e).startswith(f'{SETTINGS_PATH}: '), True)
@@ -520,26 +352,23 @@ def selftest():
     with tempfile.TemporaryDirectory() as scratch:
         path = Path(scratch) / 'repository-settings.toml'
         path.write_text(good_text, encoding='utf-8')
-        resolution = load(good_table, 'o/crate', local=str(path), fetch_fn=never)
+        resolution = load(fixture(), 'o/crate', local=str(path), fetch_fn=never)
         expect('a local load reads the file', resolution.source, 'file')
         expect('a local load carries the local label', resolution.label,
                f'{SETTINGS_PATH} (local {path})')
         raises('a local load raises Unreadable for a missing path',
-               lambda: load(good_table, 'o/crate', local=str(path) + '.missing',
+               lambda: load(fixture(), 'o/crate', local=str(path) + '.missing',
                             fetch_fn=never), Unreadable)
         bad_path = Path(scratch) / 'bad.toml'
         bad_path.write_text(invalid, encoding='utf-8')
         e = raises('a local invalid file raises Invalid with the local label',
-                   lambda: load(good_table, 'o/crate', local=str(bad_path), fetch_fn=never),
+                   lambda: load(fixture(), 'o/crate', local=str(bad_path), fetch_fn=never),
                    Invalid)
         if e is not None and not str(e).startswith(
                 f'{SETTINGS_PATH} (local {bad_path}): '):
             ok = False
             print(f'FAIL local Invalid does not start with the label and a colon: {e}')
 
-    _, bare, _ = from_text(good_table, 'o/crate', 'profile = "published-crate"\ntopics = []\n')
-    for key in OWN_TABLES:
-        expect(f'a file that omits {key} takes none from the table', key in bare, False)
     bad('a description of no characters', 'profile = "published-crate"\ndescription = ""\n',
         'description')
     bad('an unpublished crate description naming nife',
@@ -561,10 +390,8 @@ def selftest():
 
     real = json.loads((Path(__file__).resolve().parent.parent / 'settings' /
                        'repository-settings.json').read_text(encoding='utf-8'))
-    resolution = load(real, 'nifeos/nife', fetch_fn=missing)
-    expect('nifeos/nife resolves from its table row', resolution.source, 'table')
-    expect('nifeos/nife admits Swatinem/rust-cache',
-           'Swatinem/rust-cache@*' in resolution.settings['actions']['patterns_allowed'], True)
+    for retired in ('own_sites', 'descriptions', 'extra_topics', 'kinds', 'overrides'):
+        expect(f'the shipped settings file has no {retired} table', retired in real, False)
 
     print('repository_settings selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1

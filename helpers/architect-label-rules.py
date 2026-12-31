@@ -74,10 +74,10 @@ The first rule is the dependency rule above. The second rule (a semver break new
 release) is not here: it needs `cargo-semver-checks` run against the crate twice, which
 helpers/semver-rule.sh does as the calling workflow's own step, merged into the same findings list.
 The third rule is the repository settings file rule: it holds a change to
-`.github/repository-settings.toml` that deletes the file, adds a first file that does not match its
-table row, changes the profile other than `unpublished-crate` to `published-crate`, or adds an
-`actions_allowed` pattern. The base and head texts are read with git. The names `settings_findings`,
-`settings_text` and `--repo` are provisional until calef's naming pass.
+`.github/repository-settings.toml` that deletes the file, adds a file for the first time, changes
+the profile other than `unpublished-crate` to `published-crate`, or adds an `actions_allowed`
+pattern. The base and head texts are read with git. The names `settings_findings`, `settings_text`
+and `--repo` are provisional until calef's naming pass.
 """
 
 import argparse
@@ -91,7 +91,6 @@ import tomllib
 
 import organization
 import repository_settings
-import settings_profile
 
 # The keys that name a dependency table, at the top level of a manifest or under one
 # `[target.<...>]`. Cargo still reads the underscore spellings before edition 2024, so they count
@@ -384,16 +383,10 @@ def settings_findings(base_text, head_text, settings, repo):
         return [prefix + 'the file is deleted']
     if base_text is None and head_text is not None:
         try:
-            head = repository_settings.from_text(settings, repo, head_text)
+            repository_settings.from_text(settings, repo, head_text)
         except repository_settings.Invalid as e:
             return [prefix + str(e)]
-        try:
-            table = repository_settings.from_table(settings, repo)
-        except settings_profile.Unclassified:
-            return [prefix + 'the file is added for the first time']
-        if not repository_settings.diff_fields(table, head):
-            return []
-        return [prefix + 'the file is added and does not match its table row']
+        return [prefix + 'the file is added for the first time']
     if base_text == head_text:
         return []
     try:
@@ -843,25 +836,6 @@ trybuild = "1"
     expect('the shipped list names moho_abi and generational_table',
            (shipped.get('moho_abi'), shipped.get('generational_table')), (False, True))
     expect('the shipped list names no look-alike', {'moho_abi2', 'moho-abi', 'log', 'rsext4'} & set(shipped), set())
-    # Every partsfoundry crate row of `kinds` is a library crate whose package name is its
-    # repository name with '-' written '_', except crate-workflows-test, the throwaway canary.
-    partsfoundry_crates = {
-        repo.split('/', 1)[1].replace('-', '_')
-        for repo, kind in settings['kinds'].items()
-        if repo.startswith('partsfoundry/')
-        and kind in ('published-crate', 'unpublished-crate')
-        and repo != 'partsfoundry/crate-workflows-test'}
-    expect('the shipped list names every partsfoundry library crate',
-           sorted(partsfoundry_crates - set(shipped)), [])
-    published = {repo.split('/', 1)[1].replace('-', '_') for repo, kind in settings['kinds'].items()
-                 if kind == 'published-crate'}
-    expect('the shipped list marks every published crate', sorted(n for n in published if not shipped.get(n)), [])
-    for name in sorted(partsfoundry_crates):
-        plain = set() if shipped.get(name) else {(name, '0.1')}
-        for spec, want in (('"0.1"', plain), ('{ version = "0.1" }', plain),
-                           (f'{{ git = "https://github.com/partsfoundry/{name}", rev = "a", version = "0.1" }}', set())):
-            expect(f'{name} = {spec}', manifest_deps(f'[dependencies]\n{name} = {spec}\n', 'Cargo.toml', own=shipped,
-                                                     judging=owner, template=template), want)
     # A repository in another organization judges its own git dependencies as ours, and the
     # template organization's as third-party, without changing a helper.
     adopter = {'byte_glob': False}
@@ -894,10 +868,6 @@ trybuild = "1"
             'program': {'environment': None, 'declined': {'rulesets': 'own'}},
             'not-rust': {'declined': {'rulesets': 'own'}},
         },
-        'kinds': {'example/crate': 'published-crate',
-                  'example/unpublished': 'unpublished-crate',
-                  'example/program': 'program'},
-        'overrides': {},
     }
     prefix = f'settings: {repository_settings.SETTINGS_PATH}: '
     published_text = 'profile = "published-crate"\n'
@@ -906,19 +876,13 @@ trybuild = "1"
     expect('a deleted settings file is a finding',
            settings_findings(published_text, None, settings_fixture, 'example/crate'),
            [prefix + 'the file is deleted'])
-    expect('a first settings file matching its table row is no finding',
-           settings_findings(None, published_text, settings_fixture, 'example/crate'), [])
-    expect('a first settings file differing from its table row is a finding',
-           settings_findings(None, 'profile = "unpublished-crate"\n', settings_fixture,
-                             'example/crate'),
-           [prefix + 'the file is added and does not match its table row'])
-    expect('a first settings file with no table row is a finding',
-           settings_findings(None, published_text, settings_fixture, 'example/unlisted'),
+    expect('a first settings file is a finding',
+           settings_findings(None, published_text, settings_fixture, 'example/crate'),
            [prefix + 'the file is added for the first time'])
-    no_kinds = {k: v for k, v in settings_fixture.items() if k != 'kinds'}
-    expect('a first settings file with no kinds table is a finding',
-           settings_findings(None, published_text, no_kinds, 'example/crate'),
-           [prefix + 'the file is added for the first time'])
+    expect('an invalid first settings file names the refusal',
+           settings_findings(None, 'profile = "mystery"\n', settings_fixture, 'example/crate'),
+           [prefix + "the file names profile 'mystery', which `profiles` does not hold; it holds "
+                     'not-rust, program, published-crate, unpublished-crate'])
     expect('unpublished-crate to published-crate is no finding',
            settings_findings('profile = "unpublished-crate"\n', published_text, settings_fixture,
                              'example/unpublished'), [])
@@ -1283,8 +1247,6 @@ trybuild = "1"
                 'program': {'environment': None, 'declined': {'rulesets': 'own'}},
                 'not-rust': {'declined': {'rulesets': 'own'}},
             },
-            'kinds': {'example/crate': 'published-crate'},
-            'overrides': {},
         }
         fixture_path = os.path.join(d, 'settings.json')
         with open(fixture_path, 'w') as f:
@@ -1308,14 +1270,15 @@ trybuild = "1"
         git('add', settings_path)
         git('commit', '-qm', 'with settings again')
         r = judge(no_settings, '--settings', fixture_path, '--repo', 'example/unlisted')
-        expect('a first settings file with no table row is reported', (r.returncode, r.stdout),
+        expect('a first settings file is reported', (r.returncode, r.stdout),
                (0, prefix + 'the file is added for the first time\n'))
         r = judge(no_settings, '--settings', fixture_path, '--repo', 'example/crate')
-        expect('a first settings file matching its table row exits 1', (r.returncode, r.stdout),
-               (1, ''))
+        expect('a first settings file for example/crate is reported',
+               (r.returncode, r.stdout), (0, prefix + 'the file is added for the first time\n'))
         r = judge(no_settings, '--settings', fixture_path,
                   env_extra={'GITHUB_REPOSITORY': 'example/crate'})
-        expect('--repo defaults to GITHUB_REPOSITORY', (r.returncode, r.stdout), (1, ''))
+        expect('--repo defaults to GITHUB_REPOSITORY',
+               (r.returncode, r.stdout), (0, prefix + 'the file is added for the first time\n'))
         r = judge(no_settings, '--settings', fixture_path)
         expect('a settings file with no repository name exits 3', (r.returncode, r.stdout),
                (3, ''))
