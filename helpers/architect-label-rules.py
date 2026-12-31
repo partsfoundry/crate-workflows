@@ -844,18 +844,17 @@ trybuild = "1"
            (shipped.get('moho_abi'), shipped.get('generational_table')), (False, True))
     expect('the shipped list names no look-alike', {'moho_abi2', 'moho-abi', 'log', 'rsext4'} & set(shipped), set())
     # Every partsfoundry crate row of `kinds` is a library crate whose package name is its
-    # repository name with '-' written '_', except crate-workflows-test, the throwaway canary, and
-    # rsext4, whose name on crates.io is another owner's crate.
+    # repository name with '-' written '_', except crate-workflows-test, the throwaway canary.
     partsfoundry_crates = {
         repo.split('/', 1)[1].replace('-', '_')
         for repo, kind in settings['kinds'].items()
         if repo.startswith('partsfoundry/')
         and kind in ('published-crate', 'unpublished-crate')
-        and repo not in ('partsfoundry/crate-workflows-test', 'partsfoundry/rsext4')}
+        and repo != 'partsfoundry/crate-workflows-test'}
     expect('the shipped list names every partsfoundry library crate',
            sorted(partsfoundry_crates - set(shipped)), [])
     published = {repo.split('/', 1)[1].replace('-', '_') for repo, kind in settings['kinds'].items()
-                 if kind == 'published-crate' and repo != 'partsfoundry/rsext4'}
+                 if kind == 'published-crate'}
     expect('the shipped list marks every published crate', sorted(n for n in published if not shipped.get(n)), [])
     for name in sorted(partsfoundry_crates):
         plain = set() if shipped.get(name) else {(name, '0.1')}
