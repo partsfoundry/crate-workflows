@@ -15,9 +15,8 @@ reference canary. Copy [sample/](../sample) as the fixture crate, and set the pa
 `[package]` table. Add `docs/stranger-test.md` with `Last run: YYYY-MM-DD` and `Tested: <tag or commit>` lines from a stranger run. Add
 `allow-unpublished: true` under `with:` in the copied `ci.yml`.
 
-Add the `description` to the manifest, not a `descriptions` entry to
-`settings/repository-settings.json`: the text belongs to the canary's own manifest, and a shared
-entry would outlive a throwaway repository.
+Add the `description` to the manifest, not a `description` key to
+`.github/repository-settings.toml`: the text belongs to the canary's own manifest.
 
 ### The steps
 
@@ -98,6 +97,6 @@ requests: it targets partsfoundry's owner and canary and uses partsfoundry's App
 the pins by hand, or with its own automation. The organization-scope setup is the adopter's: the
 team, the App installation and the fork approval policy. The crate's crates.io trusted publisher,
 its owners and `CRATES_IO_FIRST_PUBLISH_TOKEN` are the adopter's when it publishes. The template's
-shared data lists (`helpers/own-crates.txt`, `extra_topics` and `descriptions`) name partsfoundry's
-crates, and change only by pull request here. The canary stays `publish = false` and exercises the
+shared data list (`helpers/own-crates.txt`) names partsfoundry's crates, and changes only by pull
+request here. The canary stays `publish = false` and exercises the
 dry-run path only.

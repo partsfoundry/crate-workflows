@@ -115,13 +115,13 @@ From a checkout of this repository with `gh` authenticated, run:
 
 ```sh
 python3 helpers/check_census.py census --check ordinals --version v<N> --file-issue \
-  --notes-file /tmp/census-notes.md
+  --org partsfoundry --org nifeos --notes-file /tmp/census-notes.md
 ```
 
-`helpers/check_census.py` (provisional name) reads `settings/repository-settings.json`. Repeatable
-`--org OWNER` names the served organizations; without it the census reads them from the settings
-file as the legacy fallback, and each `repositories_elsewhere` entry is always censused
-([docs/organization-variables.md](organization-variables.md)). It lists
+`helpers/check_census.py` (provisional name) reads `settings/repository-settings.json` for the
+template identity and `repositories_elsewhere`. Repeatable `--org OWNER` names the served
+organizations, and one of `--org` or `--repo` is required; each `repositories_elsewhere` entry is
+always censused ([docs/organization-variables.md](organization-variables.md)). It lists
 every repository of the served organizations whose workflows call the template workflow that runs
 the check, `check.yml` by default and `--workflow` for another. It skips the template repository
 and any private or archived repository. It clones each caller's default branch into a temporary

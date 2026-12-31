@@ -294,7 +294,7 @@ copied configuration and exemption lists. It owns its pin-bump pull requests and
 lag or settings-drift failure. Its organization owns the App, the secrets, the team, the `crates-io`
 environment reviewer, the fork approval policy, the crates.io trusted publisher, the first-publish
 token and the crates.io owner list. An adopter requests an entry in this repository's shared data
-lists (`helpers/own-crates.txt`, `extra_topics`, `descriptions`) by pull request here. The
+list (`helpers/own-crates.txt`) by pull request here. The
 crates.io owners are the organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` variable (legacy
 fallback: `helpers/crates-io-owners.txt` until the removal step), documented in
 [docs/organization-variables.md](docs/organization-variables.md). This repository's releases, canary, settings and description remain

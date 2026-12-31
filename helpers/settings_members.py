@@ -127,12 +127,12 @@ def selftest():
     if workspace_members(four) != want:
         ok = False
         print(f'FAIL: the four-member manifest reads {workspace_members(four)}')
-    refusal = ('nifeos/ext4 is a workspace of ext4_server, rsext4_volume, ext4_server_program, '
+    refusal = ('example/ext4 is a workspace of ext4_server, rsext4_volume, ext4_server_program, '
                'ext4_oracle; pass each with --member')
-    if workspace_refusal('nifeos/ext4', four, []) != refusal:
+    if workspace_refusal('example/ext4', four, []) != refusal:
         ok = False
-        print(f'FAIL: the four-member refusal is {workspace_refusal("nifeos/ext4", four, [])!r}')
-    if workspace_refusal('nifeos/ext4', four, ['ext4_server']) is not None:
+        print(f'FAIL: the four-member refusal is {workspace_refusal("example/ext4", four, [])!r}')
+    if workspace_refusal('example/ext4', four, ['ext4_server']) is not None:
         ok = False
         print('FAIL: a member passed still refuses')
     for name, text in (

@@ -5,20 +5,19 @@
 
 `--crate` names the package whose crates.io entry decides the homepage (default: the repository
 name); `--topic` appends one more topic. The homepage follows the rule in
-helpers/settings_homepage.py: a repository named in the file's `own_sites` table takes that URL;
-otherwise a package on crates.io whose `repository` field names this repository takes
-`https://docs.rs/<package>`; every other repository takes the empty homepage, the value that clears
-a wrong docs.rs link. When crates.io cannot be asked, the script prints a notice and leaves the
-homepage alone for that run, because a guess is worse than a skip.
-The topics set are the shared ones, the repository's own entry in the file's `extra_topics` table
-(helpers/settings_topics.py), and each `--topic`. Setting topics replaces the list, so a crate's own
-topics must be in the repository's settings file, or in the `extra_topics` table as the fallback; a
-`--topic` that is not in the settings file or the `extra_topics` table is reported as drift by the
-next check-settings run. `--dry-run` prints the topic list. The description is
-the `description` of the repository's Cargo.toml `[package]` on its default branch, read through the
-API, or the repository's own `description` in `.github/repository-settings.toml` (fallback: its
-entry in the file's `descriptions` table; helpers/settings_description.py); a crate with none of
-them is refused. `--cargo-toml PATH` reads a local Cargo.toml instead, for a new
+helpers/settings_homepage.py: a repository whose `.github/repository-settings.toml` declares a
+`site` key takes that URL; otherwise a package on crates.io whose `repository` field names this
+repository takes `https://docs.rs/<package>`; every other repository takes the empty homepage, the
+value that clears a wrong docs.rs link. When crates.io cannot be asked, the script prints a notice
+and leaves the homepage alone for that run, because a guess is worse than a skip.
+The topics set are the shared ones, the repository's own `topics` key in
+`.github/repository-settings.toml` (helpers/settings_topics.py), and each `--topic`. Setting topics
+replaces the list, so a crate's own topics must be in the repository's settings file; a `--topic`
+that is not in the settings file is reported as drift by the next check-settings run. `--dry-run`
+prints the topic list. The description is the `description` of the repository's Cargo.toml
+`[package]` on its default branch, read through the API, or the repository's own `description` key
+in `.github/repository-settings.toml` (helpers/settings_description.py); a crate with none of them
+is refused. `--cargo-toml PATH` reads a local Cargo.toml instead, for a new
 repository that has no default branch yet. A repository of several crates passes each crate with `--member`, which
 names the required checks for each (helpers/settings_members.py). A Cargo
 workspace repository of several members must pass every member with `--member`: the script refuses
@@ -30,11 +29,11 @@ legacy settings values (helpers/settings_owner.py). A `VariableReadError` prints
 it has. A `VariableError` prints `apply-settings: <e>` and exits 1. An unknown or malformed
 `--org-variable` exits 2. `--labels-only` resolves no organization facts.
 The repository's own `.github/repository-settings.toml` on its default branch is read
-(`helpers/repository_settings.py`, provisional name), with the repository's row in
-`settings/repository-settings.json` as the fallback. When both exist they must agree, and a file
-that differs fails, as do an invalid or unreadable file. The run prints `settings source: <label>`
-before `profile: <name>`. `--repository-settings PATH` (provisional until calef's naming pass)
-reads a local file instead, for a repository that has no default branch yet.
+(`helpers/repository_settings.py`, provisional name), the only source of the profile, description,
+topics and site. An invalid or unreadable file fails, and a repository with no file is unclassified.
+The run prints `settings source: <label>` before `profile: <name>`. `--repository-settings PATH`
+(provisional until calef's naming pass) reads a local file instead, for a repository that has no
+default branch yet.
 Every step reports what it did and what the API refused. A refusal is a
 finding, never a silent skip: some settings (organization teams, app installation permissions, the
 org Actions allowlist) need scopes a repository-scoped token does not carry, and the honest output
@@ -300,22 +299,14 @@ def selftest():
         ok = False
         print('FAIL notice_line, a multi-line crates.io error: ' + repr(line))
 
-    real = json.loads(SETTINGS.read_text())
-    not_judged = [repo for repo in (real.get('kinds') or {}) if not repo.startswith('_')
-                  and not settings_profile.judged(
-                      settings_profile.for_repository(real, repo)[2], 'metadata')]
-    if not_judged:
-        ok = False
-        print(f'FAIL every profile judges metadata; these do not: {not_judged}')
-
     workspace = (Path(__file__).resolve().parent.parent / 'fixtures' / 'settings-runs' /
                  'workspace-Cargo.toml').read_text()
-    refusal = ('partsfoundry/rsext4 is a workspace of ext4_server, rsext4_volume, '
+    refusal = ('example/rsext4 is a workspace of ext4_server, rsext4_volume, '
                'ext4_server_program, ext4_oracle; pass each with --member')
-    if settings_members.workspace_refusal('partsfoundry/rsext4', workspace, []) != refusal:
+    if settings_members.workspace_refusal('example/rsext4', workspace, []) != refusal:
         ok = False
         print('FAIL the workspace refusal is not the one the fixture manifest gives')
-    if settings_members.workspace_refusal('partsfoundry/rsext4', workspace,
+    if settings_members.workspace_refusal('example/rsext4', workspace,
                                           ['ext4_server']) is not None:
         ok = False
         print('FAIL a workspace with a member still refuses')
@@ -377,7 +368,7 @@ def main(argv):
     try:
         resolution = repository_settings.load(raw, args.repo, local=args.repository_settings)
     except (settings_profile.Unclassified, repository_settings.Unreadable,
-            repository_settings.Invalid, repository_settings.Disagreement) as e:
+            repository_settings.Invalid) as e:
         print(f'apply-settings: {e}', file=sys.stderr)
         return 1
     profile, by_profile, declined = resolution.profile, resolution.settings, resolution.declined

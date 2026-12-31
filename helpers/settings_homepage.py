@@ -2,13 +2,13 @@
 
     python3 settings_homepage.py --selftest
 
-The rule (ruled 2026-12-19 UTC, tracked as #402): a repository named in the explicit `own_sites`
-table in settings/repository-settings.json takes that URL; otherwise a package on crates.io whose
-`repository` field names this repository takes `https://docs.rs/<package>`; every other repository
-takes the empty homepage, which is the value GitHub shows for none. An own site is declared, never
-parsed from a description. script/check-settings reports every homepage that differs from the rule,
-naming whose crate a wrong docs.rs link is; script/apply-settings sets it, including the empty
-string that clears a wrong docs.rs link.
+The rule (ruled 2026-12-19 UTC, tracked as #402): a repository whose own
+`.github/repository-settings.toml` declares a `site` key takes that URL; otherwise a package on
+crates.io whose `repository` field names this repository takes `https://docs.rs/<package>`; every
+other repository takes the empty homepage, which is the value GitHub shows for none. An own site is
+declared, never parsed from a description. script/check-settings reports every homepage that
+differs from the rule, naming whose crate a wrong docs.rs link is; script/apply-settings sets it,
+including the empty string that clears a wrong docs.rs link.
 
 The lookup treats trouble reaching crates.io as no answer: `crates_io` raises `LookupUnavailable`
 on a non-404 HTTP answer, a network error, a timeout, unreadable JSON or an answer that carries no
@@ -16,7 +16,7 @@ crate, and the caller prints a notice and skips the homepage for that run. HTTP 
 crates.io has no crate of that name. An empty `repository` field is an answer too: the crate names
 no repository.
 
-Name: provisional, from the homepage rule lane (#402). The `own_sites` key is provisional too.
+Name: provisional, from the homepage rule lane (#402).
 """
 
 import collections
@@ -25,9 +25,7 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from pathlib import Path
 
-SETTINGS = Path(__file__).resolve().parent.parent / 'settings' / 'repository-settings.json'
 API = 'https://crates.io/api/v1/crates/'
 AGENT = 'partsfoundry-crate-workflows settings census'
 DOCS = 'https://docs.rs/'
@@ -84,8 +82,8 @@ def github_slug(url):
 
 
 def own_site(settings, repo):
-    """The declared own-site URL for `repo`, keyed by the repository name alone (as in
-    `descriptions` and `extra_topics`), else None."""
+    """The declared own-site URL for `repo` from its settings file's `site` key (passed as the
+    internal `own_sites` entry, keyed by the repository name alone), else None."""
     entry = (settings.get('own_sites') or {}).get(repo.split('/')[-1])
     return entry if isinstance(entry, str) and entry else None
 
@@ -99,7 +97,7 @@ def expected(settings, repo, crate, lookup=crates_io):
     lookup."""
     site = own_site(settings, repo)
     if site is not None:
-        return Verdict(site, 'declared in .github/repository-settings.toml (fallback: declared in own_sites)', None)
+        return Verdict(site, 'declared in .github/repository-settings.toml', None)
     try:
         present, repository = lookup(crate)
     except LookupUnavailable as e:
@@ -156,7 +154,7 @@ def differences(settings, repo, live, crate, lookup=crates_io):
     link = _docs_crate(got)
     if link is None:
         return ([finding], None)
-    if link == crate and verdict.detail != 'declared in .github/repository-settings.toml (fallback: declared in own_sites)':
+    if link == crate and verdict.detail != 'declared in .github/repository-settings.toml':
         return ([f'{finding}; {verdict.detail}'], None)
     try:
         detail = _named_crate(link, repo, lookup)
@@ -164,20 +162,6 @@ def differences(settings, repo, live, crate, lookup=crates_io):
         return ([finding], f'could not ask crates.io about `{link}` ({e}); the crate the link '
                            'names is not judged this run')
     return ([f'{finding}; {detail}'], None)
-
-
-def file_findings(settings):
-    """Every refused entry in the `own_sites` table: a key that names an owner, or a value that is
-    not an https URL."""
-    out = []
-    for name, url in (settings.get('own_sites') or {}).items():
-        if name.startswith('_'):
-            continue
-        if '/' in name:
-            out.append(f'own_sites.{name} names an owner; the key is the repository name alone')
-        if not isinstance(url, str) or not URL.fullmatch(url):
-            out.append(f'own_sites.{name} holds {url!r}, which is not an https URL')
-    return out
 
 
 def selftest():
@@ -222,9 +206,9 @@ def selftest():
         ('an own site reads back without asking crates.io', 'o/theirsite',
          'https://theirsite.example', 'theirsite', never, 0, None, None),
         ('own-site drift', 'o/theirsite', 'https://other.example', 'theirsite', {}, 1, None, None),
-        ('a wrong owner is named for ext4', 'nifeos/ext4', 'https://docs.rs/ext4', 'ext4',
+        ('a wrong owner is named for ext4', 'example/ext4', 'https://docs.rs/ext4', 'ext4',
          {'ext4': (True, 'https://github.com/FauxFaux/ext4-rs')}, 1, None, 'FauxFaux/ext4-rs'),
-        ('a wrong owner is named for rsext4', 'partsfoundry/rsext4', 'https://docs.rs/rsext4',
+        ('a wrong owner is named for rsext4', 'example/rsext4', 'https://docs.rs/rsext4',
          'rsext4', {'rsext4': (True, 'https://github.com/Starry-OS/rsext4')}, 1, None,
          'Starry-OS/rsext4'),
         ('a docs link to a missing crate names it', 'o/r', 'https://docs.rs/ghost', 'r',
@@ -255,14 +239,6 @@ def selftest():
             ok = False
             print(f'FAIL {name}: a finding does not name {finding_has!r}: {findings}')
 
-    for name, settings, count in (
-            ('a bad URL', {'own_sites': {'x': 'http://x.example'}}, 1),
-            ('a key with an owner', {'own_sites': {'o/x': 'https://x.example'}}, 1),
-            ('a non-string value', {'own_sites': {'x': ['https://x.example']}}, 1),
-            ('a readme key is skipped', {'own_sites': {'_readme': 'words', 'x': 'https://x.example'}}, 0),
-            ('the real settings file', json.loads(SETTINGS.read_text()), 0)):
-        found = file_findings(settings)
-        expect(f'file_findings, {name}', len(found), count)
     print('settings_homepage selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 

@@ -12,7 +12,7 @@
 #      introduces (helpers/semver-rule.sh); a break already on the base branch does not count. A
 #      pull request that changes build code goes to a person.
 #   3. a change to the repository's `.github/repository-settings.toml` that loosens it: the file
-#      is deleted, a first file does not match its table row, the profile changes other than
+#      is deleted, a file is added for the first time, the profile changes other than
 #      `unpublished-crate` to `published-crate`, or an `actions_allowed` pattern is added
 #      (helpers/architect-label-rules.py).
 # The semver verdict proves that cargo-semver-checks, run in the `semver` job on the stable

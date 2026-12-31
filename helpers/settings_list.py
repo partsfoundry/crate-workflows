@@ -740,7 +740,7 @@ def selftest():
                 value = self.manifest_map.get(repo, ApiError('gh: Not Found (HTTP 404)'))
             elif path.endswith('/contents/.github/repository-settings.toml'):
                 repo = path[len('repos/'):-len('/contents/.github/repository-settings.toml')]
-                value = self.settings_file_map.get(repo, ApiError('gh: Not Found (HTTP 404)'))
+                value = self.settings_file_map.get(repo, 'profile = "published-crate"\n')
             else:
                 value = ApiError('gh: Not Found (HTTP 404)')
             if isinstance(value, Exception):
@@ -803,11 +803,6 @@ def selftest():
                      'rules': {'creation': True}},
                 ],
                 'profiles': {'published-crate': {}},
-                'kinds': {repo: 'published-crate' for repo in (
-                    'o/ruleset-rule-missing', 'o/ruleset-missing', 'o/ruleset-off',
-                    'o/tags-missing', 'o/notreported', 'o/failure', 'o/success',
-                    'o/skipped', 'o/fork', 'o/pr', 'o/norun')},
-                'overrides': {},
             }
 
         def header(repo, differences):
@@ -1351,8 +1346,8 @@ def selftest():
                 return type('R', (), {'returncode': 1, 'stdout': '',
                                       'stderr': 'gh: Not Found (HTTP 404)'})()
             if path == 'repos/o/fork/contents/.github/repository-settings.toml':
-                return type('R', (), {'returncode': 1, 'stdout': '',
-                                      'stderr': 'gh: Not Found (HTTP 404)'})()
+                return type('R', (), {'returncode': 0, 'stderr': '',
+                                      'stdout': 'profile = "published-crate"\n'})()
             return type('R', (), {'returncode': 1, 'stdout': '',
                                   'stderr': f'gh: unexpected {path}'})()
 

@@ -9,44 +9,8 @@
   },
 
   "metadata": {
-    "_readme": "The homepage is judged by the rule, not declared here: an `own_sites` entry is used as it stands; otherwise a package on crates.io whose `repository` field names this repository takes `https://docs.rs/<package>`; every other repository has the empty homepage. script/check-settings reports any difference and script/apply-settings sets it, including the empty string that clears a wrong docs.rs link (helpers/settings_homepage.py).",
+    "_readme": "A repository's own `.github/repository-settings.toml` carries its profile, description, topics and site, with no table, row or fallback. The homepage is judged by the rule: the repository's own `site` key in `.github/repository-settings.toml` is used as it stands; otherwise a package on crates.io whose `repository` field names this repository takes `https://docs.rs/<package>`; every other repository has the empty homepage. script/check-settings reports any difference and script/apply-settings sets it, including the empty string that clears a wrong docs.rs link (helpers/settings_homepage.py).",
     "topics": ["rust", "no-std", "formal-verification", "kani"]
-  },
-
-  "own_sites": {
-    "_readme": "A repository's own site, keyed by the repository's name without the owner (as in descriptions and extra_topics). An entry here is declared, never parsed from a description. The key name is provisional until calef's naming pass. nifeos.org and basalt-backup stay empty until a ruling names them.",
-    "basalt": "https://basalt.nifeos.org"
-  },
-
-  "descriptions": {
-    "_readme": "A repository's description is its Cargo.toml `description` on the default branch (helpers/settings_description.py reads it through the GitHub API), the same line crates.io shows. An entry here is used instead: it is the only source for a repository whose root is a virtual workspace, it is required for a `not-rust` repository, which has no Cargo.toml to read, and it overrides a root package's own text. helpers/settings_description.py refuses an entry that names nife when the repository is a crate, or one that runs past 350 characters; a program's entry and a `not-rust` repository's entry may name nife, because both say what the organization is for rather than what a standalone library is. apply-settings writes the entry and check-settings reads it back.",
-    "agent_workflow": "Agent definitions and workflow skills for working on the nifeos repositories",
-    "basalt": "The first-party nife distribution: nife pinned at a commit, gated by its own system test, bumped daily.",
-    "basalt-backup": "basalt's index at its second address, basalt.crickertech.com (GitHub Pages). Filled by nifeos/basalt's publish; do not commit here.",
-    "crate-workflows": "Shared CI for Rust crate repositories: reusable check, proofs, weekly, mutation, fuzz and release workflows, caller scaffolds, and settings apply/check; the reference host is partsfoundry, and its canary is partsfoundry/crate-workflows-test",
-    "display-terminal": "nife's display terminal: a terminal drawn on a screen, full screen or in a window, built on libghostty-vt.",
-    "ext4": "An ext4 file server, its rsext4 adapter, and the host tool that writes a volume through it, with an oracle that judges the server against debugfs and e2fsck.",
-    "fuzz-host": "Tooling for the continuous fuzz host",
-    "glyph_atlas": "DejaVu Sans Mono at a 14x26 cell as four coverage tables, with the cell geometry and an integer linear-light color blend, no_std and with no dependencies",
-    "nife": "A capability microkernel in Rust for aarch64, riscv64 and x86_64, with machine-checked proofs of the capability core. Built from the first instruction; benchmarked against Linux, macOS, and seL4.",
-    "nifeos.org": "The website at nifeos.org, built from the design record.",
-    "record": "The design record of nife: its decisions, roadmap, tenets and notes, with their history."
-  },
-
-  "extra_topics": {
-    "_readme": "A crate's own topics, keyed by the repository's name (without the owner, as in descriptions), set after the shared topics in metadata.topics. Setting topics replaces the whole list, so a topic that is not here or in metadata.topics is removed by script/apply-settings, and script/check-settings reports any difference between this file and the live list (helpers/settings_topics.py). A topic here must not repeat a shared one. The key name is provisional until calef's naming pass.",
-    "nife": ["aarch64", "capability-based-security", "microkernel", "operating-system", "osdev", "riscv", "x86-64"],
-    "designware_ethernet_quality_of_service": ["networking"],
-    "designware_mobile_storage": ["emmc", "hardware", "riscv", "sd"],
-    "device_tree_blob": ["device-tree"],
-    "display-terminal": ["terminal", "terminal-emulator"],
-    "e1000e_ethernet": ["networking"],
-    "ext4": ["filesystem"],
-    "extensible_host_controller_interface": ["driver", "embedded", "usb", "usb-host", "xhci"],
-    "file_allocation_table": ["filesystem"],
-    "generational_table": ["data-structures"],
-    "glyph_atlas": ["font", "framebuffer", "terminal"],
-    "non_volatile_memory_express": ["nvme"]
   },
 
   "features": {
@@ -288,110 +252,29 @@
     }
   ],
   "profiles": {
-    "_readme": "What a repository is judged to be, chosen by what it delivers rather than by the organization that owns it (ruled 2026-12-19 UTC). A profile merges over the shared values and under the organization's owners entry, key by key, rulesets by name. A declined section names what the profile does not judge, with the sentence that says who does; check-settings prints it, and printing the profile name first keeps the basis of every line visible. A repository's first release moves its row from unpublished-crate to published-crate in the same change that creates the crates-io environment.",
+    "_readme": "What a repository is judged to be, chosen by what it delivers rather than by the organization that owns it (ruled 2026-12-19 UTC). A repository's own `.github/repository-settings.toml` carries its profile, description, topics and site, with no table, row or fallback. A profile merges over the shared values and under the organization's owners entry, key by key, rulesets by name. A declined section names what the profile does not judge, with the sentence that says who does; check-settings prints it, and printing the profile name first keeps the basis of every line visible. A repository's first release moves its profile in `.github/repository-settings.toml` from unpublished-crate to published-crate in the same change that creates the crates-io environment.",
     "published-crate": {
-      "_readme": "A Rust repository that delivers libraries and publishes them: every crate value, including the crates-io environment."
+      "_readme": "A Rust repository that delivers libraries and publishes them: every crate value, including the crates-io environment. The repository's own `.github/repository-settings.toml` carries its profile, description, topics and site."
     },
     "unpublished-crate": {
-      "_readme": "A Rust repository that delivers libraries and has not published: every crate value except the crates-io environment, which a repository that publishes nothing has no use for. The environment is named for removal, and the release that publishes moves this row.",
+      "_readme": "A Rust repository that delivers libraries and has not published: every crate value except the crates-io environment, which a repository that publishes nothing has no use for. The environment is named for removal, and the release that publishes moves the profile in `.github/repository-settings.toml` to published-crate. The repository's own `.github/repository-settings.toml` carries its profile, description, topics and site.",
       "environment": null
     },
     "program": {
-      "_readme": "A Rust repository that delivers a program: the description comes from its descriptions entry, its topics from extra_topics, which actions may run from actions, and its merge and tag rules are its own.",
+      "_readme": "A Rust repository that delivers a program: the description comes from the `description` key in `.github/repository-settings.toml`, its topics from `topics` in that file, which actions may run from actions, and its merge and tag rules are its own. The repository's own `.github/repository-settings.toml` carries its profile, description, topics and site.",
       "environment": null,
       "declined": {
         "rulesets": "judged by the repository's own record, not this template"
       }
     },
     "not-rust": {
-      "_readme": "A repository with no Rust at the root: the description, the security toggles, the actions reading and the queue's labels are judged here, and the rest is the repository's own. The description comes from this file's `descriptions` entry, because there is no Cargo.toml to read, and an absent entry is a failure rather than a pass: silence reading as 'no answer' is what left the site's description naming the wrong domain for months. The topics stay the repository's own, since the shared ones name Rust crates. The labels are judged because they belong to the owner role rather than to what the repository holds: an issue is claimable only by carrying `triaged`, so a repository whose label set is its own would offer no work to its own owner.",
+      "_readme": "A repository with no Rust at the root: the description, the security toggles, the actions reading and the queue's labels are judged here, and the rest is the repository's own. The description comes from the `description` key in `.github/repository-settings.toml`, because there is no Cargo.toml to read, and an absent entry is a failure rather than a pass: silence reading as 'no answer' is what left the site's description naming the wrong domain for months. The topics stay the repository's own, since the shared ones name Rust crates. The labels are judged because they belong to the owner role rather than to what the repository holds: an issue is claimable only by carrying `triaged`, so a repository whose label set is its own would offer no work to its own owner. The repository's own `.github/repository-settings.toml` carries its profile, description, topics and site.",
       "declined": {
         "features": "judged by the repository's own record, not this template",
         "merging": "judged by the repository's own record, not this template",
         "topics": "judged by the repository's own record, not this template",
         "environment": "judged by the repository's own record, not this template",
         "rulesets": "judged by the repository's own record, not this template"
-      }
-    }
-  },
-  "kinds": {
-    "_readme": "The profile each public repository is judged by. A repository with neither a `.github/repository-settings.toml` nor a row is unclassified: check-settings exits non-zero rather than judge it as a crate, and script/settings-census fails for every public unarchived repository without a file, with this table as a fallback that must agree until it is removed. A private repository is never named here, because this file is public; the census counts those and says how many it skipped. Two rows are not what the name suggests: nifeos/nife is a program because its programs ship in the image, and nifeos/ext4 is a crate repository whose four packages say publish = false, so it carries no crates-io environment until its first release moves the row. A fork is not one of these repositories at all (ruled 2026-12-19 UTC): the organization holds what it governs, and a fork carries a project it does not, so a carried fork lives in the personal account and `nifeos/kani` moved there. A fork that reappears in either organization is a row this table lacks, which the census names rather than a profile hiding. An archived repository has no row.",
-    "nifeos/agent_workflow": "not-rust",
-    "nifeos/basalt": "not-rust",
-    "nifeos/basalt-backup": "not-rust",
-    "nifeos/caretaker_start_conventions": "unpublished-crate",
-    "nifeos/display-terminal": "program",
-    "nifeos/ext4": "unpublished-crate",
-    "nifeos/file_system_fixture": "unpublished-crate",
-    "nifeos/fuzz-host": "not-rust",
-    "nifeos/inter_process_communication": "unpublished-crate",
-    "nifeos/measured_boot": "unpublished-crate",
-    "nifeos/memory_region_heap": "unpublished-crate",
-    "nifeos/moho_abi": "unpublished-crate",
-    "nifeos/nife": "program",
-    "nifeos/nifefs": "unpublished-crate",
-    "nifeos/nifeos.org": "not-rust",
-    "nifeos/record": "not-rust",
-    "nifeos/subtree_scope": "unpublished-crate",
-    "nifeos/user_mode_runtime": "unpublished-crate",
-    "nifeos/write_log_damage": "unpublished-crate",
-    "partsfoundry/byte_glob": "unpublished-crate",
-    "partsfoundry/capability_table": "published-crate",
-    "partsfoundry/crate-workflows": "not-rust",
-    "partsfoundry/crate-workflows-test": "unpublished-crate",
-    "partsfoundry/designware_ethernet_quality_of_service": "unpublished-crate",
-    "partsfoundry/designware_mobile_storage": "unpublished-crate",
-    "partsfoundry/device_tree_blob": "published-crate",
-    "partsfoundry/domain_name_stub_resolver": "published-crate",
-    "partsfoundry/e1000e_ethernet": "unpublished-crate",
-    "partsfoundry/ethernet_link_state": "unpublished-crate",
-    "partsfoundry/ethernet_physical_layer_device": "unpublished-crate",
-    "partsfoundry/extensible_host_controller_interface": "unpublished-crate",
-    "partsfoundry/file_allocation_table": "published-crate",
-    "partsfoundry/generational_table": "published-crate",
-    "partsfoundry/globally_unique_id_partition_table": "unpublished-crate",
-    "partsfoundry/glyph_atlas": "unpublished-crate",
-    "partsfoundry/intrusive_queue": "unpublished-crate",
-    "partsfoundry/jh7110_audio_output": "unpublished-crate",
-    "partsfoundry/jh7110_clock_and_reset": "published-crate",
-    "partsfoundry/jh7110_clock_and_reset_devices": "unpublished-crate",
-    "partsfoundry/jh7110_entropy": "unpublished-crate",
-    "partsfoundry/jh7110_pci_express": "published-crate",
-    "partsfoundry/jh7110_watchdog": "published-crate",
-    "partsfoundry/line_editor": "unpublished-crate",
-    "partsfoundry/master_boot_record": "unpublished-crate",
-    "partsfoundry/memory_address_kinds": "unpublished-crate",
-    "partsfoundry/network_time_protocol": "unpublished-crate",
-    "partsfoundry/non_volatile_memory_express": "unpublished-crate",
-    "partsfoundry/page_frames": "unpublished-crate",
-    "partsfoundry/page_tables": "unpublished-crate",
-    "partsfoundry/pci_bus_resource_allocator": "unpublished-crate",
-    "partsfoundry/pci_configuration_space": "published-crate",
-    "partsfoundry/sha256_digest": "unpublished-crate",
-    "partsfoundry/static_elf": "published-crate",
-    "partsfoundry/test_and_set_lock": "unpublished-crate",
-    "partsfoundry/universal_serial_bus_host": "published-crate"
-  },
-  "overrides": {
-    "_readme": "What one repository needs beyond its profile, keyed by full name and merged after it, with the reason beside the entry. Nife's two own reusable workflows are the first: they are true of that repository and of no other program, and a pattern without the @* suffix matches no reference (measured on the canary: startup_failure with empty referenced_workflows). Nife's workflows also call `Swatinem/rust-cache`, which is neither GitHub-owned nor from a verified creator and which the shared patterns do not admit, so nife's entry names its pattern (#609). The second entry is a `not-rust` repository that calls one reusable workflow of `nifeos/agent_workflow` on a schedule, which the shared patterns do not admit: the first sweep found it before the allowlist was applied, not after the daily run went red. A list inside an override replaces the shared one, so an entry repeats every pattern its repository needs.",
-    "nifeos/nife": {
-      "actions": {
-        "patterns_allowed": [
-          "taiki-e/install-action@*",
-          "partsfoundry/crate-workflows/.github/workflows/*@*",
-          "nifeos/nife/.github/workflows/*@*",
-          "nifeos/agent_workflow/.github/workflows/*@*",
-          "Swatinem/rust-cache@*"
-        ]
-      }
-    },
-    "nifeos/nifeos.org": {
-      "actions": {
-        "patterns_allowed": [
-          "taiki-e/install-action@*",
-          "partsfoundry/crate-workflows/.github/workflows/*@*",
-          "nifeos/agent_workflow/.github/workflows/*@*"
-        ]
       }
     }
   }
