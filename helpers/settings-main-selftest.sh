@@ -12,7 +12,7 @@ cd "$(dirname "$0")/.."
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 fail=0
-repo=partsfoundry/rsext4
+repo=partsfoundry/file_allocation_table
 
 # The stand-in answers `gh api` from the files in $work: live.json for the repository read, cargo.toml
 # for the raw Cargo.toml, STUB_LABELS for the labels read, an empty list for a list and an empty
@@ -48,40 +48,40 @@ fi
 base="${path%%\?*}"
 if [ -n "${STUB_WORKFLOWS_ERROR:-}" ]; then
 	case "$base" in
-	repos/partsfoundry/rsext4/actions/workflows)
+	repos/partsfoundry/file_allocation_table/actions/workflows)
 		printf 'gh: Resource not accessible by integration (HTTP 403)\ngh: This API operation needs the "repo" scope.\n' >&2
 		exit 1 ;;
 	esac
 fi
 if [ -n "${STUB_RUNS:-}" ]; then
 	case "$base" in
-	repos/partsfoundry/rsext4/actions/workflows) cat "$STUB_RUNS/workflows.json"; exit 0 ;;
-	repos/partsfoundry/rsext4/actions/workflows/1/runs) cat "$STUB_RUNS/check-runs.json"; exit 0 ;;
-	repos/partsfoundry/rsext4/actions/workflows/2/runs) cat "$STUB_RUNS/proofs-runs.json"; exit 0 ;;
-	repos/partsfoundry/rsext4/actions/workflows/3/runs) cat "$STUB_RUNS/hold-runs.json"; exit 0 ;;
-	repos/partsfoundry/rsext4/actions/runs/11/jobs) cat "$STUB_RUNS/check-jobs.json"; exit 0 ;;
-	repos/partsfoundry/rsext4/actions/runs/12/jobs) cat "$STUB_RUNS/proofs-jobs.json"; exit 0 ;;
-	repos/partsfoundry/rsext4/actions/runs/13/jobs) cat "$STUB_RUNS/hold-jobs.json"; exit 0 ;;
+	repos/partsfoundry/file_allocation_table/actions/workflows) cat "$STUB_RUNS/workflows.json"; exit 0 ;;
+	repos/partsfoundry/file_allocation_table/actions/workflows/1/runs) cat "$STUB_RUNS/check-runs.json"; exit 0 ;;
+	repos/partsfoundry/file_allocation_table/actions/workflows/2/runs) cat "$STUB_RUNS/proofs-runs.json"; exit 0 ;;
+	repos/partsfoundry/file_allocation_table/actions/workflows/3/runs) cat "$STUB_RUNS/hold-runs.json"; exit 0 ;;
+	repos/partsfoundry/file_allocation_table/actions/runs/11/jobs) cat "$STUB_RUNS/check-jobs.json"; exit 0 ;;
+	repos/partsfoundry/file_allocation_table/actions/runs/12/jobs) cat "$STUB_RUNS/proofs-jobs.json"; exit 0 ;;
+	repos/partsfoundry/file_allocation_table/actions/runs/13/jobs) cat "$STUB_RUNS/hold-jobs.json"; exit 0 ;;
 	esac
 fi
 if [ -n "${STUB_LABELS_ERROR:-}" ]; then
 	case "$base" in
-	repos/partsfoundry/rsext4/labels)
+	repos/partsfoundry/file_allocation_table/labels)
 		printf 'gh: label read failed (HTTP 500)\n' >&2
 		exit 1 ;;
 	esac
 fi
 if [ -n "${STUB_VARIABLES_ERROR:-}" ]; then
 	case "$base" in
-	repos/partsfoundry/rsext4/actions/organization-variables|repos/partsfoundry/rsext4/actions/variables)
+	repos/partsfoundry/file_allocation_table/actions/organization-variables|repos/partsfoundry/file_allocation_table/actions/variables)
 		printf 'gh: Resource not accessible by integration (HTTP 403)\n' >&2
 		exit 1 ;;
 	esac
 fi
 case "$base" in
-repos/partsfoundry/rsext4) cat "$STUB_DIR/live.json" ;;
-repos/partsfoundry/rsext4/contents/Cargo.toml) cat "$STUB_DIR/cargo.toml" ;;
-repos/partsfoundry/rsext4/contents/.github/repository-settings.toml)
+repos/partsfoundry/file_allocation_table) cat "$STUB_DIR/live.json" ;;
+repos/partsfoundry/file_allocation_table/contents/Cargo.toml) cat "$STUB_DIR/cargo.toml" ;;
+repos/partsfoundry/file_allocation_table/contents/.github/repository-settings.toml)
 	if [ -n "${STUB_REPOSITORY_SETTINGS_ERROR:-}" ]; then
 		printf 'gh: repository settings read failed (HTTP 500)\n' >&2
 		exit 1
@@ -92,33 +92,34 @@ repos/partsfoundry/rsext4/contents/.github/repository-settings.toml)
 	fi
 	printf 'gh: Not Found (HTTP 404)\n' >&2
 	exit 1 ;;
-repos/partsfoundry/rsext4/labels)
+repos/partsfoundry/file_allocation_table/labels)
 	if [ -n "${STUB_LABELS:-}" ]; then cat "$STUB_LABELS"; else echo '[]'; fi ;;
-repos/partsfoundry/rsext4/labels/*) echo '{}' ;;
-repos/partsfoundry/rsext4/actions/organization-variables)
+repos/partsfoundry/file_allocation_table/labels/*) echo '{}' ;;
+repos/partsfoundry/file_allocation_table/actions/organization-variables)
 	if [ -n "${STUB_ORG_VARIABLES:-}" ]; then
 		cat "$STUB_ORG_VARIABLES"
 	else
 		echo '{"total_count": 0, "variables": []}'
 	fi ;;
-repos/partsfoundry/rsext4/actions/variables)
+repos/partsfoundry/file_allocation_table/actions/variables)
 	if [ -n "${STUB_REPO_VARIABLES:-}" ]; then
 		cat "$STUB_REPO_VARIABLES"
 	else
 		echo '{"total_count": 0, "variables": []}'
 	fi ;;
-repos/partsfoundry/rsext4/rulesets)
+repos/partsfoundry/file_allocation_table/rulesets)
 	if [ "$method" = POST ]; then echo '{}'; else echo '[]'; fi ;;
 */rulesets | *labels*) echo '[]' ;;
 *) echo '{}' ;;
 esac
 STUB
 chmod +x "$work/bin/gh"
-printf '[package]\nname = "rsext4"\ndescription = "A stand-in description"\n' >"$work/cargo.toml"
+printf '[package]\nname = "file_allocation_table"\ndescription = "A stand-in description"\n' >"$work/cargo.toml"
 
 # The crates.io stand-in: sitecustomize.py replaces urllib.request.urlopen for the crate endpoint,
-# answering the JSON in $work/crates/<name>.json when it exists and a 404 otherwise. The real state
-# of crates.io rsext4 is Starry-OS/rsext4, so the rule expects the empty homepage for this row.
+# answering the JSON in $work/crates/<name>.json when it exists and a 404 otherwise. The
+# stand-in answers for file_allocation_table with another owner's repository, so the rule
+# expects the empty homepage for this row.
 cat >"$work/py/sitecustomize.py" <<'STUBPY'
 import io
 import os
@@ -145,8 +146,8 @@ def urlopen(request, *args, **kwargs):
 
 urllib.request.urlopen = urlopen
 STUBPY
-printf '{"crate": {"repository": "https://github.com/Starry-OS/rsext4"}}\n' \
-	>"$work/crates/rsext4.json"
+printf '{"crate": {"repository": "https://github.com/example/file_allocation_table"}}\n' \
+	>"$work/crates/file_allocation_table.json"
 
 # check <label> <live topics as a JSON list> <live description> <live homepage as JSON>
 #       <metadata.topics wanted: yes|no> <metadata.description wanted: yes|no>
@@ -186,7 +187,7 @@ check "an unlisted live topic is reported" "[$shared,\"filesystem\",\"riscv\"]" 
 check "a changed description is reported" "[$shared,\"filesystem\"]" "Something else" '""' no yes no
 check "a matching empty homepage is no finding" "[$shared,\"filesystem\"]" "A stand-in description" '""' no no no
 check "a null homepage reads as empty" "[$shared,\"filesystem\"]" "A stand-in description" null no no no
-check "a docs.rs link to another owner's crate is reported" "[$shared,\"filesystem\"]" "A stand-in description" '"https://docs.rs/rsext4"' no no yes "Starry-OS/rsext4"
+check "a docs.rs link to another owner's crate is reported" "[$shared,\"filesystem\"]" "A stand-in description" '"https://docs.rs/file_allocation_table"' no no yes "example/file_allocation_table"
 
 # apply <label> <topic list wanted in the output> [extra arguments]
 apply() {
@@ -223,7 +224,7 @@ cp "$work/cargo.toml" "$work/cargo.toml.single"
 cp fixtures/settings-runs/workspace-Cargo.toml "$work/cargo.toml"
 printf '{"topics": [%s, "filesystem"], "description": "A stand-in description", "homepage": ""}\n' \
 	"$shared" >"$work/live.json"
-refusal='partsfoundry/rsext4 is a workspace of ext4_server, rsext4_volume, ext4_server_program, ext4_oracle; pass each with --member'
+refusal='partsfoundry/file_allocation_table is a workspace of ext4_server, rsext4_volume, ext4_server_program, ext4_oracle; pass each with --member'
 
 rc=0
 out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
@@ -336,7 +337,7 @@ if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
 	fail=1
 fi
 got="$(printf '%s\n' "$out" | grep -c '^::notice::check-settings: ' || true)"
-if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qF '::notice::check-settings: could not ask crates.io about `rsext4` (crates.io could not answer about `rsext4`: the request failed (<urlopen error first line%0Asecond line>)); the homepage is not judged this run'; then
+if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qF '::notice::check-settings: could not ask crates.io about `file_allocation_table` (crates.io could not answer about `file_allocation_table`: the request failed (<urlopen error first line%0Asecond line>)); the homepage is not judged this run'; then
 	echo "settings-main selftest: check-settings, a multi-line crates.io error: wanted one escaped homepage notice line:" >&2
 	printf '%s\n' "$out" >&2
 	fail=1
@@ -356,7 +357,7 @@ if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
 	fail=1
 fi
 got="$(printf '%s\n' "$out" | grep -c '^::notice::apply-settings: ' || true)"
-if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qF '::notice::apply-settings: could not ask crates.io about `rsext4` (crates.io could not answer about `rsext4`: the request failed (<urlopen error first line%0Asecond line>)); the homepage is not judged this run'; then
+if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qF '::notice::apply-settings: could not ask crates.io about `file_allocation_table` (crates.io could not answer about `file_allocation_table`: the request failed (<urlopen error first line%0Asecond line>)); the homepage is not judged this run'; then
 	echo "settings-main selftest: apply-settings, a multi-line crates.io error: wanted one escaped homepage notice line:" >&2
 	printf '%s\n' "$out" >&2
 	fail=1
@@ -486,7 +487,7 @@ if printf '%s\n' "$out" | grep -qF '  - label '; then
 	printf '%s\n' "$out" >&2
 	fail=1
 fi
-if grep -qF 'repos/partsfoundry/rsext4/labels' "$work/log"; then
+if grep -qF 'repos/partsfoundry/file_allocation_table/labels' "$work/log"; then
 	echo "settings-main selftest: check-settings, declined labels: made a labels request:" >&2
 	cat "$work/log" >&2
 	fail=1
@@ -508,8 +509,8 @@ if [ "$got" != 2 ]; then
 	printf '%s\n' "$out" >&2
 	fail=1
 fi
-for line in "apply-settings: (dry run) label blocked (PATCH color 554400): repos/partsfoundry/rsext4/labels/blocked" \
-	"apply-settings: (dry run) label help wanted (PATCH color 008672): repos/partsfoundry/rsext4/labels/help%20wanted"; do
+for line in "apply-settings: (dry run) label blocked (PATCH color 554400): repos/partsfoundry/file_allocation_table/labels/blocked" \
+	"apply-settings: (dry run) label help wanted (PATCH color 008672): repos/partsfoundry/file_allocation_table/labels/help%20wanted"; do
 	if ! printf '%s\n' "$out" | grep -qxF "$line"; then
 		echo "settings-main selftest: apply-settings dry run, label colors: wanted '$line' in:" >&2
 		printf '%s\n' "$out" >&2
@@ -546,7 +547,7 @@ if [ "$rc" != 0 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
 	fail=1
 fi
 got="$(printf '%s\n' "$out" | grep -c '^apply-settings: (dry run) label ' || true)"
-if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qxF 'apply-settings: (dry run) label blocked (PATCH description): repos/partsfoundry/rsext4/labels/blocked'; then
+if [ "$got" != 1 ] || ! printf '%s\n' "$out" | grep -qxF 'apply-settings: (dry run) label blocked (PATCH description): repos/partsfoundry/file_allocation_table/labels/blocked'; then
 	echo "settings-main selftest: apply-settings dry run, label description: wanted one blocked description line:" >&2
 	printf '%s\n' "$out" >&2
 	fail=1
@@ -596,17 +597,17 @@ with open(sys.argv[1]) as f:
         if len(parts) < 4:
             sys.exit(f'bad log line: {line!r}')
         rows.append((parts[0], parts[1], parts[2], '\t'.join(parts[3:])))
-settings_path = 'repos/partsfoundry/rsext4/contents/.github/repository-settings.toml'
+settings_path = 'repos/partsfoundry/file_allocation_table/contents/.github/repository-settings.toml'
 settings_rows = [r for r in rows if r[1] == settings_path]
 if len(settings_rows) != 1 or settings_rows[0][0] != 'GET':
     sys.exit(f'wanted one settings-file GET, got {settings_rows}')
 rows = [r for r in rows if r[1] != settings_path]
 if len(rows) != 3:
     sys.exit(f'wanted 3 requests, got {rows}')
-if any(not row[1].startswith('repos/partsfoundry/rsext4/labels') for row in rows):
+if any(not row[1].startswith('repos/partsfoundry/file_allocation_table/labels') for row in rows):
     sys.exit(f'non-label request: {rows}')
 gets = [r for r in rows if r[0] == 'GET' and
-        r[1] == 'repos/partsfoundry/rsext4/labels?per_page=100']
+        r[1] == 'repos/partsfoundry/file_allocation_table/labels?per_page=100']
 if len(gets) != 1:
     sys.exit(f'wanted one label list GET, got {gets}')
 patches = [r for r in rows if r[0] == 'PATCH']
@@ -615,7 +616,7 @@ if len(patches) != 1 or not patches[0][1].endswith('/labels/help%20wanted'):
 if json.loads(patches[0][3]) != {'color': '008672'}:
     sys.exit(f'the PATCH carries more than color: {patches[0]}')
 posts = [r for r in rows if r[0] == 'POST']
-if len(posts) != 1 or posts[0][1] != 'repos/partsfoundry/rsext4/labels':
+if len(posts) != 1 or posts[0][1] != 'repos/partsfoundry/file_allocation_table/labels':
     sys.exit(f'wanted one triaged POST, got {posts}')
 body = json.loads(posts[0][3])
 if body.get('name') != 'triaged' or body.get('color') != 'fbca04' or 'description' not in body:
@@ -645,7 +646,7 @@ if ! printf '%s\n' "$out" | grep -qxF 'apply-settings: nothing to apply; profile
 	fail=1
 fi
 if [ "$(wc -l <"$work/log")" -ne 1 ] ||
-	! grep -q '^GET.*repos/partsfoundry/rsext4/contents/\.github/repository-settings.toml' "$work/log"; then
+	! grep -q '^GET.*repos/partsfoundry/file_allocation_table/contents/\.github/repository-settings.toml' "$work/log"; then
 	echo "settings-main selftest: apply-settings labels-only, declined labels: wanted one settings-file GET alone:" >&2
 	cat "$work/log" >&2
 	fail=1
@@ -670,8 +671,8 @@ for dry in "" "--dry-run"; do
 		fail=1
 	fi
 	if [ "$(wc -l <"$work/log")" -ne 2 ] ||
-		! grep -qF 'repos/partsfoundry/rsext4/contents/.github/repository-settings.toml' "$work/log" ||
-		! grep -qF 'repos/partsfoundry/rsext4/labels?per_page=100' "$work/log"; then
+		! grep -qF 'repos/partsfoundry/file_allocation_table/contents/.github/repository-settings.toml' "$work/log" ||
+		! grep -qF 'repos/partsfoundry/file_allocation_table/labels?per_page=100' "$work/log"; then
 		echo "settings-main selftest: apply-settings labels-only, failed read '$dry': wanted the settings-file GET and the labels GET alone:" >&2
 		cat "$work/log" >&2
 		fail=1
@@ -691,12 +692,12 @@ settings_not_rust="$work/repository-settings-not-rust.toml"
 printf 'profile = "not-rust"\ndescription = "A stand-in description"\n' >"$settings_not_rust"
 settings_bad="$work/repository-settings-invalid.toml"
 printf 'profile = 3\n' >"$settings_bad"
-no_row="$work/no-rsext4-settings.json"
+no_row="$work/no-file_allocation_table-settings.json"
 python3 - settings/repository-settings.json "$no_row" <<'PY'
 import json, sys
 
 settings = json.load(open(sys.argv[1]))
-settings['kinds'] = {k: v for k, v in settings['kinds'].items() if k != 'partsfoundry/rsext4'}
+settings['kinds'] = {k: v for k, v in settings['kinds'].items() if k != 'partsfoundry/file_allocation_table'}
 with open(sys.argv[2], 'w') as f:
     json.dump(settings, f)
 PY
@@ -867,7 +868,7 @@ if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s\n' "$out" | grep -q 'Trac
 	fail=1
 fi
 for variable in CRATE_WORKFLOWS_ENVIRONMENT_REVIEWERS CRATE_WORKFLOWS_CRATES_IO_OWNERS; do
-	want="::warning::check-settings: repository variable $variable on partsfoundry/rsext4 overrides the organization variable; the repository value wins (see https://github.com/partsfoundry/crate-workflows/blob/main/docs/organization-variables.md)"
+	want="::warning::check-settings: repository variable $variable on partsfoundry/file_allocation_table overrides the organization variable; the repository value wins (see https://github.com/partsfoundry/crate-workflows/blob/main/docs/organization-variables.md)"
 	got="$(printf '%s\n' "$out" | grep -cxF "$want" || true)"
 	if [ "$got" != 1 ]; then
 		echo "settings-main selftest: check-settings, variable overrides: wanted one warning for $variable, got $got:" >&2
@@ -930,18 +931,18 @@ with open(sys.argv[1]) as f:
             sys.exit(f'bad log line: {line!r}')
         rows.append((parts[0], parts[1], parts[2], '\t'.join(parts[3:])))
 ruleset_posts = [r for r in rows
-                 if r[0] == 'POST' and r[1] == 'repos/partsfoundry/rsext4/rulesets']
+                 if r[0] == 'POST' and r[1] == 'repos/partsfoundry/file_allocation_table/rulesets']
 if not any(any(actor.get('actor_id') == 777
                for actor in json.loads(r[3]).get('bypass_actors', []))
            for r in ruleset_posts):
     sys.exit(f'no tag ruleset POST carries actor 777: {ruleset_posts}')
 team_puts = [r for r in rows
              if r[0] == 'PUT' and
-             r[1] == 'orgs/partsfoundry/teams/opt-team/repos/partsfoundry/rsext4']
+             r[1] == 'orgs/partsfoundry/teams/opt-team/repos/partsfoundry/file_allocation_table']
 if len(team_puts) != 1 or json.loads(team_puts[0][3]) != {'permission': 'maintain'}:
     sys.exit(f'wanted one team PUT with maintain, got {team_puts}')
 app_puts = [r for r in rows
-            if r[0] == 'PUT' and r[1] == 'repos/partsfoundry/rsext4/installation']
+            if r[0] == 'PUT' and r[1] == 'repos/partsfoundry/file_allocation_table/installation']
 if len(app_puts) != 1 or json.loads(app_puts[0][3]) != {'permission': 'write'}:
     sys.exit(f'wanted one app PUT with write, got {app_puts}')
 PY
@@ -1028,7 +1029,7 @@ if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
 	printf '%s\n' "$out" >&2
 	fail=1
 fi
-for needle in 'variables unreadable on partsfoundry/rsext4:' \
+for needle in 'variables unreadable on partsfoundry/file_allocation_table:' \
 	'SETTINGS_TOKEN needs the repository Variables: read permission to read the organization facts and report repository overrides' \
 	"environment reviewers: file says ['calef'], repository has []"; do
 	if ! printf '%s\n' "$out" | grep -qF "$needle"; then
@@ -1074,7 +1075,7 @@ if [ "$rc" != 2 ] || printf '%s\n' "$out" | grep -q 'Traceback'; then
 	printf '%s\n' "$out" >&2
 	fail=1
 fi
-for needle in 'variables unreadable on partsfoundry/rsext4:' \
+for needle in 'variables unreadable on partsfoundry/file_allocation_table:' \
 	'CRATE_WORKFLOWS_MAINTAINER_TEAM is not set for organization partsfoundry'; do
 	if ! printf '%s\n' "$out" | grep -qF "$needle"; then
 		echo "settings-main selftest: check-settings, variables refused with no legacy: output does not carry '$needle':" >&2

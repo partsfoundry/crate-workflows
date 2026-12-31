@@ -1,0 +1,1 @@
+- `partsfoundry/rsext4` is removed from the `kinds` and `extra_topics` tables: the carried fork moves to `calef/rsext4`, so `script/settings-census` names it unclassified while it remains in the organization.

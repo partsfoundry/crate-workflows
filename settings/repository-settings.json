@@ -46,8 +46,7 @@
     "file_allocation_table": ["filesystem"],
     "generational_table": ["data-structures"],
     "glyph_atlas": ["font", "framebuffer", "terminal"],
-    "non_volatile_memory_express": ["nvme"],
-    "rsext4": ["filesystem"]
+    "non_volatile_memory_express": ["nvme"]
   },
 
   "features": {
@@ -368,7 +367,6 @@
     "partsfoundry/page_tables": "unpublished-crate",
     "partsfoundry/pci_bus_resource_allocator": "unpublished-crate",
     "partsfoundry/pci_configuration_space": "published-crate",
-    "partsfoundry/rsext4": "published-crate",
     "partsfoundry/sha256_digest": "unpublished-crate",
     "partsfoundry/static_elf": "published-crate",
     "partsfoundry/test_and_set_lock": "unpublished-crate",
