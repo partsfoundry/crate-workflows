@@ -129,7 +129,7 @@ jobs:
           encoded="$(jq -rn --arg label "$LABEL" '$label|@uri')"
           if ! gh api "repos/$REPOSITORY/labels/$encoded" --silent 2>/dev/null; then
             gh label create "$LABEL" --repo "$REPOSITORY" --color 6699cc \
-              --description "Conflicts, behind while armed, a failing armed check, or a draft with no blocker"
+              --description "Stale workflow: conflict, behind or failing while armed, or a draft with no blocker. Holds nothing."
           fi
       - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11
         with:

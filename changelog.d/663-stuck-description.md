@@ -1,0 +1,1 @@
+- The description that the stale workflow gives the second label ends with `Holds nothing.`
