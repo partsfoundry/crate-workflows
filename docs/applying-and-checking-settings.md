@@ -55,6 +55,34 @@ workflows, runs and jobs endpoints. Measured 2026-12-21; no completed run exists
 required check is compared: the workflows read is refused. When a read is refused, the run prints a
 notice and skips the comparison for that workflow's required checks.
 
+## The scheduled settings check
+
+`.github/workflows/settings-watch.yml` (provisional name `settings watch`) checks every public
+unarchived repository of the organizations named by `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` that has no
+weekly settings check of its own. It runs Mondays at 05:10 UTC, on `workflow_dispatch`, and on a
+push to `main` that changes the workflow, `helpers/settings_watch.py`, `script/check-settings` or
+`settings/repository-settings.json`. A repository with an active workflow job that calls
+`partsfoundry/crate-workflows/.github/workflows/weekly.yml@` without `settings-drift: false` or
+`caller-checks: false` is skipped. A public repository without
+`.github/repository-settings.toml` is reported as unclassified. An unread settings file, workflow
+list, workflow file or `check-settings` run is reported as unread, and the run exits 1.
+
+The watch keeps one issue labeled `settings-drift` in this repository, marked
+`<!-- settings-watch -->`. It opens or updates the issue while any difference or unread line
+remains and closes it with a comment when none does. A rewrite keeps triage text above the marker
+and adds one comment when the rows change. The template repository is judged like any other; its
+three documented differences are left out.
+
+Create two repository secrets on `partsfoundry/crate-workflows` (provisional names):
+`SETTINGS_WATCH_TOKEN_NIFEOS` and `SETTINGS_WATCH_TOKEN_PARTSFOUNDRY`. Each holds a fine-grained
+personal access token (PAT) whose resource owner is that organization, for all its repositories.
+Each PAT needs Administration read-only, Contents read and write, Actions read, Variables read and
+Code scanning alerts: read. The helper reads `SETTINGS_WATCH_TOKEN_` followed by the organization
+name in upper case. The workflow uses the tokens only for reads and files its issue with
+`github.token` and `issues: write` on this repository. A missing or empty secret fails the run red
+and names it. The weekly `settings-drift` job's `SETTINGS_TOKEN` also needs Code scanning alerts:
+read, because `script/check-settings` reads `security/code_scanning`.
+
 ## Listing settings differences at the pinned release
 
 `script/settings-list` (provisional name) reads each named repository's default branch and finds
