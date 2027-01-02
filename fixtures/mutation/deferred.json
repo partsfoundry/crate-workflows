@@ -1,6 +1,6 @@
 {
   "why": "The scheduler started this run at 15:40 UTC, outside the window: it exits green and tests nothing.",
-  "repository": "partsfoundry/example_thing",
+  "repository": "example/example_thing",
   "event": "schedule",
   "now": "2026-11-15T15:40:00Z",
   "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

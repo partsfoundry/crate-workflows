@@ -1,6 +1,6 @@
 {
   "why": "Last week's scheduled run was a green full run of this same tree, so this week's records unchanged and tests nothing.",
-  "repository": "partsfoundry/example_thing",
+  "repository": "example/example_thing",
   "event": "schedule",
   "now": "2026-11-15T08:12:00Z",
   "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

@@ -600,7 +600,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
         expect('findings accepts the repository owner login',
                findings(root, False, repository='calef/example'), [])
         expect('findings refuses another owner login',
-               findings(root, False, repository='partsfoundry/example'),
+               findings(root, False, repository='example/repository'),
                ["1 architect's name line(s), first src/lib.rs:1"])
         with mock.patch.dict(os.environ, {'GITHUB_REPOSITORY': 'calef/example'}):
             expect('findings reads the owner from GITHUB_REPOSITORY', findings(root, False), [])
@@ -610,20 +610,20 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(kani)'] }
                              'repository = "https://github.com/calef/example"'))
         (root / 'deny.toml').write_text('github = ["calef"]\n')
         expect('the manifest repository owner and deny org pass',
-               findings(root, False, repository='partsfoundry/example'), [])
+               findings(root, False, repository='example/repository'), [])
         (root / 'Cargo.toml').write_text(
             manifest.replace('license = "MIT OR Apache-2.0"',
                              'license = "MIT OR Apache-2.0"\n'
                              'repository = "https://github.com/other/example"'))
         (root / 'deny.toml').unlink()
         expect('another manifest repository owner still reports',
-               findings(root, False, repository='partsfoundry/example'),
+               findings(root, False, repository='example/repository'),
                ["1 architect's name line(s), first src/lib.rs:1"])
         (root / 'Cargo.toml').write_text(
             manifest.replace('license = "MIT OR Apache-2.0"',
                              'license = "MIT OR Apache-2.0"\n'
                              'repository = "https://example.com/calef/example"'))
-        got = findings(root, False, repository='partsfoundry/example')
+        got = findings(root, False, repository='example/repository')
         expect('a malformed repository URL adds no owner',
                len(got) == 1 and got[0].startswith("2 architect's name line(s), first Cargo.toml:"),
                True)

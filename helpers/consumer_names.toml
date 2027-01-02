@@ -1,0 +1,54 @@
+# Read by consumer_names.py. Each entry needs repository and reason; test data and examples use
+# invented organizations.
+
+[[allow]]
+repository = "partsfoundry/crate-workflows"
+reason = "the template repository"
+
+[[allow]]
+repository = "partsfoundry/crate-workflows-test"
+reason = "the canary repository"
+
+[[allow]]
+repository = "nifeos/moho_abi"
+reason = "template.repositories_elsewhere until #666"
+
+[[allow]]
+repository = "partsfoundry/byte_glob"
+reason = "real repository fetched by helpers/deny-sources-selftest.sh"
+
+[[allow]]
+repository = "nifeos/record"
+reason = "citations of decisions, roadmaps and notes in nifeos/record"
+
+[[allow]]
+repository = "nifeos/nife"
+reason = "citations and measurements in nifeos/nife"
+
+[[allow]]
+repository = "nifeos/agent_workflow"
+reason = "citations of its skills and scripts"
+
+[[allow]]
+repository = "nifeos/display"
+reason = "measurement in docs/organization-variables.md"
+
+[[allow]]
+repository = "nifeos/kani"
+reason = "history of the fork move in docs/adopting-this-template.md"
+
+[[allow]]
+repository = "nifeos/ext4"
+reason = "measurement in helpers/settings_profile.py"
+
+[[allow]]
+repository = "partsfoundry/device_tree_blob"
+reason = "measurement in docs/known-limitations.md"
+
+[[allow]]
+repository = "partsfoundry/ethernet_physical_layer_device"
+reason = "real adoption run in docs/adopting-this-template.md"
+
+[[allow]]
+repository = "partsfoundry/subtree_scope"
+reason = "citation in helpers/architect-label-rules.py"

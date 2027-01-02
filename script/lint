@@ -464,7 +464,7 @@ echo "==> python selftests"
 "$py" helpers/lint_python_deps.py --check
 # The helpers that carry their own tests, named here so a helper without a selftest is a visible
 # gap in this list rather than an invisible gap in a grep.
-for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names error_names british_spelling stranger_reports service_model contract_names question_shape ordinals organization organization_variables standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
+for f in lint_python_deps rust_names spelled_out unit_symbols access_widths abbreviations register_names error_names british_spelling stranger_reports service_model contract_names question_shape ordinals organization organization_variables standalone prose_caps imperial_units passive_voice history_phrases prose_text prose_acronyms prose_figures consumer_names readme_test_counts readme_documents readme_acronyms inflated_wording readme_sections readme_badges function_length file_length comment_blocks exemptions_file orphan_modules dead_code_suppression signal_traps check_links falsify kani_shards architect-label-rules \
 	base_token_head_check clippy_record issue_forms native_priority memory_fence organization_rename workflow_checkout_retry workflow_parses observed_failing counted_claims stdlib_imports cache_save_scope \
 	mutants_gate mutation_ledger mutants_exempts_moved mutants_exempts_convert mutation_issue weekly_issue fuzz_watch compared_crates check_census adopt_callers canary_recut mutation_plan mutation_dispatch job_budget workflow_shape caller_permissions agent_review kani_bump publish_mode crates_io_owners bot_pull_request unpublished_siblings publishable_dependencies own_dependency_owners existing_tag newest_tag semver_baseline semver_build_code semver_major semver_renamed crate_info settings_members settings_owner settings_description settings_profile settings_topics settings_homepage settings_labels repository_settings settings_list scaffold_fill changelog_sections changelog_fold changelog_fragments naming_exempt_paths name_block name_census_json feature_args baseline_layout ratchet typos_counts in_body_comments stale_pull_requests recut_pull_requests draft_blocked_on selftest_jobs shared_copies; do
 	"$py" "helpers/$f.py" --selftest
@@ -736,12 +736,12 @@ echo "==> the badge row gate (README badges)"
 	fail "the sample's badge row has a finding"
 b="$fixtures/badges"
 mkdir -p "$b/good"
-sed -e 's/<crate>/example_crate/g' -e 's/<rust-version>/1.88/g' scaffold/README-crate.md >"$b/good/README.md"
+sed -e 's/<crate>/example_crate/g' -e 's/<rust-version>/1.88/g' -e 's#partsfoundry/#example/#g' scaffold/README-crate.md >"$b/good/README.md"
 printf '[package]\nname = "example_crate"\nlicense = "MIT OR Apache-2.0"\nrust-version = "1.88"\n' >"$b/good/Cargo.toml"
 badges() {
 	dir="$b/$1"
 	shift
-	"$py" helpers/readme_badges.py --crate-dir "$dir" --repository partsfoundry/example_crate \
+	"$py" helpers/readme_badges.py --crate-dir "$dir" --repository example/example_crate \
 		--workflows-dir scaffold/caller-workflows "$@" >/dev/null 2>&1
 }
 badges good || fail "the scaffold's badge row, filled in, has a finding"
@@ -752,7 +752,7 @@ for bad in no-row other-repository stale-rust; do
 	cp "$b/good/Cargo.toml" "$b/$bad/"
 done
 grep -v '^\[!\[' "$b/good/README.md" >"$b/no-row/README.md"
-sed 's#partsfoundry/example_crate/actions/workflows/ci.yml?#other/repository/actions/workflows/ci.yml?#' \
+sed 's#example/example_crate/actions/workflows/ci.yml?#other/repository/actions/workflows/ci.yml?#' \
 	"$b/good/README.md" >"$b/other-repository/README.md"
 sed 's#rust-1.88%2B#rust-1.85%2B#' "$b/good/README.md" >"$b/stale-rust/README.md"
 for bad in no-row other-repository stale-rust; do
@@ -1291,6 +1291,10 @@ if git grep -niE 'delve|comprehensive|landscape|moreover|furthermore|notably|it.
 fi
 [ -f README.md ] || fail "no README"
 [ -f CHANGELOG.md ] || fail "no CHANGELOG"
+echo "ok"
+
+echo "==> consumer names and retired settings tables"
+"$py" helpers/consumer_names.py --check || fail "a retired settings table or a consumer repository name is back"
 echo "ok"
 
 echo "==> acronyms and banned figures (this repository's prose, docs included, and the sample's doc comments)"

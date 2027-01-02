@@ -19,9 +19,8 @@ is in `[spelled_out]` as well. That check skips it inside a trait body, where th
 name. The lists are `[access_widths]` in helpers/naming_words.toml. There is no baseline: the
 ceiling is 0, and every finding fails.
 
-The rule was ruled 2026-12-16 (UTC) for the PCI configuration space crate
-(partsfoundry/pci_configuration_space#41). The file's name is provisional; naming an item is the
-architect's call.
+The rule was ruled 2026-12-16 (UTC) for the PCI configuration space crate. The file's name is
+provisional; naming an item is the architect's call.
 """
 
 import os

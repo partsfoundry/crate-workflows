@@ -1288,7 +1288,7 @@ def selftest():
                            'cargo-semver-checks-0.52.0.json')) as f:
         capture = json.load(f)
 
-    repo = 'partsfoundry/example'
+    repo = 'partsfoundry/crate-workflows-test'
     workflows = 'partsfoundry/crate-workflows'
     settings = organization.read_settings()
     template = organization.template_from(settings)
@@ -1555,17 +1555,19 @@ def selftest():
     # Dependabot's git sources and workflow references
     git_sha = '9' * 40
 
-    def git_mutate(owner):
+    def git_mutate(owner, name):
         def mutate(g, c):
-            on_main(g, f'{owner}/example', git_sha)
+            on_main(g, f'{owner}/{name}', git_sha)
         return mutate
 
-    for owner, verdict, text in (('partsfoundry', 'arm', f"on {repo}'s default branch"),
-                                 ('someone', 'review', 'not one of our organizations')):
-        dependabot_case(f'Dependabot, a git source in {owner}/example', verdict, text,
+    for owner, name, verdict, text in (
+            ('partsfoundry', 'crate-workflows-test', 'arm',
+             "on partsfoundry/crate-workflows-test's default branch"),
+            ('someone', 'example', 'review', 'not one of our organizations')):
+        dependabot_case(f'Dependabot, a git source in {owner}/{name}', verdict, text,
                         old=lock(workspace),
-                        new=lock(workspace, ('lib', '1.0.0', f'git+https://github.com/{owner}/example#{git_sha}', None)),
-                        mutate=git_mutate(owner))
+                        new=lock(workspace, ('lib', '1.0.0', f'git+https://github.com/{owner}/{name}#{git_sha}', None)),
+                        mutate=git_mutate(owner, name))
     dependabot_case('Dependabot, a git source in nifeos/moho_abi', 'arm',
                     "on nifeos/moho_abi's default branch",
                     old=lock(workspace),
@@ -1596,9 +1598,9 @@ def selftest():
         return g
 
     for owner, name, own_organizations, verdict, text in (
-            ('partsfoundry', 'jh7110_entropy', ('nifeos', 'partsfoundry'), 'arm',
-             f"commit {nife_sha} on partsfoundry/jh7110_entropy's default branch"),
-            ('partsfoundry', 'jh7110_entropy', ('nifeos',), 'review',
+            ('partsfoundry', 'crate-workflows-test', ('nifeos', 'partsfoundry'), 'arm',
+             f"commit {nife_sha} on partsfoundry/crate-workflows-test's default branch"),
+            ('partsfoundry', 'crate-workflows-test', ('nifeos',), 'review',
              'not one of our organizations'),
             ('calef', 'example', ('nifeos', 'partsfoundry'), 'review',
              'not one of our organizations')):
@@ -1619,7 +1621,7 @@ def selftest():
     # Workflow references judged for nifeos/nife count a partsfoundry repository as ours, and
     # treat it as third-party when only nifeos is an own organization.
     nife_ref_sha = '7' * 40
-    nife_reference = f'partsfoundry/example/.github/workflows/check.yml@{nife_ref_sha}'
+    nife_reference = f'partsfoundry/crate-workflows-test/.github/workflows/check.yml@{nife_ref_sha}'
 
     def nife_workflow_world(author, commits):
         g = {}
@@ -1634,10 +1636,11 @@ def selftest():
             f'taiki-e/install-action@{pin_old}')
         g[f'/repos/{nife_repo}/contents/{workflow_path}?ref={head}'] = workflow_text(
             nife_reference)
-        on_main(g, 'partsfoundry/example', nife_ref_sha)
+        on_main(g, 'partsfoundry/crate-workflows-test', nife_ref_sha)
         return g
 
-    nife_reference_text = (f"commit {nife_ref_sha} on partsfoundry/example's default branch")
+    nife_reference_text = (
+        f"commit {nife_ref_sha} on partsfoundry/crate-workflows-test's default branch")
     for label, author, commits, bot_paths, own_organizations, verdict, text in (
             ('nife Dependabot, a workflow pin to partsfoundry', DEPENDABOT, [dependabot], [],
              ('nifeos', 'partsfoundry'), 'arm', nife_reference_text),
@@ -2125,7 +2128,7 @@ def selftest():
     acme_repo = 'acme/example'
     acme_sha = '9' * 40
 
-    def acme_world(git_owner):
+    def acme_world(git_owner, git_name):
         g = {}
         pull = f'/repos/{acme_repo}/pulls/1'
         g[pull] = {'user': {'login': DEPENDABOT}, 'head': {'sha': head},
@@ -2137,8 +2140,8 @@ def selftest():
         g[f'/repos/{acme_repo}/contents/Cargo.lock?ref={merge_base}'] = lock(workspace)
         g[f'/repos/{acme_repo}/contents/Cargo.lock?ref={head}'] = lock(
             workspace, ('lib', '1.0.0',
-                        f'git+https://github.com/{git_owner}/example#{acme_sha}', None))
-        on_main(g, f'{git_owner}/example', acme_sha)
+                        f'git+https://github.com/{git_owner}/{git_name}#{acme_sha}', None))
+        on_main(g, f'{git_owner}/{git_name}', acme_sha)
         return g
 
     acme_facts = organization_variables.resolve(
@@ -2146,10 +2149,10 @@ def selftest():
         environ={'CRATE_WORKFLOWS_APP_SLUG': 'acme-smelter',
                  'CRATE_WORKFLOWS_CRATES_IO_OWNERS': ','.join(ours_owners),
                  'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'acme'}).facts
-    for git_owner, verdict, text, notice in (
-            ('acme', 'arm', "on acme/example's default branch", True),
-            ('partsfoundry', 'review', 'not one of our organizations', True)):
-        reader = FixtureReader(acme_world(git_owner), {})
+    for git_owner, git_name, verdict, text, notice in (
+            ('acme', 'example', 'arm', "on acme/example's default branch", True),
+            ('partsfoundry', 'crate-workflows-test', 'review', 'not one of our organizations', True)):
+        reader = FixtureReader(acme_world(git_owner, git_name), {})
         try:
             pull_request = read_pull_request(reader, acme_repo, 1)
             with contextlib.redirect_stderr(io.StringIO()) as err:
@@ -2244,7 +2247,7 @@ def selftest():
     try:
         for own, verdict in (('nifeos,partsfoundry', 'arm'), ('nifeos', 'review')):
             globals()['HttpReader'] = lambda token, repository=None: FixtureReader(
-                nife_git_world('partsfoundry', 'jh7110_entropy'), {})
+                nife_git_world('partsfoundry', 'crate-workflows-test'), {})
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = main(['bot_pull_request.py', 'classify', '--repository', nife_repo,

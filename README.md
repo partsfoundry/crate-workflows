@@ -306,9 +306,9 @@ Adopt the template for a crate called `example_thing`. The new repository starts
 first commit by [the empty-repository bootstrap order](docs/adopting-this-template.md#the-first-push-to-an-empty-repository):
 
 ```sh
-gh repo create partsfoundry/example_thing --public --clone
+gh repo create example/example_thing --public --clone
 # create example_thing/.github/repository-settings.toml with its profile, description, topics and site
-script/apply-settings partsfoundry/example_thing --cargo-toml /path/to/Cargo.toml \
+script/apply-settings example/example_thing --cargo-toml /path/to/Cargo.toml \
   --repository-settings example_thing/.github/repository-settings.toml   # before the first push
 cd example_thing
 cp -R ../crate-workflows/scaffold/. .
@@ -325,7 +325,7 @@ gh workflow run release.yml -f version=0.1.0 -f dry-run=false -f publish=true   
 Run the settings drift check by hand:
 
 ```sh
-script/check-settings partsfoundry/example_thing
+script/check-settings example/example_thing
 ```
 
 Record the architect's own ruling on a pull request:

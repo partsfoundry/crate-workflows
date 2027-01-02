@@ -61,7 +61,7 @@ that release's own `script/check-settings`. The command only reads and compares;
 nothing on GitHub.
 
 ```sh
-script/settings-list partsfoundry/example_crate --output approved.json
+script/settings-list example/example_crate --output approved.json
 ```
 
 The command prints one progress line for each repository to standard error. The output begins
@@ -75,7 +75,7 @@ named by `--from FILE`.
 
 Settings to approve (1):
 
-- partsfoundry/example_crate (v38, a1b2c3d4e5f6):
+- example/example_crate (v38, a1b2c3d4e5f6):
   - metadata.description: file says 'Example crate', repository has 'Old description'
 
 Question for calef: approve applying these settings? The approved list records each repository's pinned release and its differences; the apply command refuses a repository that has changed since.
@@ -88,7 +88,7 @@ OWNER/NAME=PACKAGE[,PACKAGE...]`, the only case that needs the option. The value
 given, and every `--members` name must be one of the named repositories or the command exits 2.
 
 ```sh
-script/settings-list partsfoundry/example_workspace --members partsfoundry/example_workspace=member_a,member_b --output approved.json
+script/settings-list example/example_workspace --members example/example_workspace=member_a,member_b --output approved.json
 ```
 
 With `--output FILE`, the command writes the approved-list JSON with two-space indent and a
@@ -105,7 +105,7 @@ an apart entry, `reasons`. A clean repository is in neither list.
   "template": "partsfoundry/crate-workflows",
   "repositories": [
     {
-      "repo": "partsfoundry/example_crate",
+      "repo": "example/example_crate",
       "tag": "v38",
       "sha": "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2",
       "members": [],
