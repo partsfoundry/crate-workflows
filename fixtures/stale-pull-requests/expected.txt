@@ -10,3 +10,6 @@ remove #109: carries the exempt label NEEDS-ARCHITECT
 keep #110: updated 30 seconds after stalled went on
 keep #111: updated 30 seconds after stalled went on
 add #123: idle 61 minutes
+add #129: idle 240 minutes
+add #130: idle 240 minutes
+add #131: idle 240 minutes

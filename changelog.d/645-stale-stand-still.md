@@ -1,0 +1,1 @@
+- The stale sweep labels a pull request only after three hours without activity by anyone but the sweep, ignores an open named wait, and `stuck` no longer marks drafts or active conflicts.

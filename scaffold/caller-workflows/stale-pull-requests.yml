@@ -1,7 +1,7 @@
-# Labels a pull request `stalled` after an hour without activity and comments on it; any activity
-# removes the label at the next run. It also opens one issue while the runner pool is starved, and
-# closes it once the pool runs again; it closes nothing else. The called workflow's documentation,
-# docs/stale-pull-requests.md in the template, lists its inputs.
+# Labels a pull request `stalled` after three hours without activity by anyone but the sweep and
+# comments on it; any activity removes the label at the next run. It also opens one issue while the
+# runner pool is starved, and closes it once the pool runs again; it closes nothing else. The called
+# workflow's documentation, docs/stale-pull-requests.md in the template, lists its inputs.
 name: stale pull requests
 on:
   schedule:
