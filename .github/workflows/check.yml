@@ -395,6 +395,16 @@ jobs:
           # shellcheck disable=SC2086
           [ -z "$files" ] || python3 .crate-workflows/helpers/prose_caps.py \
             --baseline "$GITHUB_WORKSPACE/.github/prose-caps-baseline" $files
+      # A changelog fragment becomes a CHANGELOG entry at the release, so its sentences are held
+      # to the same 40-word longest limit the fold applies to the file it writes, counted by
+      # helpers/prose_caps.py's prose. A fragment the release would refuse fails on its own pull
+      # request instead. No baseline: a new fragment's author can split the sentence. A step of
+      # this job, so the required check names do not change.
+      - name: changelog fragment sentence cap
+        run: |
+          set -e
+          crate_dir=$(dirname "$MANIFEST")
+          python3 .crate-workflows/helpers/changelog_fragments.py caps "$crate_dir/changelog.d"
       - name: passive voice and history phrases (README, CHANGELOG, docs)
         run: |
           set -e
