@@ -65,10 +65,10 @@ kept beside this file. A git dependency that also has a `version` is approved on
 names its package. Any other key naming where cargo fetches code (`registry`, `path`, a foreign
 `git`) takes a dependency out of the approval. The list is read from the template checkout the
 caller pinned, never from the pull request. A third-party crate fires, and so does one whose name
-only resembles ours: `example-fork/x`, `other/moho_abi_fork` or `moho_abi2`. The judging owner
-is `--owner`, else the owner in `GITHUB_REPOSITORY`, else `template.organization` with a notice. A
-judging owner that differs from `template.organization` prints one notice and is still judged as
-itself.
+only resembles ours: `example-fork/x`, a repository of nifeos named `moho_abi_fork` or
+`moho_abi2`. The judging owner is `--owner`, else the owner in `GITHUB_REPOSITORY`, else
+`template.organization` with a notice. A judging owner that differs from `template.organization`
+prints one notice and is still judged as itself.
 
 The first rule is the dependency rule above. The second rule (a semver break new against the last
 release) is not here: it needs `cargo-semver-checks` run against the crate twice, which
@@ -821,7 +821,7 @@ trybuild = "1"
             ('another nifeos repository holds',
              'byte_glob = { git = "https://github.com/nifeos/nife", version = "0.1" }', held),
             ('a look-alike moho_abi repository holds',
-             'byte_glob = { git = "https://github.com/other/moho_abi_fork", version = "0.1" }', held),
+             'byte_glob = { git = "https://github.com/nifeos/' 'moho_abi_fork", version = "0.1" }', held),
             ('a host that only ends like github holds',
              'byte_glob = { git = "https://evil.example/https://github.com/example/byte_glob", version = "0.1" }', held),
             ('an own name from another registry holds',

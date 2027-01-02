@@ -43,10 +43,10 @@ def parse_allowlist(data, label):
     for entry in data.get('allow', []):
         if (not isinstance(entry, dict)
                 or not isinstance(entry.get('repository'), str)
-                or not entry['repository']
-                or not isinstance(entry.get('reason'), str)
-                or not entry['reason']):
-            raise SystemExit(f'consumer_names: {label}: an allow entry needs repository and reason')
+                or not entry['repository']):
+            raise SystemExit(f'consumer_names: {label}: an allow entry needs repository')
+        if not isinstance(entry.get('reason'), str) or not entry['reason']:
+            raise SystemExit(f'consumer_names: {label}: an allow entry needs reason')
         allowed[entry['repository']] = entry['reason']
     return allowed
 
@@ -162,14 +162,55 @@ def selftest():
     if mapping != {'partsfoundry/crate-workflows': 'the template'}:
         fail(f'parse_allowlist gave {mapping!r}')
     for entry, missing in (({'repository': 'partsfoundry/crate-workflows'}, 'reason'),
-                           ({'reason': 'the template'}, 'repository')):
+                           ({'repository': '', 'reason': 'x'}, 'repository'),
+                           ({'reason': 'the template'}, 'repository'),
+                           ({'repository': 'partsfoundry/crate-workflows', 'reason': ''}, 'reason')):
+        want = f'consumer_names: x: an allow entry needs {missing}'
         try:
             parse_allowlist({'allow': [entry]}, 'x')
         except SystemExit as error:
-            if missing not in str(error):
-                fail(f'the allowlist error does not name {missing}: {error}')
+            if str(error) != want:
+                fail(f'the allowlist error gave {str(error)!r}, wanted {want!r}')
         else:
             fail(f'parse_allowlist accepted an entry missing {missing}')
+
+    import contextlib
+    import io
+    import tempfile
+
+    def git(root, *args):
+        subprocess.run(['git', '-C', str(root), *args], check=True, capture_output=True)
+
+    with tempfile.TemporaryDirectory() as d:
+        root = Path(d)
+        git(root, 'init', '-q')
+        (root / 'settings').mkdir()
+        (root / 'changelog.d').mkdir()
+        settings = root / 'settings' / 'repository-settings.json'
+        tracked = root / 'note.md'
+        settings.write_text('{}', encoding='utf-8')
+        tracked.write_text('clean\n', encoding='utf-8')
+        git(root, 'add', 'settings/repository-settings.json', 'note.md')
+
+        def run_check():
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                return check(root)
+
+        if run_check() != 0:
+            fail('check(root) refused a clean tree')
+        settings.write_text('{"kinds": {}}', encoding='utf-8')
+        if run_check() != 1:
+            fail('check(root) passed a retired settings table')
+        settings.write_text('{}', encoding='utf-8')
+        tracked.write_text('see ' + 'partsfoundry/' + 'example_thing here\n', encoding='utf-8')
+        if run_check() != 1:
+            fail('check(root) passed a tracked file naming an un-allowlisted repository')
+        tracked.write_text('clean\n', encoding='utf-8')
+        fragment = root / 'changelog.d' / '670-x.md'
+        fragment.write_text('see ' + 'partsfoundry/' + 'example_thing here\n', encoding='utf-8')
+        git(root, 'add', 'changelog.d/670-x.md')
+        if run_check() != 0:
+            fail('check(root) refused a name in changelog.d/')
 
     print('consumer_names selftest: %s' % ('FAILED' if failed else 'ok'))
     return 1 if failed else 0

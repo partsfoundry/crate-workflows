@@ -11,7 +11,7 @@ reason = "the canary repository"
 
 [[allow]]
 repository = "nifeos/moho_abi"
-reason = "template.repositories_elsewhere until #666"
+reason = "template.repositories_elsewhere until #666; measurement in docs/organization-variables.md"
 
 [[allow]]
 repository = "partsfoundry/byte_glob"
