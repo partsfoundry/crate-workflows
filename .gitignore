@@ -22,3 +22,6 @@ sample-workspace/*/mutants.out.old
 
 # A lane's notes and drafts, kept beside its worktree. Nothing here is source.
 /scratchpad/
+
+# The default ruleset backup directory of script/apply-approved-settings.
+/ruleset-backups/

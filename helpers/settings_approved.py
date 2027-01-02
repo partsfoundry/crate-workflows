@@ -179,21 +179,30 @@ def apply_entry(entry, template, gh, cache, backup_dir, fetch_release):
 
     rc, out, err = run_release_apply(release_dir, repo, result['members'])
     sys.stdout.write(out or '')
+    sys.stdout.flush()
     sys.stderr.write(err or '')
+    sys.stderr.flush()
     if rc != 0:
         return failed(f'apply-settings exited {rc}: {last_line(out, err)}')
 
     rc, out, err = settings_list.run_release_check(release_dir, repo, result['members'])
     sys.stdout.write(out or '')
+    sys.stdout.flush()
     sys.stderr.write(err or '')
+    sys.stderr.flush()
     if rc != 0:
         return failed(f'check-settings after apply exited {rc}: {last_line(out, err)}')
 
+    dispatched = []
     for workflow in result['workflow_files']:
         try:
             gh.dispatch(repo, workflow)
         except settings_list.ApiError as e:
-            return failed(f'dispatch {workflow} failed: {e}')
+            reason = f'dispatch {workflow} failed: {e}'
+            if dispatched:
+                reason += f'; dispatched {", ".join(dispatched)}'
+            return failed(reason)
+        dispatched.append(workflow)
     if not result['workflow_files']:
         return failed('no weekly workflow file pins the release')
     return {'repo': repo, 'outcome': 'applied', 'reason': 'check-settings clean',
@@ -239,60 +248,62 @@ def main(argv, gh=None, fetch_release=settings_list.fetch_release, cache=None):
         arg = args[index]
         if arg == '--ruleset-backup':
             if index + 1 >= len(args) or ruleset_backup is not None:
-                print(usage(), file=sys.stderr)
+                print(usage(), file=sys.stderr, flush=True)
                 return 2
             ruleset_backup = args[index + 1]
             index += 2
         elif arg.startswith('-'):
-            print(usage(), file=sys.stderr)
+            print(usage(), file=sys.stderr, flush=True)
             return 2
         else:
             if list_path is not None:
-                print(usage(), file=sys.stderr)
+                print(usage(), file=sys.stderr, flush=True)
                 return 2
             list_path = arg
             index += 1
     if list_path is None:
-        print(usage(), file=sys.stderr)
+        print(usage(), file=sys.stderr, flush=True)
         return 2
     try:
         data = Path(list_path).read_bytes()
     except OSError as e:
-        print(f'apply-approved-settings: cannot read {list_path}: {e}', file=sys.stderr)
+        print(f'apply-approved-settings: cannot read {list_path}: {e}', file=sys.stderr,
+              flush=True)
         return 2
     digest = hashlib.sha256(data).hexdigest()
     try:
         document = json.loads(data.decode('utf-8'))
     except (UnicodeDecodeError, json.JSONDecodeError) as e:
-        print(f'apply-approved-settings: {list_path}: malformed list: {e}', file=sys.stderr)
+        print(f'apply-approved-settings: {list_path}: malformed list: {e}', file=sys.stderr,
+              flush=True)
         return 2
     try:
         template = organization.load()['repository']
     except organization.OrganizationError as e:
-        print(f'apply-approved-settings: {e}', file=sys.stderr)
+        print(f'apply-approved-settings: {e}', file=sys.stderr, flush=True)
         return 2
     try:
         validate(document, template)
     except ListError as e:
-        print(f'apply-approved-settings: {e}', file=sys.stderr)
+        print(f'apply-approved-settings: {e}', file=sys.stderr, flush=True)
         return 2
     if ruleset_backup is not None:
         backup_dir = Path(ruleset_backup)
     else:
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         backup_dir = Path.cwd() / 'ruleset-backups' / stamp
-    print(f'Approved list sha256 {digest}')
-    print(f'apply-approved-settings: ruleset backups in {backup_dir}')
+    print(f'Approved list sha256 {digest}', flush=True)
+    print(f'apply-approved-settings: ruleset backups in {backup_dir}', flush=True)
     github = gh if gh is not None else settings_list.GitHub()
     if cache is not None:
         outcomes = apply_list(document, template, github, cache, backup_dir, fetch_release,
-                              lambda outcome: print(report_line(outcome)))
+                              lambda outcome: print(report_line(outcome), flush=True))
     else:
         with tempfile.TemporaryDirectory() as tmp:
             outcomes = apply_list(document, template, github,
                                   {settings_list.ROOT_KEY: Path(tmp)}, backup_dir,
                                   fetch_release,
-                                  lambda outcome: print(report_line(outcome)))
+                                  lambda outcome: print(report_line(outcome), flush=True))
     return 1 if any(o['outcome'] in ('refused', 'failed') for o in outcomes) else 0
 
 
@@ -386,8 +397,11 @@ def selftest():
 
         def dispatch(self, repo, workflow):
             self.dispatch_calls.append((repo, workflow))
-            if self.dispatch_error is not None:
-                raise self.dispatch_error
+            error = self.dispatch_error
+            if isinstance(error, dict):
+                error = error.get(workflow)
+            if error is not None:
+                raise error
 
     with tempfile.TemporaryDirectory() as scratch:
         scratch = Path(scratch)
@@ -1069,6 +1083,125 @@ def selftest():
         check(guard_run.returncode == 1 and 'requires_linux:' in guard_run.stderr,
               'script/apply-approved-settings --selftest exits 1 with requires_linux',
               f'code {guard_run.returncode}, stderr {guard_run.stderr!r}')
+
+        # Case 20: a cached moved release still refuses a pin that differs from approval.
+        release = make_release(
+            {'o/first': [
+                {'rc': 1, 'stdout': header('o/first', [diff])},
+                {'rc': 0, 'stdout': '==> check-settings: o/first matches\n'},
+            ],
+             'o/moved': [{'rc': 1, 'stdout': header('o/moved', [diff])}]},
+            {'o/first': {'rc': 0, 'stdout': '', 'stderr': ''},
+             'o/moved': {'rc': 0, 'stdout': '', 'stderr': ''}})
+        gh = FakeGitHub(
+            workflow_files=workflow_map({'o/first': pin41, 'o/moved': pin41}),
+            tags={template: {'v38': sha38, 'v41': sha41}})
+        path = write_list('case20.json', document([
+            entry('o/first', tag='v41', sha=sha41),
+            entry('o/moved', tag='v38', sha=sha38),
+        ]))
+        backup = scratch / 'case20-backup'
+        offset = log_count()
+        fetch, fetch_calls = never_fetch()
+        cache20 = {settings_list.ROOT_KEY: cache_root, ('v41', sha41): release}
+        code, out, err = run_cli(
+            [str(path), '--ruleset-backup', str(backup)], gh=gh, fetch=fetch, cache=cache20)
+        entries = log_since(offset)
+        check(code == 1 and
+              'o/first: applied; check-settings clean; dispatched weekly.yml' in out and
+              'o/moved: refused: pinned release is v41' in out,
+              'a cached moved release refuses the pin that differs from approval',
+              f'code {code}, stdout {out!r}')
+        check(not fetch_calls and
+              (backup / 'o__first.json').exists() and
+              not (backup / 'o__moved.json').exists() and
+              not any(item['script'] == 'apply-settings' and item['argv'][0] == 'o/moved'
+                      for item in entries) and
+              all(repo != 'o/moved' for repo, _ in gh.dispatch_calls),
+              'the moved entry is refused with no backup, apply or dispatch',
+              f'fetch {fetch_calls!r}, entries {entries!r}, dispatch {gh.dispatch_calls!r}')
+
+        # Case 21: a failed rulesets read stops the repository before any write.
+        release = make_release(
+            {'o/listfail': [{'rc': 1, 'stdout': header('o/listfail', [diff])}],
+             'o/detailfail': [{'rc': 1, 'stdout': header('o/detailfail', [diff])}]},
+            {'*': {'rc': 0}})
+        for name, rulesets, details in (
+                ('o/listfail',
+                 {'o/listfail': settings_list.ApiError('gh: HTTP 500')}, {}),
+                ('o/detailfail',
+                 {'o/detailfail': [{'id': 1}]},
+                 {('o/detailfail', '1'): settings_list.ApiError('gh: HTTP 500')})):
+            gh = FakeGitHub(workflow_files=workflow_map({name: pin38}),
+                            tags={template: {'v38': sha38}},
+                            rulesets=rulesets, ruleset_details=details)
+            slug = name.split('/')[1]
+            path = write_list(f'case21-{slug}.json', document([entry(name)]))
+            backup = scratch / f'case21-{slug}-backup'
+            offset = log_count()
+            fetch, fetch_calls = never_fetch()
+            code, out, err = run_cli(
+                [str(path), '--ruleset-backup', str(backup)], gh=gh, fetch=fetch,
+                cache=seeded_cache(release))
+            entries = log_since(offset)
+            check(code == 1 and 'failed: rulesets backup read failed' in out and
+                  not backup.exists() and
+                  not any(item['script'] == 'apply-settings' for item in entries) and
+                  not gh.dispatch_calls,
+                  f'a failed rulesets read ({name}) stops before any write',
+                  f'code {code}, stdout {out!r}, entries {entries!r}')
+
+        # Case 22: a manifest read failure is refused with no write.
+        gh = FakeGitHub(
+            workflow_files=workflow_map({'o/manifestfail': pin38}),
+            tags={template: {'v38': sha38}},
+            manifests={'o/manifestfail': settings_list.ApiError('gh: HTTP 403')})
+        path = write_list('case22.json', document([entry('o/manifestfail')]))
+        backup = scratch / 'case22-backup'
+        offset = log_count()
+        fetch, fetch_calls = never_fetch()
+        code, out, err = run_cli(
+            [str(path), '--ruleset-backup', str(backup)], gh=gh, fetch=fetch,
+            cache={settings_list.ROOT_KEY: cache_root})
+        entries = log_since(offset)
+        check(code == 1 and 'refused:' in out and 'gh: HTTP 403' in out and
+              not backup.exists() and
+              not any(item['script'] == 'apply-settings' for item in entries) and
+              not gh.dispatch_calls,
+              'a failed manifest read is refused with no write',
+              f'code {code}, stdout {out!r}, entries {entries!r}')
+
+        # Case 23: a dispatch failure names the workflows already dispatched.
+        release = make_release(
+            {'o/twodispatch': [
+                {'rc': 1, 'stdout': header('o/twodispatch', [diff])},
+                {'rc': 0, 'stdout': '==> check-settings: o/twodispatch matches\n'},
+            ]},
+            {'o/twodispatch': {'rc': 0, 'stdout': '', 'stderr': ''}})
+        two_files = [
+            ('weekly.yml', weekly_text(pin38)),
+            ('weekly2.yml', weekly_text(pin38)),
+        ]
+        gh = FakeGitHub(
+            workflow_files={'o/twodispatch': two_files},
+            tags={template: {'v38': sha38}},
+            dispatch_error={'weekly2.yml': settings_list.ApiError('HTTP 403')})
+        path = write_list('case23.json', document([entry('o/twodispatch')]))
+        backup = scratch / 'case23-backup'
+        offset = log_count()
+        fetch, fetch_calls = never_fetch()
+        code, out, err = run_cli(
+            [str(path), '--ruleset-backup', str(backup)], gh=gh, fetch=fetch,
+            cache=seeded_cache(release))
+        check(code == 1 and
+              'apply-approved-settings: o/twodispatch: failed: dispatch weekly2.yml failed: '
+              'HTTP 403; dispatched weekly.yml' in out,
+              'a dispatch failure names the workflows already dispatched',
+              f'code {code}, stdout {out!r}')
+        check(gh.dispatch_calls == [('o/twodispatch', 'weekly.yml'),
+                                    ('o/twodispatch', 'weekly2.yml')],
+              'both dispatch calls happen before the failure is reported',
+              repr(gh.dispatch_calls))
 
     print('settings_approved selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
