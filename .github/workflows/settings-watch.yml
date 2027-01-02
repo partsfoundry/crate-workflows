@@ -1,0 +1,81 @@
+# Check every public repository of the organizations in CRATE_WORKFLOWS_OWN_ORGANIZATIONS that has
+# no weekly settings check of its own, and keep one `settings-drift` issue in this repository
+# (helpers/settings_watch.py has the rules). Each organization's read token is a repository secret;
+# the issue is filed with github.token and issues: write on this repository only.
+#
+# Provisional name, for calef's naming pass, like the rest of this repository.
+
+name: settings watch
+
+on:
+  schedule:
+    # Mondays 05:10 UTC, before the selftest canary and the crate weekly runs.
+    - cron: '10 5 * * 1'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/settings-watch.yml
+      - helpers/settings_watch.py
+      - script/check-settings
+      - settings/repository-settings.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: settings-watch
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  watch:
+    name: check the settings of every repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: the tokens and organizations exist
+        env:
+          TOKEN_NIFEOS: ${{ secrets.SETTINGS_WATCH_TOKEN_NIFEOS }}
+          TOKEN_PARTSFOUNDRY: ${{ secrets.SETTINGS_WATCH_TOKEN_PARTSFOUNDRY }}
+          OWN_ORGS: ${{ vars.CRATE_WORKFLOWS_OWN_ORGANIZATIONS }}
+        run: |
+          missing=""
+          [ -n "$TOKEN_NIFEOS" ] || missing="$missing SETTINGS_WATCH_TOKEN_NIFEOS"
+          [ -n "$TOKEN_PARTSFOUNDRY" ] || missing="$missing SETTINGS_WATCH_TOKEN_PARTSFOUNDRY"
+          [ -n "$OWN_ORGS" ] || missing="$missing CRATE_WORKFLOWS_OWN_ORGANIZATIONS"
+          if [ -n "$missing" ]; then
+            echo "::error::missing:$missing (create the repository secrets and set the organization variable)"
+            exit 1
+          fi
+      - name: check every organization's repositories
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SETTINGS_WATCH_TOKEN_NIFEOS: ${{ secrets.SETTINGS_WATCH_TOKEN_NIFEOS }}
+          SETTINGS_WATCH_TOKEN_PARTSFOUNDRY: ${{ secrets.SETTINGS_WATCH_TOKEN_PARTSFOUNDRY }}
+          OWN_ORGANIZATIONS: ${{ vars.CRATE_WORKFLOWS_OWN_ORGANIZATIONS }}
+        run: |
+          set -e
+          orgs=()
+          IFS=',' read -ra parts <<< "$OWN_ORGANIZATIONS"
+          for part in "${parts[@]}"; do
+            org="${part//[[:space:]]/}"
+            if [ -n "$org" ]; then
+              orgs+=(--org "$org")
+            fi
+          done
+          python3 helpers/settings_watch.py --repository "$GITHUB_REPOSITORY" "${orgs[@]}"
+      - name: budget
+        if: always()
+        run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"

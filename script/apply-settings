@@ -249,6 +249,15 @@ def selftest():
         if key in applied:
             ok = False
             print(f'FAIL security, {key} is in the PATCH, which accepts it and ignores it')
+    body_with_scanning, calls_with_scanning = security_plan(
+        'o/r', dict(sec, code_scanning=True))
+    if ([(method, path) for _, path, method in calls_with_scanning] !=
+            [(method, path) for method, path in calls_for()] or
+            body_with_scanning != security_plan('o/r', sec)[0] or
+            any('code' in path or 'scanning' in path
+                for _, path, _ in calls_with_scanning)):
+        ok = False
+        print('FAIL security, a security block holding code_scanning sends a call')
 
     homes = {'metadata': {'topics': []},
              'own_sites': {'theirsite': 'https://theirsite.example'}}
@@ -517,6 +526,7 @@ def main(argv):
         step('security features', f'repos/{repo}', method='PATCH', json_body=sec_body)
         for label, path, method in sec_calls:
             step(label, path, method=method)
+        print('apply-settings: security/code_scanning is check-only; script/check-settings reads it')
 
     if settings_profile.judged(declined, 'actions'):
         a = s['actions']

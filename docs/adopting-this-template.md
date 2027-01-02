@@ -47,7 +47,7 @@ workflows write, and the adopter installs it on `example/example_thing`. Read it
 |---|---|---|
 | `SMELTER_APP_ID` | organization | the App's numeric ID |
 | `SMELTER_PRIVATE_KEY` | organization | the App's whole Privacy-Enhanced Mail (PEM) private key |
-| `SETTINGS_TOKEN` | organization or repository | a fine-grained personal access token (PAT) with repository Administration read-only, Contents read and write, and `Variables: read`, for `settings-drift`, because `GITHUB_TOKEN` cannot carry Administration |
+| `SETTINGS_TOKEN` | organization or repository | a fine-grained personal access token (PAT) with repository Administration read-only, Contents read and write, `Variables: read` and Code scanning alerts: read, for `settings-drift`, because `GITHUB_TOKEN` cannot carry Administration |
 | `CRATES_IO_FIRST_PUBLISH_TOKEN` | the `crates-io` environment | a crate's first publish only, with the `publish-new` and `change-owners` scopes, for one day |
 
 A crate absent from crates.io takes the first-publish token. A crate already there uses OpenID
@@ -174,6 +174,8 @@ topics = ["example"]
 
 A repository that is a Cargo workspace of several members passes each crate with `--member`; both
 scripts refuse such a workspace without it, naming its members.
+`script/check-settings` reads `security/code_scanning`, which is on when default setup is
+configured or a code scanning analysis exists; `apply-settings` does not apply it.
 
 A repository whose caller workflows do not yet name `merge_group` passes `--defer merge_queue`. The
 queue rule is then left out of the payload and the reading keeps showing it missing, which is honest;

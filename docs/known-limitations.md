@@ -45,13 +45,15 @@
   `administration` in any `permissions` block, at the workflow level as well as the job level
   (this repository's first selftest runs are the evidence). The check authenticates as the
   caller's `SETTINGS_TOKEN` secret instead, a fine-grained personal access token (PAT) with that
-  scope and the repository `Variables: read` permission. That permission lets `check-settings`
-  read the organization facts and report repository overrides
-  ([docs/organization-variables.md](organization-variables.md)). The secret is stored once as an
-  organization secret. Until it exists, the job is red on its 403 with instructions. The merge
-  settings (`allow_merge_commit` and the other five) are returned only to a caller with push
-  access, so the PAT also needs Contents read and write; without it each one is an "unreadable"
-  finding naming that scope, not a mismatch.
+  scope, the repository `Variables: read` permission and Code scanning alerts: read. The Variables
+  permission lets `check-settings` read the organization facts and report repository overrides
+  ([docs/organization-variables.md](organization-variables.md)). The Code scanning alerts
+  permission lets it read `security/code_scanning`; a failed read is an unread finding, and
+  `apply-settings` does not apply it. The secret is stored once as an organization secret. Until
+  it exists, the job is red on its 403 with instructions. The merge settings
+  (`allow_merge_commit` and the other five) are returned only to a caller with push access, so the
+  PAT also needs Contents read and write; without it each one is an "unreadable" finding naming
+  that scope, not a mismatch.
 - `check-settings` compares each required check name with the job names in the newest completed run
   of the workflow that supplies it. On a public repository the three Actions reads that comparison
   makes answered 200 to a repository-scoped GitHub App installation token with contents read, issues
