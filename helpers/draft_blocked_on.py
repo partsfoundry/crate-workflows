@@ -29,7 +29,7 @@ import re
 import sys
 
 FENCE = re.compile(r'\s*(`{3,}(?!.*`)|~{3,})')
-LINE = re.compile(r'^\s*(?:[>*-]+\s*)*Blocked[ \t]+on[ \t]*:[ \t]*(.*)$', re.IGNORECASE)
+LINE = re.compile(r'^[>*\s-]*Blocked[ \t]+on[ \t]*:[ \t]*(.*)$', re.IGNORECASE)
 CONTENT = re.compile(r'[A-Za-z0-9]')
 CODE_OR_COMMENT = re.compile(r'`[^`]*`|<!--')
 
@@ -139,6 +139,7 @@ def selftest():
          '```\nBlocked on: inside the fence\n```\t\nBlocked on: waiting for #123\n', True, 0),
         ('a code span of three backticks on its own line opens no fence',
          '```make```\n\n```make test```\n\nBlocked on: waiting for #123\n', True, 0),
+        ('a line of sixty thousand dashes is not a blocker', '-' * 60000, True, 1),
     ]
     failed = 0
     for label, body, draft, want in cases:

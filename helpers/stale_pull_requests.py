@@ -133,7 +133,7 @@ import re
 import sys
 import tempfile
 
-from draft_blocked_on import LINE, blocked_on, visible_lines
+from draft_blocked_on import LINE, visible_lines
 
 ALWAYS_EXEMPT = 'needs-architect'  # the hold label; a pull request carrying it waits on a ruling
 LABEL = 'stalled'
@@ -152,10 +152,11 @@ IN_PROGRESS = 'in_progress'
 STARVED_MINUTES = 20  # the queue a pool may hold before it is starved rather than provisioned
 POOL_MARKER = '<!-- starved-pool -->'  # the first line of the one issue an episode gets
 BLOCKED_ON_LINE = LINE
-BLOCKED_BY_LINE = re.compile(r'^\s*(?:[>*-]+\s*)*Blocked-by[ \t]*:[ \t]*(.*)$', re.IGNORECASE)
-WAITING_LINE = re.compile(r'^\s*(?:[>*-]+\s*)*WAITING[ \t]+(.*)$')
+BLOCKED_BY_LINE = re.compile(r'^[>*\s-]*Blocked-by[ \t]*:[ \t]*(.*)$', re.IGNORECASE)
+WAITING_LINE = re.compile(r'^[>*\s-]*WAITING[ \t]+(.*)$')
 URL_REF = re.compile(
     r'https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)')
+LINK_REF = re.compile(r'\[[^\]]*\]\((' + URL_REF.pattern + r')\)')  # provisional name
 REPO_REF = re.compile(
     r'(?<![A-Za-z0-9_./-])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)')
 BARE_REF = re.compile(r'(?<![A-Za-z0-9_./-])#([0-9]+)')
@@ -262,6 +263,7 @@ def refs_in(text, repository, number):
     """Canonical item references in text, in order, unique, excluding the pull request itself."""
     if NO_WAIT.match(text):
         return []
+    text = LINK_REF.sub(lambda match: match.group(1), text)
     owner, name = repository.split('/', 1)
     self_ref = f'{repository.lower()}#{number}'
     found = []
@@ -767,6 +769,16 @@ def selftest():
         else:
             check(f'the window {bad} is refused', 'accepted', 'refused')
 
+    # Long dash runs do not backtrack in the wait-line patterns.
+    dashes = '-' * 60000
+    check('a 60000-dash wait line is not a wait', wait_texts(dashes, []), [])
+    check('a 60000-dash wait body has no references', refs_in(dashes, 'example/repo', 1), [])
+    link_body = 'Blocked-by: [#684](https://github.com/partsfoundry/crate-workflows/issues/684)'
+    check('a Markdown link yields only its URL reference',
+          [ref for text in wait_texts(link_body, [])
+           for ref in refs_in(text, 'nifeos/agent_workflow', 1)],
+          ['partsfoundry/crate-workflows#684'])
+
     # the fixtures: a fixed --now, so an hour is a number here rather than the clock.
     fixtures = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fixtures',
                             'stale-pull-requests')
@@ -1055,6 +1067,11 @@ def selftest():
     accept_waits('case 3: waits prints the open reference',
                  [case3('Blocked-by: #900')], ['example/repo#900'],
                  items={'example/repo#900': 'open'})
+    accept_case('case 3: Blocked-by unknown suppresses',
+                [case3('Blocked-by: #900')], [], [],
+                items={'example/repo#900': 'unknown'})
+    accept_case('case 3: Blocked-by absent from items suppresses',
+                [case3('Blocked-by: #900')], [], [])
     accept_case('case 3: Blocked-by merged does not suppress',
                 [case3('Blocked-by: #900')],
                 ['add #203: idle 300 minutes'], [],
