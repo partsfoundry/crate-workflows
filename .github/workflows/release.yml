@@ -100,6 +100,7 @@ jobs:
       contents: read
       actions: write
     env:
+      CRATE_WORKFLOWS_OWN_ORGANIZATIONS: ${{ vars.CRATE_WORKFLOWS_OWN_ORGANIZATIONS }}
       CRATE_WORKFLOWS_CRATES_IO_OWNERS: ${{ vars.CRATE_WORKFLOWS_CRATES_IO_OWNERS }}
     outputs:
       tag: ${{ steps.release.outputs.tag }}
@@ -161,6 +162,7 @@ jobs:
         env:
           PUBLISH: ${{ inputs.publish }}
           DRY_RUN: ${{ inputs.dry-run }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           mode=report
           if [ "$PUBLISH" = true ] && [ "$DRY_RUN" = false ]; then mode=refuse; fi
