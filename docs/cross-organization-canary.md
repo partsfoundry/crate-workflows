@@ -99,7 +99,7 @@ numeric actor ID and its secrets. `canary-adopt.yml` does not open this canary's
 requests: it targets partsfoundry's owner and canary and uses partsfoundry's App. The adopter bumps
 the pins by hand, or with its own automation. The organization-scope setup is the adopter's: the
 team, the App installation and the fork approval policy. The crate's crates.io trusted publisher,
-its owners and `CRATES_IO_FIRST_PUBLISH_TOKEN` are the adopter's when it publishes. The template's
-shared data list (`helpers/own-crates.txt`) names partsfoundry's crates, and changes only by pull
-request here. The canary stays `publish = false` and exercises the
-dry-run path only.
+its owners and `CRATES_IO_FIRST_PUBLISH_TOKEN` are the adopter's when it publishes. The template
+lists no crate names: the labeler approves an own crate from the dependency repository's
+`.github/repository-settings.toml` and crates.io owners at run time. The canary stays
+`publish = false` and exercises the dry-run path only.

@@ -13,6 +13,7 @@ yet. The command, its output, the approved-list JSON and the apart rules are in
 A repository's own settings live in `.github/repository-settings.toml` (provisional path), read
 from the default branch by `helpers/repository_settings.py` (provisional name). It is the only
 source of the profile, description, topics and site; a repository with no file is unclassified.
+The labeler also reads it for its own-crate check (`helpers/own_crates.py`).
 `script/apply-settings` reads a local file with `--repository-settings PATH` (provisional)
 when the repository has no default branch yet. `script/check-settings` reports the source it read,
 refuses an unclassified repository and fails when the profile contradicts the root `Cargo.toml`.
@@ -32,6 +33,12 @@ file outside the changelog and `docs/stranger-test-runs/` that names an `nifeos/
 Test data and examples use invented organizations.
 
 A crate repository keeps three architect rules. The first is a dependency new to the crate's graph.
+A dependency is approved as one of our own crates at run time only when the dependency repository's
+`full_name`, read from GitHub, has an owner in one of our organizations and its
+`.github/repository-settings.toml` gives a crate profile. For a
+plain crates.io requirement, crates.io has the package from that repository with only owners in
+`CRATE_WORKFLOWS_CRATES_IO_OWNERS` (`helpers/own_crates.py`). A failed or missing answer holds the
+dependency.
 The second is a breaking change cargo-semver-checks reports against the previous release tag. The
 third is a change to its `.github/repository-settings.toml` that deletes the file, adds a file for
 the first time, changes the profile other than `unpublished-crate` to `published-crate`, or adds an

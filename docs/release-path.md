@@ -23,9 +23,14 @@ refuses on the record. `gate` refuses unless the check and proof runs at that ex
 green, and a green `mutation.yml` run there must have tested every mutant, or found the tree
 unchanged since a green full run. Before a real publish tags, `gate` refuses a dependency
 `cargo publish` cannot package (a git source, or a path without a version), naming it and its
-manifest; a rehearsal lists them (`helpers/publishable_dependencies.py`). It refuses, or lists, a
-dependency of ours in the same way when crates.io has no such package or names an owner that the
-organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` value does not (legacy fallback:
+manifest; a rehearsal lists them (`helpers/publishable_dependencies.py`). A dependency of ours is
+one that the run-time rule's first two conditions approve. The repository's `full_name`, read from
+GitHub, has an owner in one of our organizations, and its `.github/repository-settings.toml` on
+its default branch gives a crate profile (`helpers/own_crates.py`). A path dependency with a version is judged too, and a name of
+ours that a stranger holds on crates.io is judged when one of our organizations has a repository
+named as the package with a crate profile. It refuses, or lists, a dependency of ours in the same
+way when crates.io has no such package or names an owner that the organization's
+`CRATE_WORKFLOWS_CRATES_IO_OWNERS` value does not (legacy fallback:
 `helpers/crates-io-owners.txt` until the removal step;
 [docs/organization-variables.md](organization-variables.md)) (`helpers/own_dependency_owners.py`). `tag` creates
 `v<version>`, refusing a version the manifest does not state or a tag that exists. A failed
@@ -146,15 +151,16 @@ caller's workflow names. A person files one checklist issue in partsfoundry/crat
 the pull request that adds or tightens the check merges, with one line for each repository with a
 red manifest, naming the manifest and the change, and the `changelog.d/` fragment links it. A
 repository whose fix needs a design, a decision or more than the pin move, such as whether the
-crate supports 32-bit targets, still gets its own issue. The checklist issue carries the label
-`needs-owner` while a line is unticked, and its owner closes it when every line is ticked.
+crate supports 32-bit targets, still gets its own issue. The checklist issue carries a
+`Waits for:` line while a line is unticked, and its owner closes it when every line is ticked.
 
 Without `--file-issue` the run reports and exits 1 when any caller is refused. With it, the run
-opens or updates one `needs-owner` checklist issue in partsfoundry/crate-workflows, marked
+opens or updates one checklist issue in partsfoundry/crate-workflows, marked
 `<!-- check-census: <check> -->`, with one line for each refused caller naming the file and
-change, or for `caller_permissions` the missing permission in the named file and job. A caller
-whose fix needs a design, a decision or more than the pin move gets its own `triaged` issue in
-its repository instead when `--own-issue <owner>/<name>` names it. A caller with an open issue
+change, or for `caller_permissions` the missing permission in the named file and job. The issue
+carries a `Waits for:` line while a line is unticked. A caller whose fix needs a design, a
+decision or more than the pin move gets its own `triaged` issue in its repository instead when
+`--own-issue <owner>/<name>` names it. A caller with an open issue
 of its own for the check keeps that issue and gets no line. A caller whose own issue cannot be
 read or filed stays on the checklist, and the run exits 1. A full census of every served
 organization (`--org` without `--repo`) replaces every line whose owner was named with `--org`. It

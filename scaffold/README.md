@@ -36,6 +36,7 @@ github-actions ecosystem opens the bumps afterward; the lag check fails closed i
 | .github/pull_request_template.md | the `## Blocked on` prompt a draft needs, what changed and why, then the EXAMPLES and BUGS checks |
 | .github/ISSUE_TEMPLATE/ | bug report and feature request forms, blank issues off |
 | .github/shared-copy-exceptions | optional; a shared copy this repository keeps different, one line `<key> # <reason>` |
+| .github/repository-settings.toml | the repository's own settings file, starting at `profile = "unpublished-crate"`; the repository edits it for its profile, description, topics and site |
 | `CODEOWNERS` | the organization's maintainer team owns every path; the copy replaces `<organization>` and `<team>` with the organization and its `CRATE_WORKFLOWS_MAINTAINER_TEAM` value (https://github.com/partsfoundry/crate-workflows/blob/main/docs/organization-variables.md) |
 | caller `weekly.yml` | forwards the `SETTINGS_TOKEN` secret to the template's weekly workflow, and grants `issues: write` for the weekly and compared-crates issues |
 | `CONTRIBUTING.md` | that outside contributions are welcome, how they are reviewed, and that any tools may be used |
@@ -66,7 +67,8 @@ A repository that must keep a shared copy different
 lists it in `.github/shared-copy-exceptions` as `<key> # <reason>`, where `<key>` is the path or
 `<path>:<heading>`. The repository owns `README-crate.md`, `CHANGELOG.md`, `CODEOWNERS`,
 `deny.toml`, `_typos.toml`, `SECURITY.md`, `.gitignore`, `.github/accepted-words`,
-`.github/coverage-exemptions`, `.github/mutants-exempts`, `.github/shared-copy-exceptions`, all
+`.github/coverage-exemptions`, `.github/mutants-exempts`, `.github/repository-settings.toml`,
+`.github/shared-copy-exceptions`, all
 `caller-workflows/`, and `## What the gates will ask of a change` in `CONTRIBUTING.md`. It keeps
 `.gitignore` and the gates section because a crate states its own ignore rules and its own license.
 
