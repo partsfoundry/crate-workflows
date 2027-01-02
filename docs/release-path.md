@@ -146,15 +146,16 @@ caller's workflow names. A person files one checklist issue in partsfoundry/crat
 the pull request that adds or tightens the check merges, with one line for each repository with a
 red manifest, naming the manifest and the change, and the `changelog.d/` fragment links it. A
 repository whose fix needs a design, a decision or more than the pin move, such as whether the
-crate supports 32-bit targets, still gets its own issue. The checklist issue carries the label
-`needs-owner` while a line is unticked, and its owner closes it when every line is ticked.
+crate supports 32-bit targets, still gets its own issue. The checklist issue carries a
+`Waits for:` line while a line is unticked, and its owner closes it when every line is ticked.
 
 Without `--file-issue` the run reports and exits 1 when any caller is refused. With it, the run
-opens or updates one `needs-owner` checklist issue in partsfoundry/crate-workflows, marked
+opens or updates one checklist issue in partsfoundry/crate-workflows, marked
 `<!-- check-census: <check> -->`, with one line for each refused caller naming the file and
-change, or for `caller_permissions` the missing permission in the named file and job. A caller
-whose fix needs a design, a decision or more than the pin move gets its own `triaged` issue in
-its repository instead when `--own-issue <owner>/<name>` names it. A caller with an open issue
+change, or for `caller_permissions` the missing permission in the named file and job. The issue
+carries a `Waits for:` line while a line is unticked. A caller whose fix needs a design, a
+decision or more than the pin move gets its own `triaged` issue in its repository instead when
+`--own-issue <owner>/<name>` names it. A caller with an open issue
 of its own for the check keeps that issue and gets no line. A caller whose own issue cannot be
 read or filed stays on the checklist, and the run exits 1. A full census of every served
 organization (`--org` without `--repo`) replaces every line whose owner was named with `--org`. It
