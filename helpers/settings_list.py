@@ -321,7 +321,7 @@ def unrepairable(difference):
         return f'applying does not repair: {difference}'
     if difference.startswith('profile '):
         return f'applying does not repair: {difference}'
-    if difference.startswith('security/code_scanning:'):
+    if difference.startswith('security/code_scanning'):
         return f'applying does not repair: {difference}'
     if any(part in difference for part in (
             'reading the rulesets needs', 'unreadable', 'could not read',
@@ -1039,7 +1039,9 @@ def selftest():
                 'reports it',
                 'o/r: reading the rulesets needs repository Administration read-only, which the '
                 'GITHUB_TOKEN cannot be granted',
-                'security/code_scanning: file says True, repository has False'):
+                'security/code_scanning: file says True, repository has False',
+                'security/code_scanning unread on o/r: HTTP 403; this is not a statement that '
+                'code scanning is on or off'):
             check(unrepairable(difference) is not None,
                   f'unrepairable: {difference[:40]}', repr(unrepairable(difference)))
         for difference in (

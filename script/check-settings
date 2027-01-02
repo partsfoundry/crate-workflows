@@ -406,6 +406,7 @@ def code_scanning_diffs(repo, s):
     """The finding for `security/code_scanning` when it differs or could not be read."""
     got, err = code_scanning_on(repo)
     if got is None:
+        err = (err or '').strip()
         finding = (f'security/code_scanning unread on {repo}: {err}; this is not a statement that '
                    'code scanning is on or off')
         if forbidden(err):
@@ -449,7 +450,7 @@ def selftest():
     global api
     real = api
     want = {'security': {'private_vulnerability_reporting': True, 'dependabot_alerts': True}}
-    fail_403 = (None, 'gh: Resource not accessible by personal access token (HTTP 403)')
+    fail_403 = (None, 'gh: Resource not accessible by personal access token (HTTP 403)\n')
     off_404 = (None, 'gh: Not Found (HTTP 404)')
     on = ({'enabled': True}, None)
     empty = ({}, None)
@@ -501,7 +502,7 @@ def selftest():
         not_configured = ({'state': 'not-configured'}, None)
         one_analysis = ([{'id': 1}], None)
         no_analysis = (None, 'gh: no analysis found (HTTP 404)')
-        forbidden_scan = (None, 'gh: Resource not accessible by personal access token (HTTP 403)')
+        forbidden_scan = (None, 'gh: Resource not accessible by personal access token (HTTP 403)\n')
         for name, want, setup, analyses, expected in (
                 ('configured is on', True, configured, None, []),
                 ('not-configured with one analysis is on', True, not_configured, one_analysis, []),
@@ -528,9 +529,11 @@ def selftest():
                 ('analyses 500', not_configured, (None, 'HTTP 500'))):
             found = scanning_run(True, setup, analyses)
             if len(found) != 1 or 'unread on o/r' not in found[0] or \
-                    'this is not a statement that code scanning is on or off' not in found[0]:
+                    'this is not a statement that code scanning is on or off' not in found[0] or \
+                    '\n' in found[0]:
                 ok = False
-                print(f'FAIL code scanning, {name}: expected one unread finding, got {found}')
+                print(f'FAIL code scanning, {name}: expected one unread finding on one line, '
+                      f'got {found}')
             if name != 'analyses 500' and not (
                     'Code scanning alerts: read' in found[0] and
                     'Administration read-only' in found[0]):

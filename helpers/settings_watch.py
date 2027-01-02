@@ -196,7 +196,12 @@ def has_weekly_check(api_fn, repo, token, template_repo):
             continue
         if item.get('state') != 'active':
             continue
-        text = api_fn('GET', f'repos/{repo}/contents/{path}', raw=True, token=token)
+        try:
+            text = api_fn('GET', f'repos/{repo}/contents/{path}', raw=True, token=token)
+        except ApiError as e:
+            if is_404(e):
+                continue
+            raise
         for _job, block in job_blocks(text):
             if job_calls_weekly(block, template_repo):
                 return True
@@ -658,7 +663,7 @@ def selftest():
 
         # One organization with every judging and skipping shape.
         names = ['a', 'b', 'c', 'd', 'e', 'ws', 'missing', 'unreadfile', 'exit2', 'malformed',
-                 'scan', 'secret', 'old', 'commented']
+                 'scan', 'secret', 'old', 'commented', 'ghost']
         repos = [org_repo('o', name) for name in names]
         for item in repos:
             if item['name'] == 'secret':
@@ -673,6 +678,7 @@ def selftest():
             'o/d': [{'path': '.github/workflows/weekly.yml', 'state': 'active'}],
             'o/e': [{'path': '.github/workflows/weekly.yml', 'state': 'disabled_inactivity'}],
             'o/commented': [{'path': '.github/workflows/weekly.yml', 'state': 'active'}],
+            'o/ghost': [{'path': '.github/workflows/ghost.yml', 'state': 'active'}],
         }
         workflow_files = {
             ('o/b', '.github/workflows/weekly.yml'): weekly_text(('weekly', [])),
@@ -695,6 +701,8 @@ def selftest():
             'o/e': (1, header('o/e', ["metadata.description: file says 'e', repository has 'x'"]), ''),
             'o/commented': (1, header(
                 'o/commented', ["metadata.description: file says 'c', repository has 'x'"]), ''),
+            'o/ghost': (1, header(
+                'o/ghost', ["metadata.description: file says 'g', repository has 'x'"]), ''),
             'o/ws': (0, '', ''),
             'o/exit2': (2, '', 'check-settings: boom\n'),
             'o/malformed': (1, 'not a header\n', ''),
@@ -721,6 +729,11 @@ def selftest():
         expect('a caller whose every call is off is judged', 'o/d' in judged, True)
         expect('a disabled weekly workflow is judged', 'o/e' in judged, True)
         expect('a commented uses line is not a call', 'o/commented' in judged, True)
+        expect('a listed workflow file that 404s is not a call and the repository is judged',
+               'o/ghost' in judged, True)
+        expect('a listed workflow file that 404s does not make the repository unread',
+               'o/ghost' not in body.split('### Unread', 1)[1] and
+               "metadata.description: file says 'g', repository has 'x'" in body, True)
         expect('a judged workspace gets --member for each member',
                [r[1] for r in records if r[0] == 'o/ws'], [['crate_a', 'crate_b']])
         expect('a repository with no settings file is reported',
