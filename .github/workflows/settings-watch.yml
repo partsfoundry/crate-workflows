@@ -1,7 +1,9 @@
 # Check every public repository of the organizations in CRATE_WORKFLOWS_OWN_ORGANIZATIONS that has
 # no weekly settings check of its own, and keep one `settings-drift` issue in this repository
 # (helpers/settings_watch.py has the rules). Each organization's read token is a repository secret;
-# the issue is filed with github.token and issues: write on this repository only.
+# the issue is filed with github.token and issues: write on this repository only. A push run runs
+# the two selftests with no secret; the live watch runs on the schedule and on workflow_dispatch and
+# fails red naming a missing secret.
 #
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
@@ -32,8 +34,25 @@ defaults:
     shell: bash
 
 jobs:
+  selftest:
+    name: selftest (the watch and the check)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: clock
+        run: echo "JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: python3 helpers/settings_watch.py --selftest
+      - run: python3 script/check-settings --selftest
+      - name: budget
+        if: always()
+        run: python3 helpers/job_budget.py check "${{ github.job }}" "$JOB_STARTED_AT"
   watch:
     name: check the settings of every repository
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
