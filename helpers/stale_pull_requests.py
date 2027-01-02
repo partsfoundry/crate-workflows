@@ -111,7 +111,8 @@ per queued run with its id, the time it was queued and how long it has waited.
 
 `stalled` prints one line per pull request it would change on standard output and nothing else,
 `add #<number>: <reason>`, `remove #<number>: <reason>` or `keep #<number>: <reason>`; `blocked`
-prints `blocked on #<number>: <shapes>` or `blocked off #<number>: <reason>`. A pull request neither
+prints `blocked on #<number>: <shapes>; silent <M> minutes` or
+`blocked off #<number>: <reason>`. A pull request neither
 rule would change and that carries no label gets no line. Each exits 0 when every pull request was
 decided, and 1, with one line `stale_pull_requests: <what failed>` on standard error, when a file
 cannot be read or parsed, a pull request lacks a field the rules read, a `labeled` event for stalled
@@ -308,14 +309,14 @@ def last_activity(pull_request, events, comments, blocked_label, message):
         when = (review or {}).get('submittedAt')
         if when:
             times.append(moment(when))
-    sweep_names = {LABEL, blocked_label}
+    sweep_names = {name.lower() for name in (LABEL, blocked_label) if name}
     newest_sweep = None
     for event in events:
         actor = (event.get('actor') or {}).get('login')
         kind = event.get('event')
         label_name = (event.get('label') or {}).get('name')
         if (actor == SWEEP_LOGIN and kind in ('labeled', 'unlabeled')
-                and label_name in sweep_names):
+                and (label_name or '').lower() in sweep_names):
             when = moment(event['created_at'])
             if newest_sweep is None or when > newest_sweep:
                 newest_sweep = when
@@ -325,7 +326,7 @@ def last_activity(pull_request, events, comments, blocked_label, message):
     for comment in comments:
         login = (comment.get('user') or {}).get('login')
         body = (comment.get('body') or '').strip()
-        if login == SWEEP_LOGIN and body == message:
+        if login == SWEEP_LOGIN and body == message.strip():
             continue
         when = comment.get('updated_at') or comment.get('created_at')
         if not when:
@@ -368,7 +369,8 @@ def stalled_decision(pull_request, exempt, window_seconds, now, events, comments
     activity = last_activity(pull_request, events, comments, blocked_label, message)
     if activity is not None and (now - activity).total_seconds() < window_seconds:
         return None
-    minutes = int((now - activity).total_seconds() // 60) if activity is not None else 0
+    minutes = (int((now - activity).total_seconds() // 60) if activity is not None
+               else int(window_seconds // 60))
     return f'add #{number}: idle {minutes} minutes'
 
 
@@ -457,7 +459,8 @@ def blocked_decision(pull_request, label, window_seconds, now, events, comments,
             minutes = int((now - activity).total_seconds() // 60)
             return f'blocked off #{number}: active {minutes} minutes ago'
         return None
-    minutes = int((now - activity).total_seconds() // 60) if activity is not None else 0
+    minutes = (int((now - activity).total_seconds() // 60) if activity is not None
+               else int(window_seconds // 60))
     return f'blocked on #{number}: ' + '; '.join(shapes) + f'; silent {minutes} minutes'
 
 
@@ -572,6 +575,7 @@ def waits(pull_requests_path, comments_dir, repository, out):
     try:
         refs = set()
         for pull_request in open_pull_requests(pull_requests_path):
+            checked(pull_request, ('number', 'body'))
             number = pull_request['number']
             comments = comments_of(number, comments_dir)
             for text in wait_texts(pull_request.get('body') or '', comments):
