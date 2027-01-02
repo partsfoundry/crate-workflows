@@ -1,1 +1,1 @@
-- `check / standalone` accepts a crate repository in a personal account: the architect's-name check does not report the login of an owner of the crate's own repository, and the README badge row may link the repository that the crate's `Cargo.toml` names (#660).
+- `check / standalone` accepts a crate repository in a personal account: the architect's-name check does not report the login of an owner of the crate's own repository. The README badge row may link the repository that the crate's `Cargo.toml` names (#660).

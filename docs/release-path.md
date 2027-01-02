@@ -154,6 +154,8 @@ repository whose fix needs a design, a decision or more than the pin move, such 
 crate supports 32-bit targets, still gets its own issue. The checklist issue carries a
 `Waits for:` line while a line is unticked, and its owner closes it when every line is ticked.
 
+The changelog fragment sentence cap is an exception too, because it reads `changelog.d/` and no Rust file. Its census is `helpers/changelog_fragments.py caps` run by hand over the `changelog.d/` beside each manifest that a caller's workflow names.
+
 Without `--file-issue` the run reports and exits 1 when any caller is refused. With it, the run
 opens or updates one checklist issue in partsfoundry/crate-workflows, marked
 `<!-- check-census: <check> -->`, with one line for each refused caller naming the file and
