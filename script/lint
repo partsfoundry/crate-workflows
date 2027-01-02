@@ -1346,8 +1346,28 @@ echo "==> changelog sections (Unreleased and the newest two releases)"
 "$py" helpers/changelog_sections.py CHANGELOG.md
 echo "ok"
 
-echo "==> changelog fragments (one entry each)"
+echo "==> changelog fragments (one entry each, and the sentence cap)"
 "$py" helpers/changelog_fragments.py text changelog.d >/dev/null
+"$py" helpers/changelog_fragments.py caps changelog.d
+scratch="$(mktemp -d)"
+mkdir -p "$scratch/changelog.d"
+"$py" - "$scratch/changelog.d/623-long.md" <<'PY'
+import sys
+
+with open(sys.argv[1], 'w', encoding='utf-8') as handle:
+    handle.write('- ' + ' '.join(['word'] * 41) + '.\n')
+PY
+if "$py" helpers/changelog_fragments.py caps "$scratch/changelog.d" 2>"$scratch/err"; then
+	rm -rf "$scratch"
+	fail "changelog_fragments caps passed a 41-word sentence"
+fi
+if ! grep -q 'longest sentence 41 words over the 40 cap' "$scratch/err"; then
+	rm -rf "$scratch"
+	fail "changelog_fragments caps did not name the missing finding"
+fi
+rm -rf "$scratch"
+grep -qF 'helpers/changelog_fragments.py caps "$crate_dir/changelog.d"' .github/workflows/check.yml ||
+	fail "check.yml does not run the fragment sentence cap"
 echo "ok"
 
 echo "==> actionlint (the workflow YAML's own linter)"

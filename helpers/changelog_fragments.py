@@ -3,6 +3,7 @@
 
     python3 helpers/changelog_fragments.py order <dir>
     python3 helpers/changelog_fragments.py text  <dir>
+    python3 helpers/changelog_fragments.py caps  <dir>
     python3 helpers/changelog_fragments.py --selftest
 
 A fragment is `changelog.d/<issue>-<slug>.md`, where `<issue>` is one to six digits with no leading
@@ -16,6 +17,12 @@ no tab, and no other blank line.
 the grammar with the file and the fix. The order is a function of the names alone: a fragment whose
 name carries an issue comes before a `+` fragment, numbered fragments compare as integers in
 descending order, and a tie comes in ascending file name compared as bytes.
+
+`caps` is a provisional name: it prints `<dir>/<name>: longest sentence <n> words over the <limit>
+cap` on standard error for each fragment whose longest sentence is over
+`prose_caps.DEFAULTS['longest']` (40), exits 1 when it finds one and 0 otherwise. It counts with
+`prose_caps.prose`, the count the fold's prose cap judges by, and `check / standalone` and
+`script/lint` run it.
 
 `fold` is pure: it returns the new changelog text, with the shipped fragments and the released
 `## Unreleased` bullets under the tag's heading, and the shipped names. `apply` is its only writer:
@@ -472,6 +479,23 @@ def apply(changelog_path, released_changelog_path, released_fragments, current_f
               file=sys.stderr)
         return 1
     return 0
+
+
+def cap_findings(dir):
+    """The sentence-cap findings for each fragment in `dir`, in the order `read` gives.
+
+    The cap and the count are the fold's: `prose_caps.DEFAULTS['longest']` (40) and
+    `prose_caps.prose`. A fragment with no sentence has no finding, and an absent directory holds
+    no fragment and returns [] through `read`.
+    """
+    limit = prose_caps.DEFAULTS['longest']
+    found = []
+    for name, entry in read(dir):
+        counts = prose_caps.prose(entry)
+        if counts and max(counts) > limit:
+            longest = max(counts)
+            found.append(f'{Path(dir) / name}: longest sentence {longest} words over the {limit} cap')
+    return found
 
 
 def selftest():
@@ -1043,6 +1067,24 @@ def selftest():
         expect('29 the changed-after-tag refusal writes nothing',
                twenty_nine_changelog.read_text(encoding='utf-8'), before)
 
+        # 30. caps: a 40-word sentence passes and a 41-word one is refused with its finding; a
+        # heading entry is judged the same way, and an absent directory passes.
+        thirty_path, thirty_changelog, thirty_dir = tree(root, 'thirty')
+        write(thirty_dir, '272-at-cap.md', '- ' + ' '.join(['word'] * 40) + '.')
+        expect('30 a 40-word sentence passes', captured(main, ['caps', str(thirty_dir)]),
+               (0, ''))
+        write(thirty_dir, '272-at-cap.md', '- ' + ' '.join(['word'] * 41) + '.')
+        code, printed = captured(main, ['caps', str(thirty_dir)])
+        expect('30 a 41-word sentence is refused', code, 1)
+        expect('30 the finding names the fragment and the sentence',
+               f'{thirty_dir / "272-at-cap.md"}: longest sentence 41 words over the 40 cap' in printed,
+               True)
+        write(thirty_dir, '272-at-cap.md', '### Fixed\n\n- ' + ' '.join(['word'] * 41) + '.')
+        expect('30 a heading entry is judged',
+               captured(main, ['caps', str(thirty_dir)])[0], 1)
+        expect('30 an absent directory passes',
+               captured(main, ['caps', str(root / 'thirty-absent')]), (0, ''))
+
     print('changelog_fragments selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1
 
@@ -1057,6 +1099,11 @@ def main(argv):
         if len(argv) == 2 and argv[0] == 'text':
             print(text(argv[1]))
             return 0
+        if len(argv) == 2 and argv[0] == 'caps':
+            found = cap_findings(argv[1])
+            for finding in found:
+                print(f'changelog_fragments: {finding}', file=sys.stderr)
+            return 1 if found else 0
     except FragmentsError as error:
         print(f'changelog_fragments: {error}', file=sys.stderr)
         return 1
