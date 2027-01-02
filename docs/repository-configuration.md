@@ -33,8 +33,9 @@ file outside the changelog and `docs/stranger-test-runs/` that names an `nifeos/
 Test data and examples use invented organizations.
 
 A crate repository keeps three architect rules. The first is a dependency new to the crate's graph.
-A dependency is approved as one of our own crates at run time only when its repository belongs to
-one of our organizations and its `.github/repository-settings.toml` gives a crate profile. For a
+A dependency is approved as one of our own crates at run time only when the dependency repository's
+`full_name`, read from GitHub, has an owner in one of our organizations and its
+`.github/repository-settings.toml` gives a crate profile. For a
 plain crates.io requirement, crates.io has the package from that repository with only owners in
 `CRATE_WORKFLOWS_CRATES_IO_OWNERS` (`helpers/own_crates.py`). A failed or missing answer holds the
 dependency.

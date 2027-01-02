@@ -56,11 +56,13 @@ In its `[dependencies]` table, `libfuzzer-sys` from crates.io with a requirement
 itself, the crate under test, when its name matches the package `<dir>/Cargo.toml` declares. Any
 other dependency of a fuzz crate fires, as does `libfuzzer-sys` anywhere else. A third standing
 approval covers the organizations' own crates, in any manifest and any table. `helpers/own_crates.py`
-decides at run time whether a dependency is our own. Its repository must belong to one of our
-organizations (its owner is in `CRATE_WORKFLOWS_OWN_ORGANIZATIONS`, or `organization.owns` counts
-it: the judging owner, `template.repository` and the exact `repositories_elsewhere` names in
-`settings/repository-settings.json`), and its own `.github/repository-settings.toml` on its default
-branch must parse and give a crate profile, `published-crate` or `unpublished-crate`. A plain
+decides at run time whether a dependency is our own. Its repository's `full_name`, read from
+GitHub, must have an owner in `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` or counted by `organization.owns`
+(the judging owner, `template.repository` and the exact `repositories_elsewhere` names in
+`settings/repository-settings.json`); a named owner that is not ours is refused at once, a failed
+read holds the dependency, and a move between our organizations still passes. Its own
+`.github/repository-settings.toml` on its default branch must parse and give a crate profile,
+`published-crate` or `unpublished-crate`. A plain
 crates.io requirement (only `version`, `features`, `default-features` and `optional` keys) also
 needs crates.io to have the package, its `repository` field to name a GitHub repository satisfying
 those two conditions, and crates.io to list at least one owner with every owner in
@@ -613,19 +615,17 @@ trybuild = "1"
 
     unit_team = 'github:partsfoundry:crate-maintainers'
     unit_settings = {
-        'partsfoundry/byte_glob': 'profile = "unpublished-crate"\n',
-        'partsfoundry/page_tables': 'profile = "unpublished-crate"\n',
-        'partsfoundry/static_elf': 'profile = "published-crate"\n',
-        'partsfoundry/log': 'profile = "unpublished-crate"\n',
-        'partsfoundry/m': 'profile = "unpublished-crate"\n',
-        'partsfoundry/moho_abi': 'profile = "unpublished-crate"\n',
+        'example/byte_glob': 'profile = "unpublished-crate"\n',
+        'example/page_tables': 'profile = "unpublished-crate"\n',
+        'example/static_elf': 'profile = "published-crate"\n',
+        'example/log': 'profile = "unpublished-crate"\n',
+        'example/m': 'profile = "unpublished-crate"\n',
         'nifeos/moho_abi': 'profile = "unpublished-crate"\n',
         'partsfoundry/crate-workflows': 'profile = "not-rust"\n',
         'other/foreign': 'profile = "program"\n',
-        'example/byte_glob': 'profile = "unpublished-crate"\n',
     }
     unit_crates = {
-        'static_elf': (True, 'https://github.com/partsfoundry/static_elf'),
+        'static_elf': (True, 'https://github.com/example/static_elf'),
         'log': (True, 'https://github.com/rust-lang/log'),
         'cfg-if': (True, 'https://github.com/rust-lang/cfg-if'),
     }
@@ -658,9 +658,12 @@ trybuild = "1"
                 raise value
             return value
 
+        def fetch_repository(owner, name):
+            return f'{owner}/{name}'
+
         return own_crates.OwnCrates(judging, template, own_organizations, owners, owners_error,
                                     fetch_settings=fetch_settings, fetch_crate=fetch_crate,
-                                    fetch_owners=fetch_owners)
+                                    fetch_owners=fetch_owners, fetch_repository=fetch_repository)
 
     # Every move of one package between two sources, at a base and a head that differ in nothing else.
     # `unmarked` and `marked` are names of ours; only a marked one is approved from crates.io.
@@ -686,16 +689,16 @@ trybuild = "1"
     # A git entry with a version on a package crates.io has from another repository, or with a
     # stranger owner, is held; a path entry outside the workspace is held, with or without a version.
     expect('a git entry with a version on a third-party package is held', manifest_deps(
-        '[dependencies]\nlog = { git = "https://github.com/partsfoundry/log", rev = "a", '
+        '[dependencies]\nlog = { git = "https://github.com/example/log", rev = "a", '
         'version = "0.4" }\n', 'Cargo.toml', own=unit_own(), judging=owner,
         template=template), {('log', '0.4')})
     expect('a git entry with a version on a package with a stranger owner is held', manifest_deps(
-        '[dependencies]\nstatic_elf = { git = "https://github.com/partsfoundry/static_elf", '
+        '[dependencies]\nstatic_elf = { git = "https://github.com/example/static_elf", '
         'rev = "a", version = "0.1" }\n', 'Cargo.toml',
         own=unit_own(crate_owners={'static_elf': ['calef', unit_team, 'someone']}),
         judging=owner, template=template), {('static_elf', '0.1')})
     expect('m by our git repository with a version is approved while crates.io has no m',
-           manifest_deps('[dependencies]\nm = { git = "https://github.com/partsfoundry/m", '
+           manifest_deps('[dependencies]\nm = { git = "https://github.com/example/m", '
                          'rev = "a", version = "0.4" }\n', 'Cargo.toml', own=unit_own(),
                          judging=owner, template=template), set())
     expect('m by a path outside the workspace is held without a version', manifest_deps(
@@ -868,7 +871,7 @@ trybuild = "1"
         '[workspace.dependencies]\nstatic_elf = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
     # A published crate of ours is approved from crates.io and from our repository, so a move between
     # the two is not new.
-    git_static_elf = 'https://github.com/partsfoundry/static_elf'
+    git_static_elf = 'https://github.com/example/static_elf'
     expect('an own crate moving from git to crates.io is not new', [
         finding('Cargo.toml', d) for d in new_dependencies(
             manifest_deps(f'[dependencies]\nstatic_elf = {{ git = "{git_static_elf}", rev = "a" }}\n', 'Cargo.toml'),
@@ -1036,12 +1039,21 @@ trybuild = "1"
         gh_stub = os.path.join(stub, 'gh')
         with open(gh_stub, 'w') as f:
             f.write('''#!/bin/sh
-case "$4" in
-  repos/example/byte_glob/contents/.github/repository-settings.toml) printf 'profile = "unpublished-crate"\\n' ;;
-  repos/partsfoundry/byte_glob/contents/.github/repository-settings.toml) printf 'profile = "unpublished-crate"\\n' ;;
-  repos/partsfoundry/static_elf/contents/.github/repository-settings.toml) printf 'profile = "published-crate"\\n' ;;
-  repos/partsfoundry/crate-workflows/contents/.github/repository-settings.toml) printf 'profile = "not-rust"\\n' ;;
-  repos/other/foreign/contents/.github/repository-settings.toml) printf 'profile = "program"\\n' ;;
+case "$2" in
+  -H)
+    case "$4" in
+      repos/example/byte_glob/contents/.github/repository-settings.toml) printf 'profile = "unpublished-crate"\\n' ;;
+      repos/example/static_elf/contents/.github/repository-settings.toml) printf 'profile = "published-crate"\\n' ;;
+      repos/partsfoundry/crate-workflows/contents/.github/repository-settings.toml) printf 'profile = "not-rust"\\n' ;;
+      repos/partsfoundry/crate-workflows-test/contents/.github/repository-settings.toml) printf 'profile = "unpublished-crate"\\n' ;;
+      repos/other/foreign/contents/.github/repository-settings.toml) printf 'profile = "program"\\n' ;;
+      *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+    esac ;;
+  repos/example/byte_glob) printf 'example/byte_glob\\n' ;;
+  repos/example/static_elf) printf 'example/static_elf\\n' ;;
+  repos/partsfoundry/crate-workflows) printf 'partsfoundry/crate-workflows\\n' ;;
+  repos/partsfoundry/crate-workflows-test) printf 'partsfoundry/crate-workflows-test\\n' ;;
+  repos/other/foreign) printf 'other/foreign\\n' ;;
   *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
 esac
 ''')
@@ -1053,7 +1065,7 @@ import urllib.error
 import urllib.request
 
 CRATES = {
-    'static_elf': ('https://github.com/partsfoundry/static_elf',
+    'static_elf': ('https://github.com/example/static_elf',
                    ['calef', 'github:partsfoundry:crate-maintainers']),
     'log': ('https://github.com/rust-lang/log', []),
     'cfg-if': ('https://github.com/rust-lang/cfg-if', []),

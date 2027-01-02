@@ -157,12 +157,10 @@ def selftest():
         raise http.client.IncompleteRead(b'')
 
     base_settings = {
-        'partsfoundry/byte_glob': 'profile = "unpublished-crate"\n',
-        'partsfoundry/member': 'profile = "unpublished-crate"\n',
-        'partsfoundry/static_elf': 'profile = "published-crate"\n',
+        'example/byte_glob': 'profile = "unpublished-crate"\n',
     }
     base_crates = {
-        'byte_glob': (True, 'https://github.com/partsfoundry/byte_glob'),
+        'byte_glob': (True, 'https://github.com/example/byte_glob'),
         'log': (True, 'https://github.com/rust-lang/log'),
     }
 
@@ -213,11 +211,14 @@ def selftest():
                     raise value
                 return value
 
+            def fetch_repository(owner, name):
+                return f'{owner}/{name}'
+
             def own_factory():
                 return own_crates.OwnCrates(
-                    'partsfoundry', template, ('partsfoundry', 'nifeos'), tuple(ours),
+                    'example', template, ('example',), tuple(ours),
                     fetch_settings=fetch_settings, fetch_crate=fetch_crate,
-                    fetch_owners=fetch_owners)
+                    fetch_owners=fetch_owners, fetch_repository=fetch_repository)
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 code = main([mode, manifest], lookup=lookup,
@@ -262,12 +263,12 @@ def selftest():
         for name, repository in (('rsext4', 'https://github.com/Starry-OS/rsext4'),
                                  ('ghost', None)):
             got = run(f'{name} = "0.1"', ['someone'],
-                      settings={'partsfoundry/' + name: 'profile = "unpublished-crate"\n'},
+                      settings={'example/' + name: 'profile = "unpublished-crate"\n'},
                       crates={name: (True, repository)})
             check(f'a crates.io name of ours that a stranger holds ({name}) refuses',
                   got[0] == 1 and 'not ours: someone' in got[2] and got[1] == [name], got)
         got = run('rsext4 = "0.1"', ['someone'],
-                  settings={'partsfoundry/rsext4': repository_settings.Unreadable('API failed')},
+                  settings={'example/rsext4': repository_settings.Unreadable('API failed')},
                   crates={'rsext4': (True, 'https://github.com/Starry-OS/rsext4')})
         check('a failed same-name settings read exits 2',
               got[0] == 2 and got[2].startswith('::error::'), got)
