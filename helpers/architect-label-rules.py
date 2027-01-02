@@ -45,8 +45,9 @@ branch is not new, and neither is a new key that renames a package already there
 on another member of the same workspace is how one crate of a repository of several uses another, so
 it is not a dependency new to the graph (the member is read as a manifest of its own). With a
 `version`, crates.io answers for it in the published crate, so it is a dependency like the rest
-unless `helpers/own-crates.txt` names it. The same holds for a git dependency on one of our own
-repositories. Any other path, a vendored third-party crate included, is a dependency like the rest.
+unless the run-time own-crate check approves it. The same holds for a git dependency on one of our
+own repositories. Any other path, a vendored third-party crate included, is a dependency like the
+rest.
 
 Two standing approvals are skipped, and only in a fuzz crate: a manifest at `<dir>/fuzz/Cargo.toml`
 whose package has `publish = false` (or `publish = []`) and `[package.metadata] cargo-fuzz = true`.
@@ -54,21 +55,30 @@ In its `[dependencies]` table, `libfuzzer-sys` from crates.io with a requirement
 `0.4.N`, with an optional `^`, `~` or `=`) is approved, and so is a path dependency on `<dir>`
 itself, the crate under test, when its name matches the package `<dir>/Cargo.toml` declares. Any
 other dependency of a fuzz crate fires, as does `libfuzzer-sys` anywhere else. A third standing
-approval covers the organizations' own crates, in any manifest and any table. A dependency is our
-own when it is a git dependency on a repository that is ours for the repository being judged: the
-judging organization's own repositories, `template.repository`, and the exact
-`repositories_elsewhere` names in `settings/repository-settings.json` (read by
-helpers/organization.py), pinned by `rev` or `tag`; or when it is a plain
-crates.io requirement (only `version`, `features`, `default-features` and `optional` keys) whose
-package `helpers/own-crates.txt` marks `published`. That file is the one list of our crates' names,
-kept beside this file. A git dependency that also has a `version` is approved only when the list
-names its package. Any other key naming where cargo fetches code (`registry`, `path`, a foreign
-`git`) takes a dependency out of the approval. The list is read from the template checkout the
-caller pinned, never from the pull request. A third-party crate fires, and so does one whose name
-only resembles ours: `example-fork/x`, a repository of nifeos named `moho_abi_fork` or
-`moho_abi2`. The judging owner is `--owner`, else the owner in `GITHUB_REPOSITORY`, else
-`template.organization` with a notice. A judging owner that differs from `template.organization`
-prints one notice and is still judged as itself.
+approval covers the organizations' own crates, in any manifest and any table. `helpers/own_crates.py`
+decides at run time whether a dependency is our own. Its repository's `full_name`, read from
+GitHub, must have an owner in `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` or counted by `organization.owns`
+(the judging owner, `template.repository` and the exact `repositories_elsewhere` names in
+`settings/repository-settings.json`); a named owner that is not ours is refused at once, a failed
+read holds the dependency, and a move between our organizations still passes. Its own
+`.github/repository-settings.toml` on its default branch must parse and give a crate profile,
+`published-crate` or `unpublished-crate`. A plain
+crates.io requirement (only `version`, `features`, `default-features` and `optional` keys) also
+needs crates.io to have the package, its `repository` field to name a GitHub repository satisfying
+those two conditions, and crates.io to list at least one owner with every owner in
+`CRATE_WORKFLOWS_CRATES_IO_OWNERS` (compared without case). A git dependency without a `version`
+needs the first two conditions; a git dependency with a `version` is approved when its repository
+passes them and crates.io has no package of that name or its crates.io package passes the plain
+crates.io conditions. A path dependency on a workspace member with a `version` is approved the same
+way, since the member is in the repository being judged. A failed or missing answer holds the
+dependency, and the labeler prints one notice for each new dependency held for a reason other than
+`not one of our organizations`: `architect-label-rules: own crate <package>: <reason>`. Any other
+key naming where cargo fetches code (`registry`, `path`, a foreign `git`) takes a dependency out of
+the approval. A third-party crate fires, and so does one whose name only resembles ours:
+`example-fork/x`, a repository of nifeos named `moho_abi_fork` or `moho_abi2`. The judging owner is
+`--owner`, else the owner in `GITHUB_REPOSITORY`, else `template.organization` with a notice. A
+judging owner that differs from `template.organization` prints one notice and is still judged as
+itself.
 
 The first rule is the dependency rule above. The second rule (a semver break new against the last
 release) is not here: it needs `cargo-semver-checks` run against the crate twice, which
@@ -90,6 +100,7 @@ import sys
 import tomllib
 
 import organization
+import own_crates
 import repository_settings
 
 # The keys that name a dependency table, at the top level of a manifest or under one
@@ -129,33 +140,11 @@ def workspace_member_dirs(path):
         return set()
 
 
-# A git dependency URL on GitHub. The whole URL must match, and organization.owns judges the two
-# halves exactly, so a look-alike organization or repository is not ours.
-GITHUB_GIT_URL = re.compile(r'https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?')
+GITHUB_GIT_URL = own_crates.GITHUB_GIT_URL
+PLAIN_REQUIREMENT_KEYS = own_crates.PLAIN_REQUIREMENT_KEYS
 # A release tag as the release workflow names it (`tag_prefix` in helpers/crate_info.py),
 # without the package prefix, which `unread_entry` strips.
 RELEASE_TAG = re.compile(r'v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?')
-# The keys that leave a dependency a plain crates.io requirement.
-PLAIN_REQUIREMENT_KEYS = frozenset({'version', 'features', 'default-features', 'default_features',
-                                    'optional'})
-
-
-def own_dependency(spec, package, own, judging, template):
-    """True when this dependency is one of our own crates: from one of our git repositories, or a
-    plain crates.io requirement for a package that `own` says is published."""
-    if isinstance(spec, str):
-        return own.get(package, False)
-    if not isinstance(spec, dict) or 'path' in spec:
-        return False
-    git_url = spec.get('git')
-    if git_url is not None:
-        if not isinstance(git_url, str):
-            return False
-        match = GITHUB_GIT_URL.fullmatch(git_url)
-        return (match is not None and not {'registry', 'registry-index'} & set(spec)
-                and organization.owns(match.group(1), match.group(2), judging, template)
-                and ('version' not in spec or package in own))
-    return own.get(package, False) and set(spec) - {'package'} <= PLAIN_REQUIREMENT_KEYS
 
 
 LIBFUZZER_REQUIREMENT = re.compile(r'[\^~=]?0\.4(\.\d+)?')
@@ -291,9 +280,9 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
 
     A path dependency that resolves to a directory in `member_dirs` is left out, and so is one a
     standing approval covers in an unpublished fuzz crate, whose crate under test is `crate_name`.
-    With `own` from `organization.own_crate_names`, a dependency on one of our own crates is left out too: a git
-    dependency on one of our repositories for `judging` and `template`, or a plain crates.io
-    requirement for one that is published. With `own` None nothing is approved, which is how the base
+    With `own` an `OwnCrates`, a dependency on one of our own crates is left out too, as
+    `own.approves` decides; a workspace member's path entry with a version is left out when
+    `own.versioned_package` approves it. With `own` None nothing is approved, which is how the base
     graph is read: a package in the base counts as present from each source it is taken from. With
     `only_read`, an entry or a table that `SHAPES` does not list is left out, so nothing at the base
     rests on one."""
@@ -312,7 +301,8 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
             package = package if isinstance(package, str) else name
             if (isinstance(spec, dict) and isinstance(spec.get('path'), str) and 'git' not in spec
                     and ('version' not in spec or own is None
-                         or (package in own and not {'registry', 'registry-index'} & set(spec)))
+                         or (own.versioned_package(package)[0]
+                             and not {'registry', 'registry-index'} & set(spec)))
                     and os.path.realpath(os.path.join(os.path.dirname(path), spec['path'])) in member_dirs):
                 continue
             if fuzz and fuzz_approved(table, name, spec, path, crate_name):
@@ -321,7 +311,7 @@ def manifest_deps(text, path, member_dirs=frozenset(), crate_name=None, own=None
                 req = spec
             else:
                 req = str(spec.get('version', '*')) if isinstance(spec, dict) else '*'
-            if own is not None and own_dependency(spec, package, own, judging, template):
+            if own is not None and own.approves(spec, package):
                 continue
             out.add(Dependency(name, req, package, dependency_sources(spec, fuzz)))
     return out
@@ -426,7 +416,8 @@ def base_manifests(base_rev):
     return out
 
 
-def run(base_rev, diff_text, judging, template, settings, repo, own_organizations):
+def run(base_rev, diff_text, judging, template, settings, repo, own_organizations,
+        crates_io_owners=None, crates_io_owners_error=None, own_factory=None):
     notice = organization.mismatch_notice('architect-label-rules', judging, template)
     if notice:
         print(notice, file=sys.stderr)
@@ -450,11 +441,14 @@ def run(base_rev, diff_text, judging, template, settings, repo, own_organization
     changed = changed_tomls(diff_text)
     if not changed:
         return found
-    own = organization.own_crate_names()
+    own = (own_factory() if own_factory
+           else own_crates.OwnCrates(judging, template, own_organizations, crates_io_owners,
+                                     crates_io_owners_error))
     base = set()
     for path, text in base_manifests(base_rev).items():
         base |= manifest_deps(text, path, only_read=True, judging=judging, template=template,
                               own_organizations=own_organizations)
+    reported = set()
     for path in changed:
         try:
             head = open(path).read()
@@ -470,7 +464,11 @@ def run(base_rev, diff_text, judging, template, settings, repo, own_organization
         crate_name = package_name(os.path.join(os.path.dirname(os.path.dirname(path)), 'Cargo.toml'))
         head_deps = manifest_deps(head, path, workspace_member_dirs(path), crate_name, own,
                                   judging, template, own_organizations=own_organizations)
-        found.extend(finding(path, d) for d in new_dependencies(base, head_deps))
+        new = new_dependencies(base, head_deps)
+        reported.update(d.package for d in new)
+        found.extend(finding(path, d) for d in new)
+    for package in sorted(reported & set(own.notes)):
+        print(f'architect-label-rules: own crate {package}: {own.notes[package]}', file=sys.stderr)
     return found
 
 
@@ -614,6 +612,59 @@ trybuild = "1"
         'rev = "0df47609df2715101925de7d14537960e5fe1965" }\n'), [])
     expect('a moved version requirement on a present package is not new',
            new('[dependencies]\nlog = "0.4"\n', '[dependencies]\nlog = "0.4.22"\n'), [])
+
+    unit_team = 'github:partsfoundry:crate-maintainers'
+    unit_settings = {
+        'example/byte_glob': 'profile = "unpublished-crate"\n',
+        'example/page_tables': 'profile = "unpublished-crate"\n',
+        'example/static_elf': 'profile = "published-crate"\n',
+        'example/log': 'profile = "unpublished-crate"\n',
+        'example/m': 'profile = "unpublished-crate"\n',
+        'nifeos/moho_abi': 'profile = "unpublished-crate"\n',
+        'partsfoundry/crate-workflows': 'profile = "not-rust"\n',
+        'other/foreign': 'profile = "program"\n',
+    }
+    unit_crates = {
+        'static_elf': (True, 'https://github.com/example/static_elf'),
+        'log': (True, 'https://github.com/rust-lang/log'),
+        'cfg-if': (True, 'https://github.com/rust-lang/cfg-if'),
+    }
+    unit_owners = {'static_elf': ['calef', unit_team]}
+
+    def unit_own(judging=owner, own_organizations=('partsfoundry', 'nifeos'),
+                 owners=('calef', unit_team), owners_error=None, settings=None,
+                 crates=None, crate_owners=None):
+        settings = unit_settings if settings is None else settings
+        crates = unit_crates if crates is None else crates
+        crate_owners = unit_owners if crate_owners is None else crate_owners
+
+        def fetch_settings(repo):
+            value = settings.get(repo)
+            if value is None:
+                raise repository_settings.Missing(f'{repo} has no settings file')
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        def fetch_crate(name):
+            value = crates.get(name, (False, None))
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        def fetch_owners(name):
+            value = crate_owners.get(name, [])
+            if isinstance(value, Exception):
+                raise value
+            return value
+
+        def fetch_repository(owner, name):
+            return f'{owner}/{name}'
+
+        return own_crates.OwnCrates(judging, template, own_organizations, owners, owners_error,
+                                    fetch_settings=fetch_settings, fetch_crate=fetch_crate,
+                                    fetch_owners=fetch_owners, fetch_repository=fetch_repository)
+
     # Every move of one package between two sources, at a base and a head that differ in nothing else.
     # `unmarked` and `marked` are names of ours; only a marked one is approved from crates.io.
     unmarked, marked = 'page_tables', 'static_elf'
@@ -633,8 +684,29 @@ trybuild = "1"
                 want = after not in approved and not set(sources[after]) <= set(sources[before])
                 expect(f'{name}: {before}, then {after}', bool(new_dependencies(
                     manifest_deps(f'[dependencies]\n{name} = {old}\n', 'Cargo.toml'),
-                    manifest_deps(f'[dependencies]\n{name} = {text}\n', 'Cargo.toml', own=organization.own_crate_names(),
+                    manifest_deps(f'[dependencies]\n{name} = {text}\n', 'Cargo.toml', own=unit_own(),
                                   judging='example', template=template))), want)
+    # A git entry with a version on a package crates.io has from another repository, or with a
+    # stranger owner, is held; a path entry outside the workspace is held, with or without a version.
+    expect('a git entry with a version on a third-party package is held', manifest_deps(
+        '[dependencies]\nlog = { git = "https://github.com/example/log", rev = "a", '
+        'version = "0.4" }\n', 'Cargo.toml', own=unit_own(), judging=owner,
+        template=template), {('log', '0.4')})
+    expect('a git entry with a version on a package with a stranger owner is held', manifest_deps(
+        '[dependencies]\nstatic_elf = { git = "https://github.com/example/static_elf", '
+        'rev = "a", version = "0.1" }\n', 'Cargo.toml',
+        own=unit_own(crate_owners={'static_elf': ['calef', unit_team, 'someone']}),
+        judging=owner, template=template), {('static_elf', '0.1')})
+    expect('m by our git repository with a version is approved while crates.io has no m',
+           manifest_deps('[dependencies]\nm = { git = "https://github.com/example/m", '
+                         'rev = "a", version = "0.4" }\n', 'Cargo.toml', own=unit_own(),
+                         judging=owner, template=template), set())
+    expect('m by a path outside the workspace is held without a version', manifest_deps(
+        '[dependencies]\nm = { path = "../vendor/m" }\n', 'Cargo.toml', own=unit_own(),
+        judging=owner, template=template), {('m', '*')})
+    expect('m by a path outside the workspace is held with a version', manifest_deps(
+        '[dependencies]\nm = { path = "../vendor/m", version = "0.4" }\n', 'Cargo.toml',
+        own=unit_own(), judging=owner, template=template), {('m', '0.4')})
     # The crates.io version beside a `path` in a fuzz crate answers for nothing, as the crate is never
     # published: it is no source there, and it makes none present for a crate that is published.
     plain, both = ('[dependencies]\nlog = { path = "v"%s }\n' % v for v in ('', ', version = "0.4"'))
@@ -642,7 +714,7 @@ trybuild = "1"
             ('a fuzz crate that adds a version', fuzz_head + plain, fuzz_head + both, 'fuzz/Cargo.toml', False),
             ('a version that only the fuzz crate had', fuzz_head + both, both, 'Cargo.toml', True)):
         expect(label, bool(new_dependencies(manifest_deps(base_text, 'fuzz/Cargo.toml'),
-                                            manifest_deps(head_text, path, own=organization.own_crate_names(),
+                                            manifest_deps(head_text, path, own=unit_own(),
                                                           judging='example', template=template))), want)
     expect('a repository spelled with .git is the same source',
            new('[dependencies]\nlog = { git = "https://example.org/g", rev = "a" }\n',
@@ -774,7 +846,7 @@ trybuild = "1"
         'fuzz/Cargo.toml', crate_name='c'), {('libfuzzer-sys', '0.4')})
 
     # The organizations' own crates (partsfoundry/subtree_scope#12 was held for moho_abi).
-    own = {'moho_abi': True, 'byte_glob': True}
+    own = unit_own()
     git_own = 'https://github.com/example/byte_glob'
     for label, text in (
             ('a git dependency on an example repository', f'byte_glob = {{ git = "{git_own}", rev = "a" }}'),
@@ -786,24 +858,28 @@ trybuild = "1"
             ('a git dependency under another key', f'b = {{ git = "{git_own}", branch = "main" }}'),
             ('a git dependency on nifeos/moho_abi',
              'moho_abi = { git = "https://github.com/nifeos/moho_abi", version = "0.1.0-pre.1" }'),
-            ('a crates.io requirement for an own crate', 'moho_abi = "0.1.0-pre.1"'),
-            ('an own crate with features', 'byte_glob = { version = "0.1", features = ["x"] }'),
-            ('an own crate renamed from a key', 'm = { package = "moho_abi", version = "0.1" }')):
+            ('a crates.io requirement for an own published crate', 'static_elf = "0.1.0-pre.1"'),
+            ('an own published crate with features', 'static_elf = { version = "0.1", features = ["x"] }'),
+            ('an own published crate renamed from a key', 'm = { package = "static_elf", version = "0.1" }')):
         expect(f'{label} passes', manifest_deps(f'[dependencies]\n{text}\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
+    expect('a plain crates.io requirement on an unpublished own crate is held', manifest_deps(
+        '[dependencies]\nmoho_abi = "0.1.0-pre.1"\n', 'Cargo.toml', own=unit_own(),
+        judging=owner, template=template), {('moho_abi', '0.1.0-pre.1')})
     expect('an own crate in a dev-dependency table passes', manifest_deps(
-        '[dev-dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
+        '[dev-dependencies]\nstatic_elf = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
     expect('an own crate in the workspace table passes', manifest_deps(
-        '[workspace.dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
+        '[workspace.dependencies]\nstatic_elf = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template), set())
     # A published crate of ours is approved from crates.io and from our repository, so a move between
     # the two is not new.
+    git_static_elf = 'https://github.com/example/static_elf'
     expect('an own crate moving from git to crates.io is not new', [
         finding('Cargo.toml', d) for d in new_dependencies(
-            manifest_deps(f'[dependencies]\nbyte_glob = {{ git = "{git_own}", rev = "a" }}\n', 'Cargo.toml'),
-            manifest_deps('[dependencies]\nbyte_glob = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template))], [])
+            manifest_deps(f'[dependencies]\nstatic_elf = {{ git = "{git_static_elf}", rev = "a" }}\n', 'Cargo.toml'),
+            manifest_deps('[dependencies]\nstatic_elf = "0.1"\n', 'Cargo.toml', own=own, judging=owner, template=template))], [])
     expect('an own crate moving from crates.io to git is not new', [
         finding('Cargo.toml', d) for d in new_dependencies(
-            manifest_deps('[dependencies]\nbyte_glob = "0.1"\n', 'Cargo.toml'),
-            manifest_deps(f'[dependencies]\nbyte_glob = {{ git = "{git_own}", rev = "a" }}\n', 'Cargo.toml', own=own, judging=owner, template=template))], [])
+            manifest_deps('[dependencies]\nstatic_elf = "0.1"\n', 'Cargo.toml'),
+            manifest_deps(f'[dependencies]\nstatic_elf = {{ git = "{git_static_elf}", rev = "a" }}\n', 'Cargo.toml', own=own, judging=owner, template=template))], [])
     held = {('byte_glob', '0.1')}
     for label, text, want in (
             ('a third-party crate still holds', 'log = "0.4"', {('log', '0.4')}),
@@ -830,15 +906,17 @@ trybuild = "1"
             ('a third-party package renamed to an own key holds',
              'byte_glob = { package = "log", version = "0.4" }', {('byte_glob', '0.4')})):
         expect(label, manifest_deps(f'[dependencies]\n{text}\n', 'Cargo.toml', own=own, judging=owner, template=template), want)
-    expect('without the list an own name from crates.io holds', manifest_deps(
+    missing_own = unit_own(settings={})
+    expect('a dependency whose settings file is missing holds', manifest_deps(
+        f'[dependencies]\nbyte_glob = {{ git = "{git_own}", rev = "a" }}\n', 'Cargo.toml',
+        own=missing_own, judging=owner, template=template), {('byte_glob', '*')})
+    expect('and the missing answer leaves a note',
+           missing_own.notes.get('byte_glob', '').startswith('cannot read its settings file:'), True)
+    expect('without the check an own name from crates.io holds', manifest_deps(
         '[dependencies]\nmoho_abi = "0.1"\n', 'Cargo.toml'), {('moho_abi', '0.1')})
-    shipped = organization.own_crate_names()
-    expect('the shipped list names moho_abi and generational_table',
-           (shipped.get('moho_abi'), shipped.get('generational_table')), (False, True))
-    expect('the shipped list names no look-alike', {'moho_abi2', 'moho-abi', 'log', 'rsext4'} & set(shipped), set())
     # A repository in another organization judges its own git dependencies as ours, and the
     # template organization's as third-party, without changing a helper.
-    adopter = {'byte_glob': False}
+    adopter = unit_own(judging='example', own_organizations=('example',))
     expect('the adopter approves its own organization repository',
            manifest_deps('[dependencies]\nbyte_glob = { git = "https://github.com/example/byte_glob", '
                          'version = "0.1" }\n', 'Cargo.toml', own=adopter, judging='example',
@@ -847,6 +925,15 @@ trybuild = "1"
            manifest_deps('[dependencies]\nbyte_glob = { git = "https://github.com/partsfoundry/crate-workflows-test", '
                          'version = "0.1" }\n', 'Cargo.toml', own=adopter, judging='example',
                          template=template), {('byte_glob', '0.1')})
+    # A workspace member's path entry with a version asks crates.io; a failed lookup holds it.
+    import settings_homepage
+    member = os.path.realpath('member')
+    broken_own = unit_own(crates={'m': settings_homepage.LookupUnavailable('HTTP 500')})
+    expect('a path member whose crates.io lookup fails is held', manifest_deps(
+        '[dependencies]\nm = { path = "../member", version = "0.4" }\n', 'c/Cargo.toml',
+        {member}, own=broken_own, judging=owner, template=template), {('m', '0.4')})
+    expect('and the member is named in the notes', broken_own.notes.get('m', ''),
+           'crates.io could not answer about m: HTTP 500')
 
     report = 'dependency: Cargo.toml: log 0.4'
     expect('ask names the rule', asks(report).startswith('- A dependency is a decision'), True)
@@ -945,6 +1032,67 @@ trybuild = "1"
         git('init', '-q')
         git('config', 'user.email', 'selftest@example.invalid')
         git('config', 'user.name', 'selftest')
+        # The command-line cases stay offline: a gh stub answers the dependency repositories'
+        # settings files, and a sitecustomize stub answers crates.io.
+        stub = os.path.join(d, '.stub')
+        os.mkdir(stub)
+        gh_stub = os.path.join(stub, 'gh')
+        with open(gh_stub, 'w') as f:
+            f.write('''#!/bin/sh
+case "$2" in
+  -H)
+    case "$4" in
+      repos/example/byte_glob/contents/.github/repository-settings.toml) printf 'profile = "unpublished-crate"\\n' ;;
+      repos/example/static_elf/contents/.github/repository-settings.toml) printf 'profile = "published-crate"\\n' ;;
+      repos/partsfoundry/crate-workflows/contents/.github/repository-settings.toml) printf 'profile = "not-rust"\\n' ;;
+      repos/partsfoundry/crate-workflows-test/contents/.github/repository-settings.toml) printf 'profile = "unpublished-crate"\\n' ;;
+      repos/other/foreign/contents/.github/repository-settings.toml) printf 'profile = "program"\\n' ;;
+      *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+    esac ;;
+  repos/example/byte_glob) printf 'example/byte_glob\\n' ;;
+  repos/example/static_elf) printf 'example/static_elf\\n' ;;
+  repos/partsfoundry/crate-workflows) printf 'partsfoundry/crate-workflows\\n' ;;
+  repos/partsfoundry/crate-workflows-test) printf 'partsfoundry/crate-workflows-test\\n' ;;
+  repos/other/foreign) printf 'other/foreign\\n' ;;
+  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;
+esac
+''')
+        os.chmod(gh_stub, 0o755)
+        with open(os.path.join(stub, 'sitecustomize.py'), 'w') as f:
+            f.write('''import io
+import json
+import urllib.error
+import urllib.request
+
+CRATES = {
+    'static_elf': ('https://github.com/example/static_elf',
+                   ['calef', 'github:partsfoundry:crate-maintainers']),
+    'log': ('https://github.com/rust-lang/log', []),
+    'cfg-if': ('https://github.com/rust-lang/cfg-if', []),
+}
+_original = urllib.request.urlopen
+
+
+def urlopen(request, *args, **kwargs):
+    url = request.full_url if hasattr(request, 'full_url') else str(request)
+    prefix = 'https://crates.io/api/v1/crates/'
+    if not url.startswith(prefix):
+        return _original(request, *args, **kwargs)
+    rest = url[len(prefix):]
+    if rest.endswith('/owners'):
+        name = rest[:-len('/owners')]
+        if name in CRATES:
+            return io.BytesIO(json.dumps(
+                {'users': [{'login': login} for login in CRATES[name][1]]}).encode())
+        raise urllib.error.HTTPError(url, 404, 'Not Found', {}, None)
+    if rest in CRATES:
+        return io.BytesIO(json.dumps(
+            {'crate': {'repository': CRATES[rest][0]}}).encode())
+    raise urllib.error.HTTPError(url, 404, 'Not Found', {}, None)
+
+
+urllib.request.urlopen = urlopen
+''')
         base_manifest = ('[package]\nname = "x"\nversion = "0.1.0"\n\n'
                          '[dependencies]\nlog = "0.4"\n')
         with open(os.path.join(d, 'Cargo.toml'), 'w') as f:
@@ -974,6 +1122,9 @@ trybuild = "1"
                    if k != 'GITHUB_REPOSITORY' and k != 'HEAD_FROM_FORK'
                    and not k.startswith('CRATE_WORKFLOWS_')}
             env.update(env_extra or {})
+            env['PATH'] = stub + os.pathsep + env.get('PATH', '')
+            env['PYTHONPATH'] = stub + (os.pathsep + env['PYTHONPATH']
+                                        if env.get('PYTHONPATH') else '')
             return subprocess.run([sys.executable, script, '--base-rev', base_rev, *args], cwd=d,
                                   input=diff, capture_output=True, text=True, env=env)
 
@@ -1033,10 +1184,13 @@ trybuild = "1"
                         'crate_workflows = { git = "https://github.com/partsfoundry/crate-workflows", '
                         'tag = "v0.1.0" }\n')
         r = cli(template_tag, '--owner', 'example', env_extra=fork_env)
-        expect('a fork pull request without the variable reads a template.repository tag pin',
-               (r.returncode, r.stdout), (1, ''))
+        expect('a fork pull request without the variable holds a template.repository tag pin',
+               (r.returncode, r.stdout), (0, 'dependency: Cargo.toml: crate_workflows *\n'))
         expect('the fork fallback line is printed once for the template.repository tag pin',
                r.stderr.count(fork_line), 1)
+        expect('a new held own-organization dependency prints one note',
+               r.stderr.count("architect-label-rules: own crate crate_workflows: profile is "
+                              "'not-rust', not a crate profile"), 1)
         foreign_fork = (base_manifest +
                         'foreign = { git = "https://github.com/other/foreign", tag = "v0.4.0", '
                         'version = "0.4" }\n')
@@ -1055,6 +1209,9 @@ trybuild = "1"
         r = cli(pin_manifest, '--owner', 'example', env_extra=own_env)
         expect('a new tag pin on an own organization is held only as a dependency',
                (r.returncode, r.stdout), (0, 'dependency: Cargo.toml: foreign *\n'))
+        expect('a new tag pin on a non-crate profile prints one note',
+               r.stderr.count("architect-label-rules: own crate foreign: profile is 'program', "
+                              "not a crate profile"), 1)
         pin_rev = head()
         with open(os.path.join(d, 'Cargo.toml'), 'w') as f:
             f.write(pin_manifest.replace('log = "0.4"', 'log = "0.4.1"'))
@@ -1063,6 +1220,8 @@ trybuild = "1"
         r = judge(pin_rev, '--owner', 'example', env_extra=own_env)
         expect('an own-organization tag pin already in the base stays read',
                (r.returncode, r.stdout), (1, ''))
+        expect('a dependency already in the base prints no note',
+               'own crate' not in r.stderr, True)
         # A crash while resolving the variable goes to a person as exit 3, never as nothing fired.
         crash_settings = json.loads(json.dumps(organization.read_settings(organization.SETTINGS)))
         crash_settings['owners']['nifeos']['rulesets'][0]['name'] = 'a ruleset the settings lack'
@@ -1172,16 +1331,16 @@ trybuild = "1"
         ours = 'git = "https://github.com/partsfoundry/crate-workflows-test", rev = "a"'
         for near in ('path = "m"', ours):
             tail = '\n[workspace]\nmembers = ["m"]\n'
-            for version, want in (('', (1, '')), (', version = "0.4"', (0, 'dependency: Cargo.toml: m 0.4\n'))):
+            for version, want in (('', (1, '')), (', version = "0.4"', (1, ''))):
                 r = cli(f'{base_manifest}m = {{ {near}{version} }}\n{tail}', '--owner', 'partsfoundry')
                 expect(f'm by {near}{version}', (r.returncode, r.stdout), want)
             cli(f'{base_manifest}m = {{ {near} }}\n{tail}', '--owner', 'partsfoundry')
             before = head()
-            for later in ('"0.4"', f'{{ {near}, version = "0.4" }}'):
+            for later, want in (('"0.4"', (0, 'dependency: Cargo.toml: m 0.4\n')),
+                                (f'{{ {near}, version = "0.4" }}', (1, ''))):
                 cli(f'{base_manifest}m = {later}\n{tail}', '--owner', 'partsfoundry')
                 r = judge(before, '--owner', 'partsfoundry')
-                expect(f'm by {near}, then {later}', (r.returncode, r.stdout),
-                       (0, 'dependency: Cargo.toml: m 0.4\n'))
+                expect(f'm by {near}, then {later}', (r.returncode, r.stdout), want)
         entry = f'{{ {ours}, version = "0.1", registry-index = "https://example.org/i" }}'
         r = cli(f'{base_manifest}static_elf = {entry}\n', '--owner', 'partsfoundry')
         expect('a listed crate by our git that also names a registry', (r.returncode, r.stdout), (
@@ -1205,6 +1364,7 @@ trybuild = "1"
         r = cli(base_manifest + 'cfg-if = "1"\n[patch.crates-io]\nlog = { path = "m" }\n')
         expect('a patch and a new dependency', (r.returncode, r.stdout), (
             0, 'shape: Cargo.toml: the manifest: the key "patch"\ndependency: Cargo.toml: cfg-if 1\n'))
+        expect('a third-party dependency prints no note', 'own crate' not in r.stderr, True)
         os.mkdir(os.path.join(d, 'm', 'fuzz'))
         with open(os.path.join(d, 'm', 'fuzz', 'Cargo.toml'), 'w') as f:
             f.write(fuzz_head + '[dependencies]\nm = { path = "..", version = "0.4" }\n')
@@ -1375,8 +1535,16 @@ def main(argv):
             else:
                 print(f'architect-label-rules: {e}', file=sys.stderr)
                 return 2
+        try:
+            crates_io_owners = organization_variables.resolve(
+                owner, keys=('crates_io_owners',), settings=settings,
+                settings_path=args.settings, environ=os.environ).facts['crates_io_owners']
+            crates_io_owners_error = None
+        except (organization_variables.VariableError, OSError, ValueError) as e:
+            crates_io_owners = None
+            crates_io_owners_error = str(e)
         found = run(args.base_rev, sys.stdin.read(), owner, template, settings, repo,
-                    own_organizations)
+                    own_organizations, crates_io_owners, crates_io_owners_error)
     except subprocess.CalledProcessError as e:
         print(f'architect-label-rules: git failed: {e.stderr}', file=sys.stderr)
         return 3
