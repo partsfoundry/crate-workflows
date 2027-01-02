@@ -79,8 +79,10 @@
   App settings. A rerun into the same backup directory refuses an existing backup file rather than
   overwrite it. It does not revert settings already applied when a later step fails. A repository
   whose settings change between the comparison and the apply is caught by the recheck. That
-  recheck dispatches nothing but cannot undo the apply. The release-notes section is a later part
-  (partsfoundry/crate-workflows#653).
+  recheck dispatches nothing but cannot undo the apply. After a failed dispatch the same list
+  refuses the repository as now clean, so the person runs `gh workflow run <file> --repo <repo>`
+  by hand. After a failed apply or recheck, the person makes a new list and has it approved. The
+  release-notes section is a later part (partsfoundry/crate-workflows#653).
 - Publishing for real needs the trusted publisher configured on crates.io for the crate and
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.

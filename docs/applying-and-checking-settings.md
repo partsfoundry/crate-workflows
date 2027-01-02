@@ -205,11 +205,18 @@ default directory is `ruleset-backups/<UTC %Y%m%dT%H%M%SZ>` under the current di
 so an earlier copy stays as it was. The command prints
 `apply-approved-settings: ruleset backups in <dir>` after the digest line.
 
-It runs the pinned release's `script/apply-settings`, then its `script/check-settings` again. It
-dispatches the caller's weekly workflow with `gh workflow run <file> --repo <repo>` for each
-workflow file that pins the release. A nonzero apply or a remaining difference dispatches nothing.
-It reports each repository and exits 1 when any was refused or failed. It exits 0 when all were
-applied, and 2 on bad usage or a malformed list.
+It runs the pinned release's `script/apply-settings`, then its `script/check-settings` again. The
+output of both pinned release scripts appears before each report line. It dispatches the caller's
+weekly workflow with `gh workflow run <file> --repo <repo>` for each workflow file that pins the
+release. A nonzero apply or a remaining difference dispatches nothing. When a repository has
+several weekly workflow files, a failed dispatch names the files already dispatched. It reports
+each repository and exits 1 when any was refused or failed. It exits 0 when all were applied, and
+2 on bad usage or a malformed list.
+
+After a failed dispatch, the same list refuses the repository as now clean. The person runs
+`gh workflow run <file> --repo <repo>` by hand for the workflow that failed. After a failed apply
+or recheck, the differences no longer match the list. The person makes a new list and has it
+approved before applying again.
 
 For example, with an invented repository `example/example_crate`:
 
@@ -223,7 +230,8 @@ apply-approved-settings: ruleset backups in /work/ruleset-backups/20261230T11300
 apply-approved-settings: example/example_crate: applied; check-settings clean; dispatched weekly.yml
 ```
 
-With `--ruleset-backup /srv/backups/settings`, the command writes
+The output of both pinned release scripts appears before each report line. With
+`--ruleset-backup /srv/backups/settings`, the command writes
 `/srv/backups/settings/example__example_crate.json`. It prints the same digest line, then
 `apply-approved-settings: ruleset backups in /srv/backups/settings`.
 
