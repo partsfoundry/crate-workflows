@@ -1,6 +1,6 @@
 {
   "why": "A dispatch is a person asking; the window holds scheduled runs only.",
-  "repository": "partsfoundry/example_thing",
+  "repository": "example/example_thing",
   "event": "workflow_dispatch",
   "now": "2026-11-17T19:00:00Z",
   "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

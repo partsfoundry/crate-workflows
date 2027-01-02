@@ -22,7 +22,7 @@ parse() {
 }
 
 parse "bare number names this repository" "Held on #12" "o/r#12"
-parse "another repository" "Held on nifeos/basalt#56, which carries the pin" "nifeos/basalt#56"
+parse "another repository" "Held on example/basalt#56, which carries the pin" "example/basalt#56"
 parse "quote, bullet and emphasis prefixes" "x
 > Held on #1
 - Held on #2

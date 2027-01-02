@@ -1,0 +1,1 @@
+- `script/lint` refuses the retired settings tables and a tracked file outside the changelog that names an `nifeos/<name>` or `partsfoundry/<name>` repository not in `helpers/consumer_names.toml`, where each entry has a reason; test data and examples use invented organizations.

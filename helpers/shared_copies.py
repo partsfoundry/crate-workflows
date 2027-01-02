@@ -1441,7 +1441,7 @@ def selftest():
         import contextlib
         import io
 
-        plan_repo = 'partsfoundry/example'
+        plan_repo = 'example/repository'
         plan_template = 'partsfoundry/crate-workflows'
         plan_number = 12
         plan_base = 'a' * 40

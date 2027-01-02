@@ -5,7 +5,7 @@
     python3 helpers/unpublished_siblings.py --selftest
 
 A crate may depend on a crate of one of its own organizations that has no release yet, written as
-`name = { version = "0.1.0", git = "https://github.com/partsfoundry/name", rev = "..." }` or
+`name = { version = "0.1.0", git = "https://github.com/example/name", rev = "..." }` or
 the same entry pinned by a `tag` or a `branch`, or with no reference at all.
 `cargo package` keeps only the version in the packaged manifest and then resolves that manifest
 against crates.io, so the rehearsal of such a crate fails on `no matching package named ...` before
@@ -233,33 +233,33 @@ def selftest():
     legacy_facts = organization_variables.resolve('partsfoundry', keys=('own_organizations',),
                                                   environ={}).facts
     legacy_owners = owner_urls(legacy_facts)
-    for label, url, want in [
-            ('nifeos', 'https://github.com/nifeos/x', True),
-            ('partsfoundry', 'https://github.com/partsfoundry/x', True),
-            ('a .git suffix', 'https://github.com/nifeos/x.git', True),
-            ('an owner that a sibling owner prefixes', 'https://github.com/nifeos-fork/x', False),
-            ('an owner that ends in a sibling owner', 'https://github.com/not-nifeos/x', False),
-            ('part of a sibling owner', 'https://github.com/nife/x', False),
-            ('a sibling owner on another host', 'https://example.invalid/nifeos/x', False),
-            ('a host that the sibling host prefixes', 'https://github.com.example.invalid/nifeos/x',
-             False),
-            ('a sibling owner inside a path', 'https://example.invalid/https://github.com/nifeos/x',
-             False),
-            ('a sibling owner as a user name', 'https://github.com%2Fnifeos@example.invalid/x', False),
-            ('a dot segment', 'https://github.com/nifeos/../other/x', False),
-            ('a bare dot segment', 'https://github.com/nifeos/..', False),
-            ('an escaped slash', 'https://github.com/nifeos/..%2Fother%2Fx', False),
-            ('a path below a repository', 'https://github.com/nifeos/x/y', False),
-            ('no repository', 'https://github.com/nifeos/', False),
-            ('another scheme', 'http://github.com/nifeos/x', False),
-            ('another case', 'https://github.com/NifeOS/x', False),
-            ('a third owner', 'https://github.com/other/x', False)]:
-        check(f'the owner set, {label}', owner_of(url) in legacy_owners, want)
-    check('the legacy owner set names two organizations', sorted(legacy_owners),
-          ['https://github.com/nifeos', 'https://github.com/partsfoundry'])
     example_owners = owner_urls(organization_variables.resolve(
         'example', keys=('own_organizations',),
         environ={'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'acme,example'}).facts)
+    for label, url, want in [
+            ('acme', 'https://github.com/acme/x', True),
+            ('example', 'https://github.com/example/x', True),
+            ('a .git suffix', 'https://github.com/acme/x.git', True),
+            ('an owner that a sibling owner prefixes', 'https://github.com/acme-fork/x', False),
+            ('an owner that ends in a sibling owner', 'https://github.com/not-example/x', False),
+            ('part of a sibling owner', 'https://github.com/exampl/x', False),
+            ('a sibling owner on another host', 'https://example.invalid/acme/x', False),
+            ('a host that the sibling host prefixes', 'https://github.com.example.invalid/example/x',
+             False),
+            ('a sibling owner inside a path', 'https://example.invalid/https://github.com/acme/x',
+             False),
+            ('a sibling owner as a user name', 'https://github.com%2Facme@example.invalid/x', False),
+            ('a dot segment', 'https://github.com/acme/../other/x', False),
+            ('a bare dot segment', 'https://github.com/example/..', False),
+            ('an escaped slash', 'https://github.com/acme/..%2Fother%2Fx', False),
+            ('a path below a repository', 'https://github.com/example/x/y', False),
+            ('no repository', 'https://github.com/acme/', False),
+            ('another scheme', 'http://github.com/example/x', False),
+            ('another case', 'https://github.com/Example/x', False),
+            ('a third owner', 'https://github.com/other/x', False)]:
+        check(f'the owner set, {label}', owner_of(url) in example_owners, want)
+    check('the legacy owner set names two organizations', sorted(legacy_owners),
+          ['https://github.com/nifeos', 'https://github.com/partsfoundry'])
     check('the owner set allows acme and example',
           ('https://github.com/acme' in example_owners,
            'https://github.com/example' in example_owners), (True, True))
