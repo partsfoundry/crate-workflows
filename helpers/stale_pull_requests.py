@@ -4,9 +4,13 @@
     python3 helpers/stale_pull_requests.py exempt-labels --extra TEXT [--github-output PATH]
     python3 helpers/stale_pull_requests.py idle-window [--idle-hours H] [--idle-days D] [--github-output PATH]
     python3 helpers/stale_pull_requests.py stalled --exempt-labels LABELS --pull-requests PATH
-        --events-dir DIR [--idle-hours H] [--idle-days D] [--now TIMESTAMP]
-    python3 helpers/stale_pull_requests.py blocked --label LABEL --minutes M --pull-requests PATH
-        [--now TIMESTAMP]
+        --events-dir DIR --comments-dir DIR --repository OWNER/REPO --message TEXT
+        [--items PATH] [--blocked-label LABEL] [--idle-hours H] [--idle-days D] [--now TIMESTAMP]
+    python3 helpers/stale_pull_requests.py blocked --label LABEL --pull-requests PATH
+        --events-dir DIR --comments-dir DIR --repository OWNER/REPO --message TEXT
+        [--items PATH] [--idle-hours H] [--idle-days D] [--now TIMESTAMP]
+    python3 helpers/stale_pull_requests.py waits --pull-requests PATH --comments-dir DIR
+        --repository OWNER/REPO
     python3 helpers/stale_pull_requests.py pool --runs PATH --run-id ID [--minutes M] [--issue N]
         [--body-output PATH] [--now TIMESTAMP]
     python3 helpers/stale_pull_requests.py --selftest
@@ -18,57 +22,62 @@ With `--github-output PATH`, `labels=<list>` is also appended to PATH. It reads 
 the list is the same whatever the repository holds.
 
 `idle-window` prints `idle window: <days> days (<hours> hours)` and, with `--github-output PATH`,
-writes `hours=<hours>` and `days=<days>` there. `days` is what actions/stale is given as
-`days-before-pr-stale`, so the action and `stalled` below count the same window. `idle-days` is a
-compatibility alias: a value above zero wins and is converted at 24 hours a day, so a caller
-passing `idle-days: 7` keeps 168 hours; the alias at 0 means unset and `idle-hours` is used. A
-window of zero or less is refused.
+writes `hours=<hours>` and `days=<days>` there. The default window is three hours. `days` is
+`hours / 24`, kept in the output for callers. `idle-days` is a compatibility alias: a value above
+zero wins and is converted at 24 hours a day, so a caller passing `idle-days: 7` keeps 168 hours;
+the alias at 0 means unset and `idle-hours` is used. A window of zero or less is refused.
 
-`stalled` says which open pull requests the run labels `stalled` and which lose it, for the step of
-`.github/workflows/stale-pull-requests.yml` that corrects actions/stale. The action works around
-#1378 badly: it leaves the label on a pull request whose only update made no issue event, such as
-a push, and it skips a pull request its saved state already passed. PATH is the flattened answer of
-the workflow's GraphQL query, the output of `gh api graphql --paginate --slurp`, one page per entry
-with `data.repository.pullRequests.nodes`; DIR/<number>.json is the output of
-`gh api --paginate --slurp repos/<owner>/<repo>/issues/<number>/events`, an array of pages, each an
-array of events; LABELS is the exempt labels joined by commas. It reads no token and makes no
-network call.
+`stalled` says which open pull requests the run labels `stalled` and which lose it. It is the only
+writer of `stalled` and its comment. PATH is the flattened answer of the workflow's GraphQL query,
+the output of `gh api graphql --paginate --slurp`, one page per entry with
+`data.repository.pullRequests.nodes`; DIR/<number>.json is the output of
+`gh api --paginate --slurp repos/<owner>/<repo>/issues/<number>/events` (or `.../comments`), an
+array of pages, each an array of events (or comments); LABELS is the exempt labels joined by commas;
+`--items` is a JSON object mapping canonical item references to their state (`open`, `closed`,
+`merged` or `unknown`), and an absent file or absent reference counts as `unknown`. It reads no token
+and makes no network call.
 
-A pull request carrying `stalled` loses it when:
+A pull request has activity at the newest of a push (the head commit's `committedDate`), a comment
+(each comment's `updated_at`, or its `created_at` when that is absent), a body or title edit
+(`lastEditedAt`), a review (the newest non-null `submittedAt` in the pull request's `reviews` nodes),
+an issue event whose actor is not the sweep (its `created_at`, not only `labeled` and `unlabeled`),
+and any other update not made by the sweep (`updatedAt` when there is no sweep action, or when it is
+later than the newest sweep action by more than MARGIN_SECONDS). A sweep event is a `labeled` or
+`unlabeled` event by `github-actions[bot]` for `stalled` or the second label; a sweep comment is a
+comment by `github-actions[bot]` whose stripped body equals `--message`. With no sweep action,
+`updatedAt` is activity. A pull request is silent when it has no activity, or when `--now` minus its
+last activity is at least the window.
 
-- it carries a label of LABELS, compared without case (`actions/stale` skips an exempt pull request
-  before it handles labels, so it never removes one); or
-- it was updated more than MARGIN_SECONDS after the newest `labeled` event that put `stalled` on
-  it. That is the update `actions/stale` misses (actions/stale#1378): a push makes no issue event.
-  The margin keeps the label on a pull request whose last update was the stale comment itself,
-  which `actions/stale` posts just before it adds the label.
+A named wait is a `Blocked on:` or `Blocked-by:` line, or a `WAITING` line, on a visible line of the
+body outside fenced code blocks and HTML comments, or the last visible `WAITING` line of the newest
+comment that carries one; the text is skipped when it begins with `none` or `nothing`. A named wait
+is open when it names an item whose state is `open` or `unknown`, including an item absent from the
+item map; a `closed` or `merged` item is not open, and a reference to the pull request itself is
+ignored.
 
-A pull request carrying no `stalled` and no exempt label gains it when its `updatedAt` is at least
-the idle window before `--now`, which is the one case the action's own saved state can hide. A
-window in hours is why this rule exists: an hour is the working definition of a stall, and the
-action is handed that window as `hours / 24` days.
+A pull request carrying `stalled` loses it when it carries an exempt label (compared without case),
+when it has a named wait on an open item, or when its last activity is more than MARGIN_SECONDS after
+the newest `labeled` event for `stalled`. A pull request carrying no `stalled`, no exempt label and
+no open named wait gains it when it is silent.
 
 `blocked` says which open pull requests the run labels with the name `--label` gives (default
-`blocked`), and which lose it again. It reads the same PATH and no events. A pull request gets
-that label when any of these holds:
+`blocked`), and which lose it again. It reads the same PATH, events and comments. A pull request gets
+that label when it is silent, has no open named wait, and at least one of these shapes holds:
 
-- `mergeable` is `CONFLICTING`, with no window: the branch cannot merge and nothing else says so;
-- `mergeStateStatus` is `BEHIND` and `autoMergeRequest` is set, for at least M minutes since the
-  request was made: it waits on a rule or a queue that will never fire;
-- `mergeStateStatus` is `BLOCKED` and `autoMergeRequest` is set, and a failed check completed at
-  least M minutes ago. GitHub reports `BLOCKED` when a required check fails or a required review is
-  missing, and the failing check is what dates the wait. A failing check under any other merge
-  state is not required and does not count;
-- it is a draft whose body carries no visible `Blocked on:` line with words after the colon, and no
-  window: it is invisible to auto-merge until someone states the blocker.
+- `mergeable` is `CONFLICTING`;
+- `mergeStateStatus` is `BEHIND`, `autoMergeRequest` is set, and it has no merge queue entry;
+- `mergeStateStatus` is `BLOCKED`, `autoMergeRequest` is set, it has no merge queue entry, and the
+  head commit has a failed check.
 
-The label comes off a pull request that carries it when none of the four holds.
+A pull request in the base branch's merge queue loses the label with the queue position named; a
+conflict still counts beside a queue entry. GitHub clears `autoMergeRequest` when it enqueues one,
+so `mergeQueueEntry` is read beside it. No draft shape remains. The label comes off when it carries
+the label and an open named wait appears, when it has no shape, or when it has a shape but is not
+silent. The shared window is the resolved idle window; `blocked-minutes` and `--minutes` are gone.
 
-A pull request in the base branch's merge queue is not blocked by either armed shape. GitHub clears
-`autoMergeRequest` when it enqueues one, so a rule that reads only that field calls a queued pull
-request unarmed; `mergeQueueEntry` is read beside it for that reason. The queue is working the
-entry at the position it gives, so the label comes off a queued pull request with that position
-named, and a pull request that is neither armed nor queued keeps the reason it had.
+`waits` prints the canonical item references from the wait lines of every open pull request, sorted
+and unique, one per line, excluding self-references. It reads the pull-requests pages and the
+comments directory and makes no network call.
 
 `pool` says whether this repository's runner pool is starved, and what the sweep should do about the
 one tracking issue that records it. PATH is the answer of
@@ -102,13 +111,16 @@ per queued run with its id, the time it was queued and how long it has waited.
 
 `stalled` prints one line per pull request it would change on standard output and nothing else,
 `add #<number>: <reason>`, `remove #<number>: <reason>` or `keep #<number>: <reason>`; `blocked`
-prints `blocked on #<number>: <shapes>` or `blocked off #<number>: <reason>`. A pull request neither
+prints `blocked on #<number>: <shapes>; silent <M> minutes` or
+`blocked off #<number>: <reason>`. A pull request neither
 rule would change and that carries no label gets no line. Each exits 0 when every pull request was
 decided, and 1, with one line `stale_pull_requests: <what failed>` on standard error, when a file
 cannot be read or parsed, a pull request lacks a field the rules read, a `labeled` event for stalled
 lacks `created_at`, or a time does not parse; `pool` exits 1 the same way when a run lacks `id`,
 `status` or, queued, `created_at`, or its window is not above zero; it prints the decisions made
 before the failure. Bad usage exits 2.
+
+The `waits` subcommand and the new helper names are provisional.
 """
 
 import argparse
@@ -117,14 +129,17 @@ import datetime
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 
-from draft_blocked_on import blocked_on
+from draft_blocked_on import LINE, visible_lines
 
 ALWAYS_EXEMPT = 'needs-architect'  # the hold label; a pull request carrying it waits on a ruling
 LABEL = 'stalled'
 BLOCKED = 'blocked'
+DEFAULT_IDLE_HOURS = 3.0
+SWEEP_LOGIN = 'github-actions[bot]'
 MARGIN_SECONDS = 60
 HOUR_SECONDS = 3600
 CONFLICTING = 'CONFLICTING'
@@ -136,8 +151,18 @@ QUEUED = 'queued'
 IN_PROGRESS = 'in_progress'
 STARVED_MINUTES = 20  # the queue a pool may hold before it is starved rather than provisioned
 POOL_MARKER = '<!-- starved-pool -->'  # the first line of the one issue an episode gets
-STALLED_FIELDS = ('number', 'updatedAt', 'labels')
-BLOCKED_FIELDS = ('number', 'updatedAt', 'labels', 'isDraft', 'body', 'mergeable',
+BLOCKED_ON_LINE = LINE
+BLOCKED_BY_LINE = re.compile(r'^[>*\s-]*Blocked-by[ \t]*:[ \t]*(.*)$', re.IGNORECASE)
+WAITING_LINE = re.compile(r'^[>*\s-]*WAITING[ \t]+(.*)$')
+URL_REF = re.compile(
+    r'https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)')
+LINK_REF = re.compile(r'\[[^\]]*\]\((' + URL_REF.pattern + r')[^)]*\)')  # provisional name
+REPO_REF = re.compile(
+    r'(?<![A-Za-z0-9_./-])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)')
+BARE_REF = re.compile(r'(?<![A-Za-z0-9_./-])#([0-9]+)')
+NO_WAIT = re.compile(r'^\s*(?:none|nothing)\b', re.IGNORECASE)
+STALLED_FIELDS = ('number', 'updatedAt', 'labels', 'body', 'reviews', 'commits')
+BLOCKED_FIELDS = ('number', 'updatedAt', 'labels', 'body', 'reviews', 'mergeable',
                   'mergeStateStatus', 'autoMergeRequest', 'mergeQueueEntry', 'commits')
 
 
@@ -206,50 +231,149 @@ def labels_of(pull_request):
     return [label['name'] for label in labels['nodes']]
 
 
-def removal(pull_request, exempt, labeled_at):
-    """The reason to remove `stalled` from one pull request, or None to keep it.
+def wait_texts(body, comments):
+    """Wait-line texts from the body, then the last WAITING line of the newest comment with one."""
+    texts = []
+    for shown in visible_lines(body or ''):
+        for pattern in (BLOCKED_ON_LINE, BLOCKED_BY_LINE, WAITING_LINE):
+            match = pattern.match(shown)
+            if match:
+                texts.append(match.group(1).strip())
+                break
+    newest = None
+    newest_at = None
+    for comment in comments:
+        if 'created_at' not in comment:
+            raise ValueError('a comment lacks created_at')
+        when = moment(comment['created_at'])
+        waitings = []
+        for shown in visible_lines(comment.get('body') or ''):
+            match = WAITING_LINE.match(shown)
+            if match:
+                waitings.append(match.group(1).strip())
+        if waitings and (newest_at is None or when > newest_at):
+            newest = waitings[-1]
+            newest_at = when
+    if newest is not None:
+        texts.append(newest)
+    return texts
 
-    pull_request is one node of the workflow's graphql answer; exempt is the lowercased list
-    `stalled` builds from LABELS; labeled_at() returns the newest time `stalled` went on, or None,
-    and is called only after the exempt labels are checked, so the events file is not read for an
-    exempt pull request.
-    """
-    names = {name.lower() for name in exempt}
-    for name in labels_of(pull_request):
-        if name.lower() in names:
-            return f'carries the exempt label {name}'
-    at = labeled_at()
-    if at is None:
-        return None
-    seconds = (moment(pull_request['updatedAt']) - moment(at)).total_seconds()
-    if seconds > MARGIN_SECONDS:
-        return f'updated {int(seconds)} seconds after {LABEL} went on'
+
+def refs_in(text, repository, number):
+    """Canonical item references in text, in order, unique, excluding the pull request itself."""
+    if NO_WAIT.match(text):
+        return []
+    text = LINK_REF.sub(lambda match: match.group(1), text)
+    owner, name = repository.split('/', 1)
+    self_ref = f'{repository.lower()}#{number}'
+    found = []
+    for match in URL_REF.finditer(text):
+        found.append((match.start(), match.end(),
+                      f'{match.group(1).lower()}/{match.group(2).lower()}#{match.group(3)}'))
+    for match in REPO_REF.finditer(text):
+        found.append((match.start(), match.end(),
+                      f'{match.group(1).lower()}/{match.group(2).lower()}#{match.group(3)}'))
+    for match in BARE_REF.finditer(text):
+        found.append((match.start(), match.end(),
+                      f'{owner.lower()}/{name.lower()}#{match.group(1)}'))
+    refs = []
+    last_end = -1
+    for start, end, ref in sorted(found, key=lambda item: (item[0], -item[1])):
+        if start < last_end:
+            continue
+        last_end = end
+        if ref == self_ref or ref in refs:
+            continue
+        refs.append(ref)
+    return refs
+
+
+def named_wait(pull_request, comments, repository, items):
+    """The first item reference in a named wait whose state is open or unknown, or None."""
+    for text in wait_texts(pull_request.get('body') or '', comments):
+        for ref in refs_in(text, repository, pull_request['number']):
+            if items.get(ref, 'unknown') in ('open', 'unknown'):
+                return ref
     return None
 
 
-def stalled_decision(pull_request, exempt, window_seconds, now, labeled_at):
-    """The line for one pull request, or None when the run would leave it alone.
+def last_activity(pull_request, events, comments, blocked_label, message):
+    """The newest time anybody but the sweep touched the pull request, or None."""
+    times = []
+    for node in pull_request.get('commits', {}).get('nodes') or []:
+        commit = (node or {}).get('commit') or {}
+        when = commit.get('committedDate')
+        if when:
+            times.append(moment(when))
+    if pull_request.get('lastEditedAt'):
+        times.append(moment(pull_request['lastEditedAt']))
+    for review in (pull_request.get('reviews') or {}).get('nodes') or []:
+        when = (review or {}).get('submittedAt')
+        if when:
+            times.append(moment(when))
+    sweep_names = {name.lower() for name in (LABEL, blocked_label) if name}
+    newest_sweep = None
+    for event in events:
+        actor = (event.get('actor') or {}).get('login')
+        kind = event.get('event')
+        label_name = (event.get('label') or {}).get('name')
+        if (actor == SWEEP_LOGIN and kind in ('labeled', 'unlabeled')
+                and (label_name or '').lower() in sweep_names):
+            when = moment(event['created_at'])
+            if newest_sweep is None or when > newest_sweep:
+                newest_sweep = when
+            continue
+        when = moment(event['created_at'])
+        times.append(when)
+    for comment in comments:
+        login = (comment.get('user') or {}).get('login')
+        body = (comment.get('body') or '').strip()
+        if login == SWEEP_LOGIN and body == message.strip():
+            continue
+        when = comment.get('updated_at') or comment.get('created_at')
+        if not when:
+            raise KeyError('created_at')
+        times.append(moment(when))
+    updated = moment(pull_request['updatedAt'])
+    if newest_sweep is None or (updated - newest_sweep).total_seconds() > MARGIN_SECONDS:
+        times.append(updated)
+    return max(times) if times else None
 
-    labeled_at() is the newest time `stalled` went on, or None; it caches, so the keep line below
-    reads the same answer removal did.
-    """
+
+def stalled_decision(pull_request, exempt, window_seconds, now, events, comments, blocked_label,
+                     message, wait):
+    """The line for one pull request, or None when the run would leave it alone."""
     number = pull_request['number']
-    carried = {name.lower() for name in labels_of(pull_request)}
-    if LABEL in carried:
-        reason = removal(pull_request, exempt, labeled_at)
-        if reason is not None:
-            return f'remove #{number}: {reason}'
-        at = labeled_at()
-        if at is not None:
-            seconds = int((moment(pull_request['updatedAt']) - moment(at)).total_seconds())
-            return f'keep #{number}: updated {seconds} seconds after {LABEL} went on'
-        return f'keep #{number}: no labeled event for {LABEL}'
-    if carried & {name.lower() for name in exempt}:
+    names = {name.lower() for name in exempt}
+    carried = labels_of(pull_request)
+    carried_lower = {name.lower() for name in carried}
+    if LABEL in carried_lower:
+        for name in carried:
+            if name.lower() in names:
+                return f'remove #{number}: carries the exempt label {name}'
+        if wait is not None:
+            return f'remove #{number}: waits on {wait}'
+        labeled_at = newest_labeled(events)
+        if labeled_at is None:
+            return f'keep #{number}: no labeled event for {LABEL}'
+        activity = last_activity(pull_request, events, comments, blocked_label, message)
+        if activity is not None:
+            seconds = (activity - moment(labeled_at)).total_seconds()
+            if seconds > MARGIN_SECONDS:
+                return f'remove #{number}: updated {int(seconds)} seconds after {LABEL} went on'
+            if seconds >= 1:
+                return f'keep #{number}: updated {int(seconds)} seconds after {LABEL} went on'
+        return f'keep #{number}: no activity since {LABEL} went on'
+    if carried_lower & names:
         return None
-    seconds = (now - moment(pull_request['updatedAt'])).total_seconds()
-    if seconds >= window_seconds:
-        return f'add #{number}: idle {int(seconds // 60)} minutes'
-    return None
+    if wait is not None:
+        return None
+    activity = last_activity(pull_request, events, comments, blocked_label, message)
+    if activity is not None and (now - activity).total_seconds() < window_seconds:
+        return None
+    minutes = (int((now - activity).total_seconds() // 60) if activity is not None
+               else int(window_seconds // 60))
+    return f'add #{number}: idle {minutes} minutes'
 
 
 def newest_labeled(events):
@@ -294,7 +418,7 @@ def queue_position(pull_request):
                          f'not a number') from None
 
 
-def blocked_shapes(pull_request, minutes, now):
+def blocked_shapes(pull_request):
     """[shapes] that make one pull request blocked, in the order they are read."""
     shapes = []
     if pull_request['mergeable'] == CONFLICTING:
@@ -306,15 +430,40 @@ def blocked_shapes(pull_request, minutes, now):
     armed_at = (pull_request['autoMergeRequest'] or {}).get('enabledAt')
     state = pull_request['mergeStateStatus']
     if state == BEHIND and armed_at:
-        if (now - moment(armed_at)).total_seconds() >= minutes * 60:
-            shapes.append(f'armed and {BEHIND} since {armed_at}')
+        shapes.append(f'armed and {BEHIND} since {armed_at}')
     if state == BLOCKED_STATE and armed_at:
         failed = newest_failure(pull_request)
-        if failed is not None and (now - moment(failed)).total_seconds() >= minutes * 60:
+        if failed is not None:
             shapes.append(f'armed with a failing required check since {failed}')
-    if pull_request['isDraft'] and not blocked_on(pull_request['body'] or ''):
-        shapes.append('draft with no visible Blocked on: line that names a blocker')
     return shapes
+
+
+def blocked_decision(pull_request, label, window_seconds, now, events, comments, message, wait):
+    """The line for one pull request, or None when the run would leave it alone."""
+    number = pull_request['number']
+    carried = label.lower() in {name.lower() for name in labels_of(pull_request)}
+    if wait is not None:
+        if carried:
+            return f'blocked off #{number}: waits on {wait}'
+        return None
+    shapes = blocked_shapes(pull_request)
+    if not shapes:
+        if not carried:
+            return None
+        position = queue_position(pull_request)
+        reason = 'none of the blocked shapes holds'
+        if position is not None:
+            reason = f'queued at position {position}, and the queue is working it'
+        return f'blocked off #{number}: {reason}'
+    activity = last_activity(pull_request, events, comments, label, message)
+    if activity is not None and (now - activity).total_seconds() < window_seconds:
+        if carried:
+            minutes = int((now - activity).total_seconds() // 60)
+            return f'blocked off #{number}: active {minutes} minutes ago'
+        return None
+    minutes = (int((now - activity).total_seconds() // 60) if activity is not None
+               else int(window_seconds // 60))
+    return f'blocked on #{number}: ' + '; '.join(shapes) + f'; silent {minutes} minutes'
 
 
 def checked(pull_request, fields):
@@ -340,20 +489,47 @@ def events_of(number, events_dir):
     return events
 
 
-def stalled(exempt_labels_text, pull_requests_path, events_dir, idle_hours, idle_days, now, out):
+def comments_of(number, comments_dir):
+    """The comments in DIR/<number>.json, every page flattened into one list."""
+    path = os.path.join(comments_dir, f'{number}.json')
+    with open(path, encoding='utf-8') as source:
+        pages = json.load(source)
+    if not isinstance(pages, list) or any(not isinstance(page, list) for page in pages):
+        raise ValueError(f'{path} is not an array of pages')
+    comments = [comment for page in pages for comment in page]
+    if any(not isinstance(comment, dict) for comment in comments):
+        raise ValueError(f'{path} holds a comment that is not an object')
+    return comments
+
+
+def items_of(path):
+    """The item states from PATH, or {} when PATH is absent."""
+    if not path:
+        return {}
+    with open(path, encoding='utf-8') as source:
+        items = json.load(source)
+    if not isinstance(items, dict) or any(
+            not isinstance(key, str) or not isinstance(value, str)
+            for key, value in items.items()):
+        raise ValueError(f'{path} is not an object of references and states')
+    return items
+
+
+def stalled(exempt_labels_text, pull_requests_path, events_dir, comments_dir, repository,
+            items_path, message, blocked_label, idle_hours, idle_days, now, out):
     """Write a stalled decision line per pull request to out; return the exit code."""
     exempt = [part.strip().lower() for part in exempt_labels_text.split(',') if part.strip()]
     try:
         window = resolved_hours(idle_hours, idle_days) * HOUR_SECONDS
+        items = items_of(items_path)
         for pull_request in open_pull_requests(pull_requests_path):
             checked(pull_request, STALLED_FIELDS)
-            labeled = {}
-
-            def labeled_at(number=pull_request['number']):
-                labeled['at'] = newest_labeled(events_of(number, events_dir))
-                return labeled['at']
-
-            line = stalled_decision(pull_request, exempt, window, now, labeled_at)
+            number = pull_request['number']
+            events = events_of(number, events_dir)
+            comments = comments_of(number, comments_dir)
+            wait = named_wait(pull_request, comments, repository, items)
+            line = stalled_decision(pull_request, exempt, window, now, events, comments,
+                                    blocked_label, message, wait)
             if line is not None:
                 print(line, file=out)
     except OSError as error:
@@ -368,23 +544,46 @@ def stalled(exempt_labels_text, pull_requests_path, events_dir, idle_hours, idle
     return 0
 
 
-def blocked(label, minutes, pull_requests_path, now, out):
+def blocked(label, pull_requests_path, events_dir, comments_dir, repository, items_path, message,
+            idle_hours, idle_days, now, out):
     """Write a blocked decision line per pull request to out; return the exit code."""
     try:
-        if minutes <= 0:
-            raise ValueError('the blocked window must be more than zero minutes')
+        window = resolved_hours(idle_hours, idle_days) * HOUR_SECONDS
+        items = items_of(items_path)
         for pull_request in open_pull_requests(pull_requests_path):
             checked(pull_request, BLOCKED_FIELDS)
             number = pull_request['number']
-            shapes = blocked_shapes(pull_request, minutes, now)
-            if shapes:
-                print(f'blocked on #{number}: ' + '; '.join(shapes), file=out)
-            elif label.lower() in {name.lower() for name in labels_of(pull_request)}:
-                position = queue_position(pull_request)
-                reason = 'none of the blocked shapes holds'
-                if position is not None:
-                    reason = f'queued at position {position}, and the queue is working it'
-                print(f'blocked off #{number}: {reason}', file=out)
+            events = events_of(number, events_dir)
+            comments = comments_of(number, comments_dir)
+            wait = named_wait(pull_request, comments, repository, items)
+            line = blocked_decision(pull_request, label, window, now, events, comments, message,
+                                    wait)
+            if line is not None:
+                print(line, file=out)
+    except OSError as error:
+        print(f'stale_pull_requests: {error}', file=sys.stderr)
+        return 1
+    except KeyError as error:
+        print(f'stale_pull_requests: an event lacks {error}', file=sys.stderr)
+        return 1
+    except (ValueError, TypeError) as error:
+        print(f'stale_pull_requests: {error}', file=sys.stderr)
+        return 1
+    return 0
+
+
+def waits(pull_requests_path, comments_dir, repository, out):
+    """Print the canonical references from every open pull request's wait lines; return exit code."""
+    try:
+        refs = set()
+        for pull_request in open_pull_requests(pull_requests_path):
+            checked(pull_request, ('number', 'body'))
+            number = pull_request['number']
+            comments = comments_of(number, comments_dir)
+            for text in wait_texts(pull_request.get('body') or '', comments):
+                refs.update(refs_in(text, repository, number))
+        for ref in sorted(refs):
+            print(ref, file=out)
     except OSError as error:
         print(f'stale_pull_requests: {error}', file=sys.stderr)
         return 1
@@ -558,8 +757,8 @@ def selftest():
           ['needs-architect', 'needs-bench', 'bump-blocked', 'held'])
     check('empty entries dropped', exempt_labels(' , ,\n\n'), ['needs-architect'])
 
-    # the idle window: an hour by default, the days alias converted, zero and less refused.
-    check('an hour is the default window', resolved_hours(1, 0), 1.0)
+    # the idle window: three hours by default, the days alias converted, zero and less refused.
+    check('an explicit hour resolves to one hour', resolved_hours(1, 0), 1.0)
     check('a fraction of an hour passes through', resolved_hours(0.5, 0), 0.5)
     check('seven days is 168 hours', resolved_hours(1, 7), 168.0)
     for bad in ((0, 0), (-1, 0), (1, -1), (0, 0.0)):
@@ -570,18 +769,44 @@ def selftest():
         else:
             check(f'the window {bad} is refused', 'accepted', 'refused')
 
+    # Long dash runs do not backtrack in the wait-line patterns.
+    dashes = '-' * 60000
+    check('a 60000-dash wait line is not a wait', wait_texts(dashes, []), [])
+    check('a 60000-dash wait body has no references', refs_in(dashes, 'example/repo', 1), [])
+    for label, url in (
+            ('a Markdown link yields only its URL reference',
+             'https://github.com/partsfoundry/crate-workflows/issues/684'),
+            ('a Markdown link with an anchor yields only its URL reference',
+             'https://github.com/partsfoundry/crate-workflows/issues/684#issuecomment-1'),
+            ('a Markdown link with a trailing slash yields only its URL reference',
+             'https://github.com/partsfoundry/crate-workflows/issues/684/'),
+            ('a Markdown link with a title yields only its URL reference',
+             'https://github.com/partsfoundry/crate-workflows/issues/684 "issue"')):
+        link_body = f'Blocked-by: [#684]({url})'
+        check(label,
+              [ref for text in wait_texts(link_body, [])
+               for ref in refs_in(text, 'nifeos/agent_workflow', 1)],
+              ['partsfoundry/crate-workflows#684'])
+
     # the fixtures: a fixed --now, so an hour is a number here rather than the clock.
     fixtures = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fixtures',
                             'stale-pull-requests')
     now = now_of('2026-12-01T02:00:00Z')
     for name, run, expected_file in (
-            ('stalled', lambda out: stalled(' needs-architect, needs-bench ,',
-                                            os.path.join(fixtures, 'pull-requests.json'),
-                                            os.path.join(fixtures, 'events'), 1, 0, now, out),
-             'expected.txt'),
-            ('blocked', lambda out: blocked(BLOCKED, 60, os.path.join(fixtures, 'pull-requests.json'),
-                                            now, out),
-             'expected-blocked.txt')):
+            ('stalled', lambda out: stalled(
+                ' needs-architect, needs-bench ,',
+                os.path.join(fixtures, 'pull-requests.json'),
+                os.path.join(fixtures, 'events'),
+                os.path.join(fixtures, 'comments'),
+                'example/repo', os.path.join(fixtures, 'items.json'), 'sweep message', 'blocked',
+                1, 0, now, out), 'expected.txt'),
+            ('blocked', lambda out: blocked(
+                BLOCKED,
+                os.path.join(fixtures, 'pull-requests.json'),
+                os.path.join(fixtures, 'events'),
+                os.path.join(fixtures, 'comments'),
+                'example/repo', os.path.join(fixtures, 'items.json'), 'sweep message',
+                1, 0, now, out), 'expected-blocked.txt')):
         so_far = io.StringIO()
         status = run(so_far)
         with open(os.path.join(fixtures, expected_file), encoding='utf-8') as source:
@@ -688,15 +913,18 @@ def selftest():
     pages = lambda nodes: [{"data": {"repository": {"pullRequests": {"nodes": nodes}}}}]  # noqa: E731
     node = lambda **extra: dict({  # noqa: E731
         'number': 1, 'updatedAt': '2026-12-01T00:00:10Z',
-        'labels': {'nodes': [{'name': 'stalled'}]}, 'isDraft': False, 'body': '',
+        'labels': {'nodes': [{'name': 'stalled'}]}, 'body': '',
+        'reviews': {'nodes': []},
         'mergeable': 'MERGEABLE', 'mergeStateStatus': 'CLEAN', 'autoMergeRequest': None,
         'mergeQueueEntry': None, 'commits': {'nodes': []}}, **extra)
 
-    def run_stalled(path, events_dir, out):
-        return stalled('needs-architect', path, events_dir, 1, 0, now, out)
+    def run_stalled(path, events_dir, comments_dir, out):
+        return stalled('needs-architect', path, events_dir, comments_dir, 'example/repo', None,
+                       'sweep message', 'stuck', 1, 0, now, out)
 
-    def run_blocked(path, events_dir, out):
-        return blocked(BLOCKED, 60, path, now, out)
+    def run_blocked(path, events_dir, comments_dir, out):
+        return blocked(BLOCKED, path, events_dir, comments_dir, 'example/repo', None,
+                       'sweep message', 1, 0, now, out)
 
     failures = [
         ('(a) no updatedAt',
@@ -726,16 +954,20 @@ def selftest():
     for case, pull_requests, events, rule in failures:
         with tempfile.TemporaryDirectory() as scratch:
             events_dir = os.path.join(scratch, 'events')
+            comments_dir = os.path.join(scratch, 'comments')
             os.mkdir(events_dir)
+            os.mkdir(comments_dir)
             with open(os.path.join(scratch, 'pull-requests.json'), 'w', encoding='utf-8') as out:
                 json.dump(pull_requests, out)
             if events is not None:
                 with open(os.path.join(events_dir, '1.json'), 'w', encoding='utf-8') as out:
                     json.dump(events, out)
+            with open(os.path.join(comments_dir, '1.json'), 'w', encoding='utf-8') as out:
+                json.dump([[]], out)
             noise = io.StringIO()
             with contextlib.redirect_stderr(noise):
                 status = rule(os.path.join(scratch, 'pull-requests.json'), events_dir,
-                              io.StringIO())
+                              comments_dir, io.StringIO())
         if status != 1:
             print(f'stale_pull_requests selftest FAILED at {case}: expected 1, got {status}')
             return 1
@@ -744,6 +976,241 @@ def selftest():
             print(f'stale_pull_requests selftest FAILED at {case}: expected one line on stderr and '
                   f'no traceback, got {noise.getvalue()!r}')
             return 1
+
+    # Acceptance cases: three hours by default, activity by anyone but the sweep, and named waits.
+    accept_now = now_of('2026-12-01T12:00:00Z')
+
+    def accept_node(number, **extra):
+        base = {
+            'number': number,
+            'body': '',
+            'labels': {'nodes': []},
+            'updatedAt': '2026-12-01T07:00:00Z',
+            'lastEditedAt': None,
+            'reviews': {'nodes': []},
+            'mergeable': 'MERGEABLE',
+            'mergeStateStatus': 'CLEAN',
+            'autoMergeRequest': None,
+            'mergeQueueEntry': None,
+            'commits': {'nodes': [{'commit': {
+                'committedDate': '2026-12-01T07:00:00Z',
+                'statusCheckRollup': {'contexts': {'nodes': []}}}}]},
+        }
+        base.update(extra)
+        return base
+
+    def accept_commit(committed, contexts=None):
+        return {'nodes': [{'commit': {
+            'committedDate': committed,
+            'statusCheckRollup': {'contexts': {'nodes': contexts or []}}}}]}
+
+    def accept_files(scratch, nodes, events=None, comments=None, items=None):
+        events = events or {}
+        comments = comments or {}
+        path = os.path.join(scratch, 'pull-requests.json')
+        with open(path, 'w', encoding='utf-8') as out:
+            json.dump(pages(nodes), out)
+        events_dir = os.path.join(scratch, 'events')
+        comments_dir = os.path.join(scratch, 'comments')
+        os.mkdir(events_dir)
+        os.mkdir(comments_dir)
+        for pull_request in nodes:
+            number = pull_request['number']
+            with open(os.path.join(events_dir, f'{number}.json'), 'w', encoding='utf-8') as out:
+                json.dump([events.get(number, [])], out)
+            with open(os.path.join(comments_dir, f'{number}.json'), 'w', encoding='utf-8') as out:
+                json.dump([comments.get(number, [])], out)
+        items_path = os.path.join(scratch, 'items.json')
+        with open(items_path, 'w', encoding='utf-8') as out:
+            json.dump(items or {}, out)
+        return path, events_dir, comments_dir, items_path
+
+    def accept_case(name, nodes, want_stalled, want_blocked, events=None, comments=None,
+                    items=None, exempt='', blocked_label='stuck'):
+        with tempfile.TemporaryDirectory() as scratch:
+            path, events_dir, comments_dir, items_path = accept_files(
+                scratch, nodes, events, comments, items)
+            stalled_out = io.StringIO()
+            blocked_out = io.StringIO()
+            stalled_status = stalled(exempt, path, events_dir, comments_dir, 'example/repo',
+                                     items_path, 'sweep message', blocked_label, 3, 0,
+                                     accept_now, stalled_out)
+            blocked_status = blocked('stuck', path, events_dir, comments_dir, 'example/repo',
+                                     items_path, 'sweep message', 3, 0, accept_now, blocked_out)
+            check(f'{name}: stalled exit 0', stalled_status, 0)
+            check(f'{name}: blocked exit 0', blocked_status, 0)
+            check(f'{name}: stalled lines', stalled_out.getvalue().splitlines(), want_stalled)
+            check(f'{name}: blocked lines', blocked_out.getvalue().splitlines(), want_blocked)
+
+    def accept_waits(name, nodes, want, comments=None, items=None):
+        with tempfile.TemporaryDirectory() as scratch:
+            path, _, comments_dir, _ = accept_files(scratch, nodes, comments=comments, items=items)
+            printed = io.StringIO()
+            status = waits(path, comments_dir, 'example/repo', printed)
+            check(f'{name}: waits exit 0', status, 0)
+            check(f'{name}: waits lines', printed.getvalue().splitlines(), want)
+
+    # 1. A draft with a comment ten minutes old gets no label.
+    accept_case(
+        'case 1: a draft with a comment ten minutes old gets no label',
+        [accept_node(201, updatedAt='2026-12-01T11:50:00Z',
+                     commits=accept_commit('2026-12-01T10:00:00Z'))],
+        [], [],
+        comments={201: [{'user': {'login': 'calef'},
+                         'created_at': '2026-12-01T11:50:00Z', 'body': 'still working'}]})
+
+    # 2. A draft silent for three hours with no named wait gets one.
+    accept_case(
+        'case 2: a draft silent for three hours gets stalled',
+        [accept_node(202, updatedAt='2026-12-01T09:00:00Z',
+                     commits=accept_commit('2026-12-01T09:00:00Z'))],
+        ['add #202: idle 180 minutes'], [])
+
+    # 3. A named wait on an open item suppresses, and a merged item does not.
+    case3 = lambda body='', **extra: accept_node(  # noqa: E731
+        203, updatedAt='2026-12-01T07:00:00Z', body=body,
+        commits=accept_commit('2026-12-01T07:00:00Z'), **extra)
+    accept_case('case 3: Blocked-by open suppresses',
+                [case3('Blocked-by: #900')], [], [],
+                items={'example/repo#900': 'open'})
+    accept_waits('case 3: waits prints the open reference',
+                 [case3('Blocked-by: #900')], ['example/repo#900'],
+                 items={'example/repo#900': 'open'})
+    accept_case('case 3: Blocked-by unknown suppresses',
+                [case3('Blocked-by: #900')], [], [],
+                items={'example/repo#900': 'unknown'})
+    accept_case('case 3: Blocked-by absent from items suppresses',
+                [case3('Blocked-by: #900')], [], [])
+    accept_case('case 3: Blocked-by merged does not suppress',
+                [case3('Blocked-by: #900')],
+                ['add #203: idle 300 minutes'], [],
+                items={'example/repo#900': 'merged'})
+    accept_case('case 3: Blocked on open suppresses',
+                [case3('Blocked on: #900')], [], [],
+                items={'example/repo#900': 'open'})
+    accept_case('case 3: Blocked on merged does not suppress',
+                [case3('Blocked on: #900')],
+                ['add #203: idle 300 minutes'], [],
+                items={'example/repo#900': 'merged'})
+    accept_case('case 3: comment WAITING open suppresses',
+                [case3()], [], [],
+                comments={203: [{'user': {'login': 'calef'},
+                                 'created_at': '2026-12-01T07:00:00Z',
+                                 'body': 'WAITING on example/repo#900'}]},
+                items={'example/repo#900': 'open'})
+    accept_case('case 3: comment WAITING merged does not suppress',
+                [case3()],
+                ['add #203: idle 300 minutes'], [],
+                comments={203: [{'user': {'login': 'calef'},
+                                 'created_at': '2026-12-01T07:00:00Z',
+                                 'body': 'WAITING on example/repo#900'}]},
+                items={'example/repo#900': 'merged'})
+    accept_case('case 3: a self reference does not suppress',
+                [case3()],
+                ['add #203: idle 300 minutes'], [],
+                comments={203: [{'user': {'login': 'calef'},
+                                 'created_at': '2026-12-01T07:00:00Z',
+                                 'body': 'WAITING plan-review on example/repo#203'}]})
+    accept_case('case 3: a wait in an HTML comment does not suppress',
+                [case3('<!-- Blocked-by: #900 -->')],
+                ['add #203: idle 300 minutes'], [],
+                items={'example/repo#900': 'open'})
+    accept_case('case 3: a wait in a fence does not suppress',
+                [case3('```\nBlocked-by: #900\n```')],
+                ['add #203: idle 300 minutes'], [],
+                items={'example/repo#900': 'open'})
+
+    # 4. A conflict pushed to within the window gets none.
+    accept_case(
+        'case 4: a conflict pushed to within the window gets none',
+        [accept_node(204, mergeable='CONFLICTING', mergeStateStatus='DIRTY',
+                     updatedAt='2026-12-01T11:50:00Z',
+                     commits=accept_commit('2026-12-01T11:50:00Z'))],
+        [], [])
+
+    # 5. Activity by the sweep itself does not count.
+    sweep_events = [
+        {'event': 'labeled', 'actor': {'login': 'github-actions[bot]'},
+         'created_at': '2026-12-01T11:50:00Z', 'label': {'name': 'stalled'}},
+        {'event': 'labeled', 'actor': {'login': 'github-actions[bot]'},
+         'created_at': '2026-12-01T11:50:01Z', 'label': {'name': 'stuck'}},
+    ]
+    sweep_comment = [{'user': {'login': 'github-actions[bot]'},
+                      'created_at': '2026-12-01T11:50:00Z', 'body': 'sweep message'}]
+    accept_case(
+        'case 5: sweep activity does not count for a new label',
+        [accept_node(205, mergeable='CONFLICTING', mergeStateStatus='DIRTY',
+                     updatedAt='2026-12-01T11:50:00Z',
+                     commits=accept_commit('2026-12-01T07:00:00Z'))],
+        ['add #205: idle 300 minutes'],
+        ['blocked on #205: mergeable CONFLICTING; silent 300 minutes'],
+        events={205: sweep_events}, comments={205: sweep_comment})
+    accept_case(
+        'case 5: sweep activity keeps an existing label without activity',
+        [accept_node(206, mergeable='CONFLICTING', mergeStateStatus='DIRTY',
+                     labels={'nodes': [{'name': 'stalled'}, {'name': 'stuck'}]},
+                     updatedAt='2026-12-01T11:50:00Z',
+                     commits=accept_commit('2026-12-01T07:00:00Z'))],
+        ['keep #206: no activity since stalled went on'],
+        ['blocked on #206: mergeable CONFLICTING; silent 300 minutes'],
+        events={206: sweep_events}, comments={206: sweep_comment})
+
+    # 6. Activity by a person resets the window.
+    neutral = [{'event': 'labeled', 'actor': {'login': 'github-actions[bot]'},
+                'created_at': '2026-12-01T11:50:00Z', 'label': {'name': 'stuck'}}]
+
+    def case6_node(number, **extra):
+        fields = {'updatedAt': '2026-12-01T11:50:00Z',
+                  'commits': accept_commit('2026-12-01T07:00:00Z')}
+        fields.update(extra)
+        return accept_node(number, **fields)
+
+    case6_nodes = [
+        case6_node(601),
+        case6_node(602, lastEditedAt='2026-12-01T11:50:00Z'),
+        case6_node(603, commits=accept_commit('2026-12-01T11:50:00Z')),
+        case6_node(604),
+        case6_node(605, reviews={'nodes': [{'submittedAt': '2026-12-01T11:50:00Z'}]}),
+    ]
+    case6_events = {number: list(neutral) for number in (601, 602, 603, 604, 605)}
+    case6_events[604].append({'event': 'labeled', 'actor': {'login': 'calef'},
+                              'created_at': '2026-12-01T11:50:00Z',
+                              'label': {'name': 'security'}})
+    accept_case(
+        'case 6: activity by a person resets the window',
+        case6_nodes, [], [], events=case6_events,
+        comments={601: [{'user': {'login': 'calef'},
+                         'created_at': '2026-12-01T11:50:00Z', 'body': 'working on it'}]})
+
+    # 7. A review ten minutes old followed by a sweep unlabeled event gets no label.
+    accept_case(
+        'case 7: a review ten minutes old survives a sweep unlabeled event',
+        [accept_node(207, updatedAt='2026-12-01T11:55:00Z',
+                     reviews={'nodes': [{'submittedAt': '2026-12-01T11:50:00Z'}]},
+                     commits=accept_commit('2026-12-01T07:00:00Z'))],
+        [], [],
+        events={207: [{'event': 'unlabeled', 'actor': {'login': 'github-actions[bot]'},
+                       'created_at': '2026-12-01T11:55:00Z',
+                       'label': {'name': 'stalled'}}]})
+
+    # 9. waits reads every form once. Case 8 is in the main checks below.
+    case9_body = (
+        'Blocked on: #5, owner/other#6 and https://github.com/owner/third/pull/7\n'
+        'Blocked-by: example/repo#8\n'
+        'Blocked on: #1\n'
+        '<!-- Blocked-by: #78 -->\n'
+        '```\nBlocked on: #77\n```\n')
+    accept_waits(
+        'case 9: waits reads every form once',
+        [accept_node(1, body=case9_body)],
+        ['example/repo#5', 'example/repo#8', 'example/repo#9',
+         'owner/other#6', 'owner/third#7'],
+        comments={1: [
+            {'user': {'login': 'calef'}, 'created_at': '2026-12-01T09:00:00Z',
+             'body': 'WAITING on #99'},
+            {'user': {'login': 'calef'}, 'created_at': '2026-12-01T10:00:00Z',
+             'body': 'WAITING on #9'},
+        ]})
 
     # main: the command lines the workflow runs, down to the lines printed.
     with tempfile.TemporaryDirectory() as scratch:
@@ -770,6 +1237,20 @@ def selftest():
             check('main idle-window writes the output, appended', written.read(),
                   'labels=needs-architect,held,-dash\n'
                   'hours=1.0\ndays=0.041666666666666664\n')
+
+        # 8. The default window is three hours.
+        default_output = os.path.join(scratch, 'default-output')
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            status = main(['stale_pull_requests.py', 'idle-window',
+                           '--github-output', default_output])
+        check('main idle-window defaults to three hours', status, 0)
+        check('main idle-window prints three hours', printed.getvalue(),
+              'idle window: 0.125 days (3.0 hours)\n')
+        with open(default_output) as written:
+            check('main idle-window writes three hours', written.read(),
+                  'hours=3.0\ndays=0.125\n')
+        check('three hours is the default window', resolved_hours(3, 0), 3.0)
 
         printed = io.StringIO()
         with contextlib.redirect_stdout(printed):
@@ -803,21 +1284,36 @@ def main(argv):
     listing.add_argument('--extra', required=True)
     listing.add_argument('--github-output')
     window = commands.add_parser('idle-window')
-    window.add_argument('--idle-hours', type=float, default=1.0)
+    window.add_argument('--idle-hours', type=float, default=DEFAULT_IDLE_HOURS)
     window.add_argument('--idle-days', type=float, default=0.0)
     window.add_argument('--github-output')
     stalling = commands.add_parser('stalled')
     stalling.add_argument('--exempt-labels', required=True)
     stalling.add_argument('--pull-requests', required=True)
     stalling.add_argument('--events-dir', required=True)
-    stalling.add_argument('--idle-hours', type=float, default=1.0)
+    stalling.add_argument('--comments-dir', required=True)
+    stalling.add_argument('--repository', required=True)
+    stalling.add_argument('--message', required=True)
+    stalling.add_argument('--items')
+    stalling.add_argument('--blocked-label', default='stuck')
+    stalling.add_argument('--idle-hours', type=float, default=DEFAULT_IDLE_HOURS)
     stalling.add_argument('--idle-days', type=float, default=0.0)
     stalling.add_argument('--now')
     blocking = commands.add_parser('blocked')
     blocking.add_argument('--label', default=BLOCKED)
-    blocking.add_argument('--minutes', type=float, default=60.0)
     blocking.add_argument('--pull-requests', required=True)
+    blocking.add_argument('--events-dir', required=True)
+    blocking.add_argument('--comments-dir', required=True)
+    blocking.add_argument('--repository', required=True)
+    blocking.add_argument('--message', required=True)
+    blocking.add_argument('--items')
+    blocking.add_argument('--idle-hours', type=float, default=DEFAULT_IDLE_HOURS)
+    blocking.add_argument('--idle-days', type=float, default=0.0)
     blocking.add_argument('--now')
+    waiting = commands.add_parser('waits')
+    waiting.add_argument('--pull-requests', required=True)
+    waiting.add_argument('--comments-dir', required=True)
+    waiting.add_argument('--repository', required=True)
     pooling = commands.add_parser('pool')
     pooling.add_argument('--runs', required=True)
     pooling.add_argument('--run-id', type=int, required=True)
@@ -847,13 +1343,21 @@ def main(argv):
         return 0
     if arguments.command == 'stalled':
         return stalled(arguments.exempt_labels, arguments.pull_requests, arguments.events_dir,
-                       arguments.idle_hours, arguments.idle_days, now_of(arguments.now),
-                       sys.stdout)
+                       arguments.comments_dir, arguments.repository, arguments.items,
+                       arguments.message, arguments.blocked_label, arguments.idle_hours,
+                       arguments.idle_days, now_of(arguments.now), sys.stdout)
+    if arguments.command == 'blocked':
+        return blocked(arguments.label, arguments.pull_requests, arguments.events_dir,
+                       arguments.comments_dir, arguments.repository, arguments.items,
+                       arguments.message, arguments.idle_hours, arguments.idle_days,
+                       now_of(arguments.now), sys.stdout)
+    if arguments.command == 'waits':
+        return waits(arguments.pull_requests, arguments.comments_dir, arguments.repository,
+                     sys.stdout)
     if arguments.command == 'pool':
         return pool(arguments.runs, arguments.run_id, arguments.minutes, arguments.issue,
                     arguments.body_output, now_of(arguments.now), sys.stdout)
-    return blocked(arguments.label, arguments.minutes, arguments.pull_requests,
-                   now_of(arguments.now), sys.stdout)
+    return 2
 
 
 if __name__ == '__main__':

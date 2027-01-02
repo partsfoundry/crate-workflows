@@ -1,17 +1,18 @@
 # The reusable stale pull requests workflow: labels an open pull request `stalled` when nothing has
-# happened on it for the idle window, posts the caller's message each time it does, and removes the
-# label at the next run after any activity. Beside it, a second label, `stuck`, names the shapes
-# that stall a merge candidate without looking idle: a conflicted branch, a branch that is BEHIND
-# while armed, an armed branch whose required check fails, and a draft whose body names no blocker.
-# A third finding, on the repository rather than on a pull request, names a starved runner pool: a
-# run queued for more than twenty minutes with none in progress, which no pull request label can see
-# because each armed pull request may be green on an earlier head. It acts on pull requests only,
-# drafts included, and closes nothing but its own starved-pool issue. It runs actions/stale with the
-# caller's GITHUB_TOKEN and holds no secret. The rules it adds to actions/stale, the exempt list, the
-# label removal, the second label's shapes and the pool finding are
-# helpers/stale_pull_requests.py's, whose
-# selftest script/lint runs. The job takes the caller's grant: a caller that sweeps grants
-# `contents: read`, `issues: write` and `pull-requests: write`, and a dry run needs read only.
+# happened on it for the idle window, three hours by default, posts the caller's message each time it
+# does, and removes the label at the next run after any activity by anybody but the sweep. Beside
+# it, a second label, `stuck`, names the shapes that stall a merge candidate: a conflicted branch, a
+# branch that is BEHIND while armed, or an armed branch whose required check fails. No draft shape
+# remains, and every shape holds only after the shared window without activity by anybody but the
+# sweep. A named wait on an open item suppresses both labels. A third finding, on the repository
+# rather than on a pull request, names a starved runner pool: a run queued for more than twenty
+# minutes with none in progress, which no pull request label can see because each armed pull request
+# may be green on an earlier head. It acts on pull requests only, drafts included, and closes
+# nothing but its own starved-pool issue. The helper is the only writer of `stalled` and its
+# comment, and holds no secret. The exempt list, the label removal, the second label's shapes and
+# the pool finding are helpers/stale_pull_requests.py's, whose selftest covers the rules and
+# script/lint runs. The job takes the caller's grant: a caller that sweeps grants `contents: read`,
+# `issues: write` and `pull-requests: write`, and a dry run needs read only.
 #
 # Provisional name, for calef's naming pass, like the rest of this repository.
 
@@ -21,9 +22,11 @@ on:
   workflow_call:
     inputs:
       idle-hours:
-        description: Hours without activity before a pull request is labeled stalled (fractions allowed).
+        description: >-
+          Hours without activity by anybody but the sweep before a pull request is labeled stalled,
+          and before a stuck shape holds (fractions allowed).
         type: number
-        default: 1
+        default: 3
       idle-days:
         description: >-
           What idle-hours used to be called, in days, kept so a caller that passes it still works:
@@ -41,7 +44,9 @@ on:
         type: string
         default: ''
       operations-per-run:
-        description: The most GitHub API operations one run may spend (actions/stale's own input).
+        description: >-
+          Accepted and unused: actions/stale was the only consumer and is no longer run; kept so a
+          caller that passes it still works.
         type: number
         default: 300
       dry-run:
@@ -52,12 +57,6 @@ on:
         description: The label for the second sweep's shapes; an empty value turns the second sweep off.
         type: string
         default: stuck
-      blocked-minutes:
-        description: >-
-          Minutes a red armed check, or a BEHIND while armed, sits before the second label is added.
-          This matches the default idle window of one hour.
-        type: number
-        default: 60
       blocked-dry-run:
         description: Read and report, and change nothing about the second label.
         type: boolean
@@ -96,8 +95,8 @@ jobs:
         run: |
           python3 .crate-workflows/helpers/stale_pull_requests.py exempt-labels --extra="$EXTRA" \
             --github-output "$GITHUB_OUTPUT"
-      # One window, resolved once: the helper writes the days actions/stale takes, and the correction
-      # below reads the same inputs, so the action and the helper cannot disagree about an hour.
+      # One window, resolved and logged once: the steps below read the same inputs, so the two labels
+      # cannot disagree about the window.
       - name: Resolve the idle window
         id: window
         shell: bash
@@ -116,7 +115,7 @@ jobs:
         run: |
           if ! gh api "repos/$REPOSITORY/labels/stalled" --silent 2>/dev/null; then
             gh label create stalled --repo "$REPOSITORY" --color ff8800 \
-              --description "No activity for the idle window; any activity removes it"
+              --description "No activity by anyone but the sweep for the window; any activity removes it"
           fi
       - name: Create the second label when it is missing
         if: ${{ !inputs.blocked-dry-run && inputs.blocked-label != '' }}
@@ -129,21 +128,8 @@ jobs:
           encoded="$(jq -rn --arg label "$LABEL" '$label|@uri')"
           if ! gh api "repos/$REPOSITORY/labels/$encoded" --silent 2>/dev/null; then
             gh label create "$LABEL" --repo "$REPOSITORY" --color 6699cc \
-              --description "Stale workflow: conflict, behind or failing while armed, or a draft with no blocker. Holds nothing."
+              --description "Stale workflow: silent and conflicting, behind or failing while armed. Holds nothing."
           fi
-      - uses: actions/stale@4391f3da665fdf50b6810c1a66712fb9ba21aa93 # v11
-        with:
-          days-before-issue-stale: -1
-          days-before-issue-close: -1
-          days-before-pr-stale: ${{ steps.window.outputs.days }}
-          days-before-pr-close: -1
-          stale-pr-label: stalled
-          stale-pr-message: ${{ inputs.message }}
-          remove-pr-stale-when-updated: true
-          exempt-pr-labels: ${{ steps.exempt.outputs.labels }}
-          exempt-draft-pr: false
-          operations-per-run: ${{ inputs.operations-per-run }}
-          debug-only: ${{ inputs.dry-run }}
       # One fetch serves both rules below. GraphQL is what carries `mergeStateStatus`,
       # `autoMergeRequest`, `mergeQueueEntry` and the check conclusions, which the REST list does
       # not, and it reads
@@ -166,7 +152,6 @@ jobs:
                 pageInfo { hasNextPage endCursor }
                 nodes {
                   number
-                  isDraft
                   body
                   mergeable
                   mergeStateStatus
@@ -174,7 +159,9 @@ jobs:
                   mergeQueueEntry { position state }
                   labels(first: 50) { nodes { name } }
                   updatedAt
-                  commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 50) {
+                  lastEditedAt
+                  reviews(last: 20) { nodes { submittedAt } }
+                  commits(last: 1) { nodes { commit { oid committedDate statusCheckRollup { contexts(first: 50) {
                     nodes {
                       __typename
                       ... on CheckRun { name conclusion completedAt }
@@ -189,19 +176,55 @@ jobs:
           )
           gh api graphql --paginate --slurp -f query="$query" -f owner="$owner" -f name="$name" \
             >"$RUNNER_TEMP/open-pull-requests.json"
-          mkdir -p "$RUNNER_TEMP/stalled-events"
-          for number in $(jq -r '[.[].data.repository.pullRequests.nodes[]?
-                                 | select(any(.labels.nodes[]?; .name == "stalled")) | .number] | .[]' \
+          mkdir -p "$RUNNER_TEMP/pr-events" "$RUNNER_TEMP/pr-comments"
+          for number in $(jq -r '[.[].data.repository.pullRequests.nodes[]? | .number] | .[]' \
                              "$RUNNER_TEMP/open-pull-requests.json"); do
             gh api --paginate --slurp "repos/$REPOSITORY/issues/$number/events" \
-              >"$RUNNER_TEMP/stalled-events/$number.json"
+              >"$RUNNER_TEMP/pr-events/$number.json"
+            gh api --paginate --slurp "repos/$REPOSITORY/issues/$number/comments" \
+              >"$RUNNER_TEMP/pr-comments/$number.json"
           done
-      # actions/stale#1378 is still open: the action leaves `stalled` on a pull request whose only
-      # update made no issue event, such as a push, and its saved state can skip an idle pull
-      # request for good. helpers/stale_pull_requests.py decides both directions (its docstring
-      # holds the rules, and script/lint tests them), and this step comments and labels or removes
-      # the label where it says to. Remove this step once #1378 is fixed in the pinned release.
-      - name: Correct stalled where the action leaves it or misses it
+      # A named wait on an open item suppresses both labels, so the wait references are read once
+      # and each one's state is recorded by the owner and repository of the reference itself.
+      - name: Fetch the wait items
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 .crate-workflows/helpers/stale_pull_requests.py waits \
+            --pull-requests "$RUNNER_TEMP/open-pull-requests.json" \
+            --comments-dir "$RUNNER_TEMP/pr-comments" \
+            --repository "$REPOSITORY" >"$RUNNER_TEMP/wait-refs.txt"
+          printf '{}\n' >"$RUNNER_TEMP/wait-items.json"
+          while read -r ref; do
+            [ -n "$ref" ] || continue
+            number="${ref##*#}"
+            repo_part="${ref%#*}"
+            owner="${repo_part%%/*}"
+            name="${repo_part#*/}"
+            if state="$(gh api "repos/$owner/$name/issues/$number" --jq .state \
+                2>"$RUNNER_TEMP/wait-error.txt")"; then
+              case "$state" in
+                open) state=open ;;
+                closed) state=closed ;;
+                *) state=unknown ;;
+              esac
+            elif grep -q 'HTTP 404' "$RUNNER_TEMP/wait-error.txt"; then
+              state=closed
+            else
+              state=unknown
+            fi
+            jq -n --arg ref "$ref" --arg state "$state" \
+              --slurpfile items "$RUNNER_TEMP/wait-items.json" \
+              '$items[0] + {($ref): $state}' >"$RUNNER_TEMP/wait-items.new.json"
+            mv "$RUNNER_TEMP/wait-items.new.json" "$RUNNER_TEMP/wait-items.json"
+          done <"$RUNNER_TEMP/wait-refs.txt"
+      # helpers/stale_pull_requests.py decides both directions (its docstring holds the rules, and
+      # script/lint tests them), and this step comments and labels or removes the label where it
+      # says to. It is the only writer of `stalled` and its comment.
+      - name: Label stalled pull requests
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -210,12 +233,18 @@ jobs:
           IDLE_HOURS: ${{ inputs.idle-hours }}
           IDLE_DAYS: ${{ inputs.idle-days }}
           MESSAGE: ${{ inputs.message }}
+          BLOCKED_LABEL: ${{ inputs.blocked-label }}
           DRY_RUN: ${{ inputs.dry-run }}
         run: |
           set -euo pipefail
           python3 .crate-workflows/helpers/stale_pull_requests.py stalled --exempt-labels "$EXEMPT" \
             --pull-requests "$RUNNER_TEMP/open-pull-requests.json" \
-            --events-dir "$RUNNER_TEMP/stalled-events" \
+            --events-dir "$RUNNER_TEMP/pr-events" \
+            --comments-dir "$RUNNER_TEMP/pr-comments" \
+            --repository "$REPOSITORY" \
+            --items "$RUNNER_TEMP/wait-items.json" \
+            --message "$MESSAGE" \
+            --blocked-label "$BLOCKED_LABEL" \
             --idle-hours "$IDLE_HOURS" --idle-days "$IDLE_DAYS" |
             tee "$RUNNER_TEMP/stalled-decisions.txt"
           sed -n 's/^remove #\([0-9][0-9]*\):.*/\1/p' "$RUNNER_TEMP/stalled-decisions.txt" |
@@ -244,13 +273,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           LABEL: ${{ inputs.blocked-label }}
-          MINUTES: ${{ inputs.blocked-minutes }}
+          IDLE_HOURS: ${{ inputs.idle-hours }}
+          IDLE_DAYS: ${{ inputs.idle-days }}
+          MESSAGE: ${{ inputs.message }}
           DRY_RUN: ${{ inputs.blocked-dry-run }}
         run: |
           set -euo pipefail
           encoded="$(jq -rn --arg label "$LABEL" '$label|@uri')"
           python3 .crate-workflows/helpers/stale_pull_requests.py blocked --label "$LABEL" \
-            --minutes "$MINUTES" --pull-requests "$RUNNER_TEMP/open-pull-requests.json" |
+            --pull-requests "$RUNNER_TEMP/open-pull-requests.json" \
+            --events-dir "$RUNNER_TEMP/pr-events" \
+            --comments-dir "$RUNNER_TEMP/pr-comments" \
+            --repository "$REPOSITORY" \
+            --items "$RUNNER_TEMP/wait-items.json" \
+            --message "$MESSAGE" \
+            --idle-hours "$IDLE_HOURS" --idle-days "$IDLE_DAYS" |
             tee "$RUNNER_TEMP/blocked-decisions.txt"
           sed -n 's/^blocked on #\([0-9][0-9]*\):.*/\1/p' "$RUNNER_TEMP/blocked-decisions.txt" |
           while read -r number; do

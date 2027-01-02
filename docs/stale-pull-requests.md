@@ -1,42 +1,41 @@
 ## Stale pull requests
 
 `stale-pull-requests.yml` (provisional name) labels an open pull request `stalled` when nothing has
-happened on it for `idle-hours`, one hour by default, and posts `message` as a comment each time it
-does. An hour is the working definition of a stall: a pull request that has sat an hour with no
-push, comment, body edit or label is the case this workflow exists for. A caller that wants a
-fraction or several hours asks for it. Any activity removes the label at the next run. It acts on
-pull requests only, drafts included, never on issues, and closes nothing but the one tracking issue
-the starved pool opens. A pull request labeled `needs-architect` or one of `exempt-labels` is
-skipped, and loses `stalled` at the next run. The workflow creates the `stalled` label when the
-repository lacks it.
+happened on it for `idle-hours`, three hours by default, and posts `message` as a comment each time
+it does. Any activity by anybody but the sweep removes the label at the next run. Activity is a push
+(the head commit's `committedDate`), a comment, a body or title edit, a review, any issue event, or
+another update not made by the sweep. The sweep's own labels and comment do not count. A named wait
+on an open item also suppresses the label: a visible `Blocked on:` or `Blocked-by:` line, a visible
+`WAITING` line in the body, or the last visible `WAITING` line of the newest comment that carries
+one. A reference to an item that is closed or merged is not open, and a reference to the pull request
+itself is ignored. It acts on pull requests only, drafts included, never on issues, and closes
+nothing but the one tracking issue the starved pool opens. A pull request labeled `needs-architect`
+or one of `exempt-labels` is skipped, and loses `stalled` at the next run. The workflow creates the
+`stalled` label when the repository lacks it.
 
-`actions/stale` alone leaves the label on a pull request whose only update made no issue event, such
-as a push (actions/stale#1378, open), and its saved state can skip an idle pull request for good.
-The step after it corrects both directions. A pull request updated more than a minute after the
-label went on loses it, and one idle past the window with no label gains it and the comment.
-`helpers/stale_pull_requests.py` (provisional name) decides which pull requests change; the step
-fetches the open pull requests and their events and the helper reads them, and `script/lint` runs
-its selftest against `fixtures/stale-pull-requests/`; the workflow checks it out at its own commit.
+`helpers/stale_pull_requests.py` (provisional name) is the only writer of `stalled` and its comment.
+It decides which pull requests change. The workflow fetches the open pull requests, their events and
+their comments, and the item states their wait lines name, and the helper reads them. `script/lint`
+runs its selftest against `fixtures/stale-pull-requests/`; the workflow checks it out at its own
+commit.
 
 ## The stuck label
 
-`stalled` sees silence, and a pull request that is pushed to hourly is never silent. The second
-label, `stuck` by default, names the shapes that stall a merge candidate while it looks healthy. A
-pull request gets it when any of these holds:
+Both labels stay and both are about silence. `stalled` marks any open pull request that has stood
+still for the window. `stuck` marks one that has also stood still for the window and has a shape
+that stalls a merge. A pull request gets `stuck` when it is silent, has no open named wait, and one
+of these holds:
 
-- `mergeable` is `CONFLICTING`: the branch conflicts with its base, and nothing else says so.
-- `mergeStateStatus` is `BEHIND` and auto-merge is set, for `blocked-minutes`: it waits on a rule
-  or a queue that will never fire.
-- auto-merge is set and a required check fails, for `blocked-minutes`: GitHub reports the merge
-  state `BLOCKED` when a required check fails or a required review is missing, and the sweep counts
-  only the case where a failed check dates the wait. A failed check under any other merge state is
-  not required and does not count.
-- it is a draft whose body carries no visible `Blocked on:` line with words after the colon: it is
-  invisible to auto-merge until someone names the blocker.
+- `mergeable` is `CONFLICTING`;
+- `mergeStateStatus` is `BEHIND` and auto-merge is set, with no merge queue entry;
+- `mergeStateStatus` is `BLOCKED`, auto-merge is set, it has no merge queue entry, and a required
+  check failed.
 
-The label comes off at the next run when none of the four holds, and a pull request may carry both
-labels. The second label ignores `needs-architect` and `exempt-labels`: a conflict is a fact
-whatever ruling waits. No comment is posted for it; the run's log carries the shape and its window.
+The window is shared: `blocked-minutes` is removed and both labels use `idle-hours`. No draft shape
+remains. The label comes off when it carries the label and an open named wait appears, when it has
+no shape, or when it has a shape but is not silent. `stuck` ignores `needs-architect` and
+`exempt-labels`: a conflict is a fact whatever ruling waits. No comment is posted for it; the run's
+log carries the shape and its window.
 
 In crate repositories `blocked` is the shared hold label (`README.md`, "The label set"), so the
 sweep leaves it alone unless a caller passes it as `blocked-label`. A repository whose pin moved
@@ -45,32 +44,31 @@ open pull request carrying `blocked` and take the label off by hand when no reas
 `gh pr edit <number> --remove-label blocked`. Keep it, with a comment saying why, when a comment
 or the body still gives a reason, such as an open ask or a `Blocked on:` line.
 
-A pull request in the base branch's merge queue is not blocked by either auto-merge shape. GitHub
-clears auto-merge when it enqueues one, so the two are separate states: armed is auto-merge set,
-queued is an entry in the queue at a position, and a pull request can read as unarmed while the
-queue is already working it. The rules read `mergeQueueEntry { position state }` beside
-`autoMergeRequest` for that reason, and a queued pull request that carried `stuck` loses it with
-the position named. An armed pull request that also has a queue entry is not waiting on a rule that
-will never fire, because the queue merges it.
+A pull request in the base branch's merge queue loses the label with the queue position named. A
+conflict still counts beside a queue entry. GitHub clears auto-merge when it enqueues a pull
+request, so the rules read `mergeQueueEntry { position state }` beside `autoMergeRequest`.
 
-`mergeStateStatus`, `autoMergeRequest`, `mergeQueueEntry` and the check conclusions are not in the
-REST pull request list, so the workflow asks one GraphQL query instead:
+`mergeStateStatus`, `autoMergeRequest`, `mergeQueueEntry`, the reviews and the check conclusions are
+not in the REST pull request list, so the workflow asks one GraphQL query instead:
 `repository.pullRequests(states: OPEN, first: 100, after: $endCursor)` over `mergeable`,
-`mergeStateStatus`, `autoMergeRequest { enabledAt }`, `mergeQueueEntry { position state }`,
-`isDraft`, `body`, `labels`, `updatedAt` and the head commit's
-`statusCheckRollup.contexts` (`... on CheckRun { name conclusion completedAt }` and `... on
-StatusContext { context state createdAt }`). It needs no new token and no new permission:
-`contents: read`, `issues: write` and `pull-requests: write` still cover every call. The one answer
-serves both labels, and events are read only for pull requests carrying `stalled`.
+`mergeStateStatus`, `autoMergeRequest { enabledAt }`, `mergeQueueEntry { position state }`, `body`,
+`labels`, `updatedAt`, `lastEditedAt`, `reviews(last: 20) { nodes { submittedAt } }` and the head
+commit's `committedDate` and `statusCheckRollup.contexts` (`... on CheckRun { name conclusion
+completedAt }` and `... on StatusContext { context state createdAt }`). It needs no new token and no
+new permission: `contents: read`, `issues: write` and `pull-requests: write` still cover every call.
+The workflow fetches events and comments for every open pull request, not only those carrying
+`stalled`. It then runs the helper's `waits` subcommand and reads each named item with the owner and
+repository of the reference. A state of `open` records `open`, `closed` records `closed`, an
+`HTTP 404` records `closed`, and any other failure records `unknown`.
 
-Its inputs, all optional: `idle-hours` (1; fractions such as `0.5` work), `idle-days` (0, the
+Its inputs, all optional: `idle-hours` (3; fractions such as `0.5` work), `idle-days` (0, the
 compatibility alias: a value above zero wins and converts at 24 hours a day, so `7` is 168 hours),
 `message` (the comment it posts), `exempt-labels` (labels that exempt a pull request besides
-`needs-architect`, separated by commas or newlines; default none), `operations-per-run` (300),
-`dry-run` (false: read and report, change nothing about `stalled` or the starved pool),
-`blocked-label` (`stuck`; an empty value turns the second sweep off), `blocked-minutes` (60, the
-hour the idle window also uses) and `blocked-dry-run` (false: read and report, change nothing about
-`stuck`). Its output `exempt-labels` is the list the run used, joined by commas.
+`needs-architect`, separated by commas or newlines; default none), `operations-per-run` (300,
+accepted and unused), `dry-run` (false: read and report, change nothing about `stalled` or the
+starved pool), `blocked-label` (`stuck`; an empty value turns the second sweep off) and
+`blocked-dry-run` (false: read and report, change nothing about `stuck`). Its output `exempt-labels`
+is the list the run used, joined by commas.
 
 ## The starved pool
 
@@ -79,7 +77,7 @@ progress, so no pull request moves whatever its head says. Measured 2026-12-15 U
 pull requests in this repository were each green on an earlier head while `main` stood still for
 half an hour and every repository's queue held zero jobs in progress; GitHub reported operational
 and there are no self-hosted runners, so the constraint was the account's concurrent-job ceiling.
-None of the four shapes fires on that, because the freeze is a property of the fleet and not of one
+None of the three shapes fires on that, because the freeze is a property of the fleet and not of one
 pull request.
 
 The workflow reads the repository's newest hundred runs with
@@ -105,10 +103,11 @@ A repository calls it on a schedule, granting `contents: read` (to check the hel
 `issues: write` and `pull-requests: write`; it passes no secret. The job takes that
 grant as it is, so a caller that grants less gets a sweep whose writes are refused; a dry run needs
 read only. The scaffold's caller, `scaffold/caller-workflows/stale-pull-requests.yml`, runs it every
-hour and on dispatch, and passes neither window, so it takes the hour. It names no `blocked-label`,
-so it takes `stuck`. A repository that moves its pin from v36 or earlier gets `stuck` with no caller
-edit. A repository made from an older scaffold copies that file into `.github/workflows/` with the
-pin filled in: Dependabot moves the pins of the callers a repository has and adds no new file.
+hour and on dispatch, and passes neither window, so it takes three hours. It names no
+`blocked-label`, so it takes `stuck`. A repository that moves its pin from v36 or earlier gets
+`stuck` with no caller edit. A repository made from an older scaffold copies that file into
+`.github/workflows/` with the pin filled in: Dependabot moves the pins of the callers a repository
+has and adds no new file.
 
 ```yaml
 name: stale pull requests
@@ -137,14 +136,8 @@ jobs:
   workflow, not on a runner. The concurrent-job ceiling is the account's, so a pool starved by
   another repository's runs shows here only while a run of this repository is queued, and every
   repository opens its own issue for the same freeze.
-- A pull request waiting in a merge queue is not exempt: `actions/stale` exempts by label,
-  milestone, assignee and draft state, not by queue entry. One that waits longer than the idle
-  window is labeled; the label does not take it out of the queue.
-- `actions/stale` keeps its place between runs in an Actions cache entry, and replacing that entry
-  needs `actions: write`, which the workflow does not ask for. A run that stops at
-  `operations-per-run` (its log says `No more operations left`) leaves a saved place that later
-  runs cannot replace, and the pull requests it covered are skipped until the entry is deleted.
-  The correction step labels an idle pull request that the saved place skipped, so the label still
-  appears, but the comment and the action's own bookkeeping do not. Keep `operations-per-run` above
-  what one run spends; if that line appears, raise it and delete the `_state` cache entry
-  (`gh cache delete _state`).
+- A pull request waiting in a merge queue is not exempt from stalled: one with no activity for the
+  window is labeled, and the label does not take it out of the queue.
+- A body edit or push is read from `lastEditedAt` and the head commit's `committedDate`, so an
+  older commit pushed again dates from its commit date. A reference that GitHub answers with
+  `HTTP 404` counts as closed, while another read failure holds the label.
