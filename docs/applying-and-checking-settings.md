@@ -59,9 +59,10 @@ notice and skips the comparison for that workflow's required checks.
 
 `.github/workflows/settings-watch.yml` (provisional name `settings watch`) checks every public
 unarchived repository of the organizations named by `CRATE_WORKFLOWS_OWN_ORGANIZATIONS` that has no
-weekly settings check of its own. It runs Mondays at 05:10 UTC, on `workflow_dispatch`, and on a
-push to `main` that changes the workflow, `helpers/settings_watch.py`, `script/check-settings` or
-`settings/repository-settings.json`. A repository with an active workflow job that calls
+weekly settings check of its own. It runs Mondays at 05:10 UTC and on `workflow_dispatch`; a push
+to `main` that changes the workflow, `helpers/settings_watch.py`, `script/check-settings` or
+`settings/repository-settings.json` runs the `settings_watch.py` and `check-settings` selftests,
+which need no secret. A repository with an active workflow job that calls
 `partsfoundry/crate-workflows/.github/workflows/weekly.yml@` without `settings-drift: false` or
 `caller-checks: false` is skipped. A public repository without
 `.github/repository-settings.toml` is reported as unclassified. An unread settings file, workflow
@@ -79,8 +80,9 @@ personal access token (PAT) whose resource owner is that organization, for all i
 Each PAT needs Administration read-only, Contents read and write, Actions read, Variables read and
 Code scanning alerts: read. The helper reads `SETTINGS_WATCH_TOKEN_` followed by the organization
 name in upper case. The workflow uses the tokens only for reads and files its issue with
-`github.token` and `issues: write` on this repository. A missing or empty secret fails the run red
-and names it. The weekly `settings-drift` job's `SETTINGS_TOKEN` also needs Code scanning alerts:
+`github.token` and `issues: write` on this repository. A missing or empty secret fails a scheduled
+or dispatched run red and names it; a push run needs no secret and passes while the tokens are
+absent. The weekly `settings-drift` job's `SETTINGS_TOKEN` also needs Code scanning alerts:
 read, because `script/check-settings` reads `security/code_scanning`.
 
 ## Listing settings differences at the pinned release
