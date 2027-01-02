@@ -156,7 +156,7 @@ BLOCKED_BY_LINE = re.compile(r'^[>*\s-]*Blocked-by[ \t]*:[ \t]*(.*)$', re.IGNORE
 WAITING_LINE = re.compile(r'^[>*\s-]*WAITING[ \t]+(.*)$')
 URL_REF = re.compile(
     r'https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)')
-LINK_REF = re.compile(r'\[[^\]]*\]\((' + URL_REF.pattern + r')\)')  # provisional name
+LINK_REF = re.compile(r'\[[^\]]*\]\((' + URL_REF.pattern + r')[^)]*\)')  # provisional name
 REPO_REF = re.compile(
     r'(?<![A-Za-z0-9_./-])([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)#([0-9]+)')
 BARE_REF = re.compile(r'(?<![A-Za-z0-9_./-])#([0-9]+)')
@@ -773,11 +773,20 @@ def selftest():
     dashes = '-' * 60000
     check('a 60000-dash wait line is not a wait', wait_texts(dashes, []), [])
     check('a 60000-dash wait body has no references', refs_in(dashes, 'example/repo', 1), [])
-    link_body = 'Blocked-by: [#684](https://github.com/partsfoundry/crate-workflows/issues/684)'
-    check('a Markdown link yields only its URL reference',
-          [ref for text in wait_texts(link_body, [])
-           for ref in refs_in(text, 'nifeos/agent_workflow', 1)],
-          ['partsfoundry/crate-workflows#684'])
+    for label, url in (
+            ('a Markdown link yields only its URL reference',
+             'https://github.com/partsfoundry/crate-workflows/issues/684'),
+            ('a Markdown link with an anchor yields only its URL reference',
+             'https://github.com/partsfoundry/crate-workflows/issues/684#issuecomment-1'),
+            ('a Markdown link with a trailing slash yields only its URL reference',
+             'https://github.com/partsfoundry/crate-workflows/issues/684/'),
+            ('a Markdown link with a title yields only its URL reference',
+             'https://github.com/partsfoundry/crate-workflows/issues/684 "issue"')):
+        link_body = f'Blocked-by: [#684]({url})'
+        check(label,
+              [ref for text in wait_texts(link_body, [])
+               for ref in refs_in(text, 'nifeos/agent_workflow', 1)],
+              ['partsfoundry/crate-workflows#684'])
 
     # the fixtures: a fixed --now, so an hour is a number here rather than the clock.
     fixtures = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'fixtures',
