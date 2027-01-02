@@ -212,7 +212,10 @@ def selftest():
                 return value
 
             def fetch_repository(owner, name):
-                return f'{owner}/{name}'
+                repo = f'{owner}/{name}'
+                if repo in settings_map:
+                    return repo
+                raise repository_settings.Missing(f'{repo} has no repository')
 
             def own_factory():
                 return own_crates.OwnCrates(
@@ -260,6 +263,9 @@ def selftest():
         for deps in ('log = "0.4"', f'byte_glob = {{ {git} }}', 'member = { path = "../member" }'):
             got = run(deps, broken)
             check(f'{deps} is not looked up', got[0] == 0 and got[1] == [], got)
+        got = run('log = "0.4"', broken)
+        check('a third-party package with no repository of that name exits 0',
+              got[0] == 0 and got[1] == [], got)
         for name, repository in (('rsext4', 'https://github.com/Starry-OS/rsext4'),
                                  ('ghost', None)):
             got = run(f'{name} = "0.1"', ['someone'],

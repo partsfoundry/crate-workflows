@@ -72,13 +72,17 @@ def crates_io_with_retry(fetch, attempts=3, wait_seconds=2, sleep=time.sleep):
 
 
 def _gh_full_name(owner, name):
-    """The repository's `full_name` from the GitHub API, refusing a failed or empty answer."""
+    """The repository's `full_name` from the GitHub API; an HTTP 404 raises
+    `repository_settings.Missing`, and any other failure or empty answer raises RuntimeError."""
     result = subprocess.run(
         ['gh', 'api', f'repos/{owner}/{name}', '--jq', '.full_name'],
         capture_output=True, text=True)
     if result.returncode != 0:
-        detail = (result.stderr or result.stdout or 'no output').strip().splitlines()
+        stderr = (result.stderr or '').strip()
+        detail = (stderr or result.stdout or 'no output').strip().splitlines()
         why = detail[0] if detail else f'exit {result.returncode}'
+        if 'HTTP 404' in stderr or 'Not Found' in stderr:
+            raise repository_settings.Missing(why)
         raise RuntimeError(why)
     full_name = result.stdout.strip()
     if not full_name:
@@ -125,10 +129,12 @@ class OwnCrates:
             return self._full_names[key]
         try:
             full_name = self.fetch_repository(owner, name)
+        except repository_settings.Missing as e:
+            result = ('missing', str(e))
         except Exception as e:  # noqa: BLE001 (any failed read holds the dependency)
-            result = (False, str(e))
+            result = ('failed', str(e))
         else:
-            result = (True, full_name)
+            result = ('ok', full_name)
         self._full_names[key] = result
         return result
 
@@ -140,8 +146,8 @@ class OwnCrates:
         if not self._owned(owner, name):
             result = (False, NOT_OURS)
         else:
-            read, full_name = self._full_name(owner, name)
-            if not read:
+            state, full_name = self._full_name(owner, name)
+            if state != 'ok':
                 result = (False, f'{_UNREADABLE_REPOSITORY}{full_name}')
             else:
                 full_owner, sep, full_repo = str(full_name).partition('/')
@@ -194,7 +200,8 @@ class OwnCrates:
 
     def named_repository(self, package):
         """True when one of our organizations has a repository named `package` with a crate
-        profile. A failed repository or settings read raises RuntimeError."""
+        profile. A missing repository moves on; any other failed repository or settings read
+        raises RuntimeError."""
         if package in self._named_repositories:
             return self._named_repositories[package]
         candidates = []
@@ -203,8 +210,10 @@ class OwnCrates:
                 candidates.append(org)
         for org in candidates:
             repo = f'{org}/{package}'
-            read, full_name = self._full_name(org, package)
-            if not read:
+            state, full_name = self._full_name(org, package)
+            if state == 'missing':
+                continue
+            if state != 'ok':
                 raise RuntimeError(f'{repo}: {_UNREADABLE_REPOSITORY}{full_name}')
             if str(full_name).lower() != repo.lower():
                 continue
@@ -321,6 +330,7 @@ def selftest():
         settings = {} if settings is None else settings
         crates = {} if crates is None else crates
         crate_owners = {} if crate_owners is None else crate_owners
+        repositories_given = repositories is not None
         repositories = {} if repositories is None else repositories
         calls = {'settings': [], 'crate': [], 'owners': [], 'repository': []}
 
@@ -349,7 +359,11 @@ def selftest():
 
         def fetch_repository(owner, name):
             calls['repository'].append((owner, name))
-            value = repositories.get((owner, name), f'{owner}/{name}')
+            value = repositories.get((owner, name), missing)
+            if value is missing:
+                if repositories_given:
+                    raise repository_settings.Missing(f'{owner}/{name} has no repository')
+                return f'{owner}/{name}'
             if isinstance(value, Exception):
                 raise value
             return value
@@ -545,6 +559,32 @@ def selftest():
     expect('and the settings file is read from the full name',
            'other/byte_glob' in calls['settings'], True)
 
+    # The default repository read treats a 404 as no such repository.
+    saved_run = subprocess.run
+
+    def answer(returncode, stdout='', stderr=''):
+        return subprocess.CompletedProcess(['gh'], returncode, stdout, stderr)
+
+    try:
+        for label, result, error in (
+                ('HTTP 404', answer(1, '', 'gh: Not Found (HTTP 404)'),
+                 repository_settings.Missing),
+                ('Not Found', answer(1, '', 'gh: Not Found'), repository_settings.Missing),
+                ('another failure', answer(1, '', 'gh: HTTP 500'), RuntimeError),
+                ('an empty answer', answer(0, '', ''), RuntimeError)):
+            subprocess.run = lambda command, **kw: result
+            try:
+                _gh_full_name('example', 'thing')
+                got = 'returned'
+            except Exception as e:  # noqa: BLE001 (the selftest classifies the error)
+                got = type(e)
+            expect(f'the default repository read on {label}', got, error)
+        subprocess.run = lambda command, **kw: answer(0, 'example/thing\n', '')
+        expect('the default repository read returns full_name',
+               _gh_full_name('example', 'thing'), 'example/thing')
+    finally:
+        subprocess.run = saved_run
+
     # Retry.
     attempts = []
     waits = []
@@ -609,6 +649,9 @@ def selftest():
            own.named_repository('ghost'), False)
     expect('and it tries the judging organization once',
            sorted(calls['settings']), ['example/ghost', 'other/ghost'])
+    own, _ = build(settings={}, repositories={})
+    expect('named_repository is false when no candidate repository exists',
+           own.named_repository('ghost'), False)
     own, _ = build(settings={'example/byte_glob': repository_settings.Unreadable('API failed')})
     try:
         own.named_repository('byte_glob')
