@@ -172,7 +172,76 @@ and asks for `--members OWNER/NAME=PACKAGE[,PACKAGE...]`.
 
 Every new name in this section is provisional until calef's naming pass. That covers
 `script/settings-list`, `helpers/settings_list.py`, the `--from`, `--members` and `--output`
-options, the JSON keys and the marker. The apply command and the release-notes section come in
-partsfoundry/crate-workflows#652 and partsfoundry/crate-workflows#653. The limits are in
+options, the JSON keys and the marker. The apply command is the next section; only the
+release-notes section comes in partsfoundry/crate-workflows#653. The limits are in
 [known-limitations.md](known-limitations.md).
+
+## Applying an approved list of settings
+
+`script/apply-approved-settings` (provisional name) applies the JSON that
+`script/settings-list --output` wrote. A person with administration rights runs it. No agent gets
+that right through partsfoundry/crate-workflows#630.
+
+```sh
+script/apply-approved-settings <list.json> [--ruleset-backup DIR]
+script/apply-approved-settings --selftest
+```
+
+It prints `Approved list sha256 <digest>` of the file bytes before applying anything. It takes the
+template from `template.repository` of this checkout's `settings/repository-settings.json` through
+`helpers/organization.py`. It exits 2 for bad usage, a missing or unreadable list, a malformed
+list, a list whose `template` differs, a `tag` that does not match `^v[1-9][0-9]*$`, or a `sha`
+that is not 40 hexadecimal digits.
+
+For each approved repository it re-runs the list comparison at the release the repository pins.
+It refuses, applying nothing to that repository, when the pinned release, the members or the
+sorted differences are no longer those of the approved list. It also refuses when the repository
+is now clean or apart. It computes members as `script/settings-list` does. Only a root manifest
+with a glob member uses the approved `members` in place of the manifest names.
+
+It copies the repository's rulesets before any write to
+`<backup-dir>/<owner>__<name>.json`. The file holds `{"repo": ..., "list": ..., "details": [...]}`.
+`list` is the rulesets listing and `details` is each ruleset's detail in the same order. The
+default directory is `ruleset-backups/<UTC %Y%m%dT%H%M%SZ>` under the current directory. The
+`--ruleset-backup DIR` option names another. An existing backup file is refused, not overwritten,
+so an earlier copy stays as it was. The command prints
+`apply-approved-settings: ruleset backups in <dir>` after the digest line.
+
+It runs the pinned release's `script/apply-settings`, then its `script/check-settings` again. The
+output of both pinned release scripts appears before each report line. It dispatches the caller's
+weekly workflow with `gh workflow run <file> --repo <repo>` for each workflow file that pins the
+release. A nonzero apply or a remaining difference dispatches nothing. When a repository has
+several weekly workflow files, a failed dispatch names the files already dispatched. It reports
+each repository and exits 1 when any was refused or failed. It exits 0 when all were applied, and
+2 on bad usage or a malformed list.
+
+After a failed dispatch, the same list refuses the repository as now clean. The person runs
+`gh workflow run <file> --repo <repo>` by hand for the workflow that failed. After a failed apply
+or recheck, the differences no longer match the list. The person makes a new list and has it
+approved before applying again.
+
+For example, with an invented repository `example/example_crate`:
+
+```sh
+script/apply-approved-settings approved.json
+```
+
+```
+Approved list sha256 0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f0f
+apply-approved-settings: ruleset backups in /work/ruleset-backups/20261230T113000Z
+apply-approved-settings: example/example_crate: applied; check-settings clean; dispatched weekly.yml
+```
+
+The output of both pinned release scripts appears before each report line. With
+`--ruleset-backup /srv/backups/settings`, the command writes
+`/srv/backups/settings/example__example_crate.json`. It prints the same digest line, then
+`apply-approved-settings: ruleset backups in /srv/backups/settings`.
+
+```sh
+script/apply-approved-settings approved.json --ruleset-backup /srv/backups/settings
+```
+
+Every new name in this section is provisional until calef's naming pass. That covers
+`script/apply-approved-settings`, `helpers/settings_approved.py`, the `--ruleset-backup` option,
+`GitHub.dispatch`, the backup file's keys `repo`, `list` and `details`, and the report lines.
 

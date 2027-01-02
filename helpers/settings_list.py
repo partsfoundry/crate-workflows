@@ -72,6 +72,13 @@ class GitHub:
     def default_branch(self, repo):
         return self.json(f'repos/{repo}')['default_branch']
 
+    def dispatch(self, repo, workflow):
+        result = self.run(['gh', 'workflow', 'run', workflow, '--repo', repo],
+                          capture_output=True, text=True)
+        if result.returncode != 0:
+            why = (result.stderr or '').strip() or f'exit {result.returncode}'
+            raise ApiError(why)
+
     def workflow_files(self, repo, branch):
         try:
             listing = self.json(f'repos/{repo}/contents/.github/workflows?ref={branch}')
@@ -1442,6 +1449,29 @@ def selftest():
               any('o/b' in line for line in progress),
               'each named repository gets a line on standard error',
               f'code {code}, stderr {stderr.getvalue()!r}')
+
+        # Case 19: dispatch runs gh workflow run and raises ApiError on a nonzero exit.
+        seen = []
+
+        def dispatch_ok(command, **kwargs):
+            seen.append(command)
+            return type('R', (), {'returncode': 0, 'stderr': '', 'stdout': ''})()
+
+        check(GitHub(run=dispatch_ok).dispatch('o/r', 'weekly.yml') is None and
+              seen == [['gh', 'workflow', 'run', 'weekly.yml', '--repo', 'o/r']],
+              'GitHub.dispatch runs gh workflow run with the file and repository',
+              repr(seen))
+
+        def dispatch_fail(command, **kwargs):
+            return type('R', (), {'returncode': 1, 'stderr': 'HTTP 422\n', 'stdout': ''})()
+
+        try:
+            GitHub(run=dispatch_fail).dispatch('o/r', 'weekly.yml')
+            check(False, 'GitHub.dispatch raises ApiError on a nonzero exit',
+                  'no ApiError was raised')
+        except ApiError as e:
+            check('HTTP 422' in str(e),
+                  'GitHub.dispatch raises ApiError on a nonzero exit', str(e))
 
     print('settings_list selftest: %s' % ('ok' if ok else 'FAILED'))
     return 0 if ok else 1

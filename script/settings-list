@@ -31,8 +31,9 @@ that must not be applied yet).
 
 Every new name here is provisional until calef's naming pass: `script/settings-list`,
 `helpers/settings_list.py`, the `--from`, `--members` and `--output` options, the JSON keys and
-the marker `<!-- settings-list: <template> -->`. The apply command and the release-notes section
-are later parts, partsfoundry/crate-workflows#652 and partsfoundry/crate-workflows#653.
+the marker `<!-- settings-list: <template> -->`. The apply command is
+script/apply-approved-settings; the release-notes section is a later part,
+partsfoundry/crate-workflows#653.
 """
 
 import subprocess

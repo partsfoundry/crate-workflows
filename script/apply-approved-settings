@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Apply an approved list of settings differences.
+
+    script/apply-approved-settings <list.json> [--ruleset-backup DIR]
+    script/apply-approved-settings --selftest
+
+A person with administration rights runs this command from a Linux checkout of this repository,
+with `gh` authenticated. No agent gets that right through partsfoundry/crate-workflows#630. The
+command reads the JSON that `script/settings-list --output` wrote and prints
+`Approved list sha256 <digest>` of the file bytes before applying anything. It then prints
+`apply-approved-settings: ruleset backups in <dir>`.
+
+The template is `template.repository` from this checkout's `settings/repository-settings.json`
+through `helpers/organization.py`. The command exits 2 for bad usage, a missing or unreadable
+list, a malformed list, a list whose `template` differs, a `tag` that does not match
+`^v[1-9][0-9]*$`, or a `sha` that is not 40 hexadecimal digits.
+
+For each approved repository it re-runs the list comparison at the release the repository pins.
+It refuses, applying nothing to that repository, when the pinned release, the members or the
+sorted differences are no longer those of the approved list. It also refuses when the repository
+is now clean or apart. It computes members as `script/settings-list` does; only a root manifest
+with a glob member uses the approved `members` in place of the manifest names.
+
+It copies the repository's rulesets before any write to `<backup-dir>/<owner>__<name>.json`,
+holding `{"repo": ..., "list": ..., "details": [...]}`. `list` is the rulesets listing and
+`details` is each ruleset's detail in the same order. The default directory is
+`ruleset-backups/<UTC %Y%m%dT%H%M%SZ>` under the current directory, and `--ruleset-backup DIR`
+names another. An existing backup file is refused, not overwritten, so an earlier copy stays as
+it was.
+
+It runs the pinned release's `script/apply-settings`, then its `script/check-settings` again.
+It dispatches the caller's weekly workflow with `gh workflow run <file> --repo <repo>` for each
+workflow file that pins the release. A nonzero apply or a remaining difference dispatches
+nothing. It reports each repository and exits 1 when any was refused or failed, 0 when all were
+applied, and 2 on bad usage or a malformed list.
+
+Every new name here is provisional until calef's naming pass: `script/apply-approved-settings`,
+`helpers/settings_approved.py`, the `--ruleset-backup` option, `GitHub.dispatch`, the backup
+file's keys `repo`, `list` and `details`, and the report lines.
+"""
+
+import subprocess
+import sys
+from pathlib import Path
+
+# The tooling expects a Linux host, and this script runs the helpers. helpers/requires_linux.sh
+# refuses any other and names the container to run instead (the Dockerfile at the repository root).
+guard = subprocess.run(['sh', str(Path(__file__).resolve().parent.parent / 'helpers' /
+                                  'requires_linux.sh')])
+if guard.returncode != 0:
+    raise SystemExit(guard.returncode)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'helpers'))
+import settings_approved  # noqa: E402
+
+if __name__ == '__main__':
+    sys.exit(settings_approved.main(sys.argv))
