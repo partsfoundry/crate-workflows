@@ -143,6 +143,12 @@ release it pins and puts apart what must not be applied yet. It changes nothing 
 command, its output and the approved-list JSON are in
 [docs/applying-and-checking-settings.md](docs/applying-and-checking-settings.md).
 
+`script/apply-approved-settings` (provisional name) applies an approved list of settings. A person
+with administration rights runs it. It refuses a repository whose approved list changed, copies the
+rulesets before writing, rechecks and dispatches the weekly workflow. The command, its backup path
+and its limits are in
+[docs/applying-and-checking-settings.md](docs/applying-and-checking-settings.md#applying-an-approved-list-of-settings).
+
 ## An opt-in ratchet for a large debt
 
 A crate under the fixed limits never needs this, and `check.yml` does not call it. A caller whose debt is too large to pay at once may hold it with `helpers/ratchet.py`.

@@ -72,8 +72,15 @@
   missing or disabled ruleset are read from the release's settings file with this checkout's
   helpers. Only the newest 100 completed runs on the default branch are searched. Workspace members
   that are a glob need `--members`. A repository put apart needs a person or a later list. The
-  consumer's tools own the one issue. The apply command and the release-notes section are later
-  parts.
+  consumer's tools own the one issue.
+- `script/apply-approved-settings` (provisional name) needs `gh` and a person with administration
+  rights. It applies repositories in list order and keeps going after a refusal or failure, then
+  exits 1. The backup holds only the rulesets, not labels, environments, actions, metadata, team or
+  App settings. A rerun into the same backup directory refuses an existing backup file rather than
+  overwrite it. It does not revert settings already applied when a later step fails. A repository
+  whose settings change between the comparison and the apply is caught by the recheck. That
+  recheck dispatches nothing but cannot undo the apply. The release-notes section is a later part
+  (partsfoundry/crate-workflows#653).
 - Publishing for real needs the trusted publisher configured on crates.io for the crate and
   repository pair, which needs calef's crates.io account. Until then only `dry-run` rehearsals
   run.
