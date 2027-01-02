@@ -1,6 +1,6 @@
 {
   "why": "The newest green full run tested another tree: this run tests every mutant.",
-  "repository": "partsfoundry/example_thing",
+  "repository": "example/example_thing",
   "event": "schedule",
   "now": "2026-11-15T08:12:00Z",
   "fingerprint": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",

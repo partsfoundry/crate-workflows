@@ -281,14 +281,14 @@ cat >"$work/bin/gh" <<'GH'
 #!/bin/sh
 [ "$1" = api ] || { echo "stand-in gh: unexpected $*" >&2; exit 1; }
 case "$2" in
-repos/partsfoundry/example/actions/workflows/mutation.yml/runs\?*)
+repos/example/repository/actions/workflows/mutation.yml/runs\?*)
 	if [ -n "${FAKE_GREEN_SHA:-}" ]; then
 		printf '{"workflow_runs":[{"id":4242,"status":"completed","conclusion":"success","head_sha":"%s","head_branch":"main","event":"workflow_dispatch"}]}\n' "$FAKE_GREEN_SHA"
 	else
 		echo '{"workflow_runs":[]}'
 	fi
 	;;
-repos/partsfoundry/example/actions/runs/4242/jobs\?*)
+repos/example/repository/actions/runs/4242/jobs\?*)
 	printf '{"jobs":[{"name":"mutation record [sample/Cargo.toml]: %s"}]}\n' "$FAKE_RECORD"
 	;;
 *)
@@ -321,7 +321,7 @@ cap_case() {
 	esac
 	rc=0
 	PATH="$work/bin:$PATH" FAKE_GREEN_SHA="$green" FAKE_RECORD="$4" \
-		MUTATION_DIFF_REPOSITORY=partsfoundry/example MUTATION_DIFF_HEAD_SHA="$head" \
+		MUTATION_DIFF_REPOSITORY=example/repository MUTATION_DIFF_HEAD_SHA="$head" \
 		MUTATION_DIFF_HEAD_REF=lane/example \
 		sh "$root/helpers/mutation-diff.sh" sample/Cargo.toml HEAD^ .github/mutants-exempts 0.02 >"$work/out" 2>&1 || rc=$?
 	git reset -q --hard HEAD^
@@ -334,7 +334,7 @@ cap_case() {
 		echo "mutation-diff selftest: $1 exited $rc, want $2" >&2
 		exit 1
 	fi
-	if [ "$rc" -ne 0 ] && ! grep -qF 'gh workflow run mutation.yml -R partsfoundry/example --ref lane/example' "$work/out"; then
+	if [ "$rc" -ne 0 ] && ! grep -qF 'gh workflow run mutation.yml -R example/repository --ref lane/example' "$work/out"; then
 		echo "mutation-diff selftest: $1 failed without naming the dispatch command" >&2
 		exit 1
 	fi

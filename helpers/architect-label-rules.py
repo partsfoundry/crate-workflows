@@ -73,9 +73,10 @@ dependency, and the labeler prints one notice for each new dependency held for a
 `not one of our organizations`: `architect-label-rules: own crate <package>: <reason>`. Any other
 key naming where cargo fetches code (`registry`, `path`, a foreign `git`) takes a dependency out of
 the approval. A third-party crate fires, and so does one whose name only resembles ours:
-`partsfoundry-fork/x`, `nifeos/moho_abi_fork` or `moho_abi2`. The judging owner is `--owner`, else
-the owner in `GITHUB_REPOSITORY`, else `template.organization` with a notice. A judging owner that
-differs from `template.organization` prints one notice and is still judged as itself.
+`example-fork/x`, a repository of nifeos named `moho_abi_fork` or `moho_abi2`. The judging owner is
+`--owner`, else the owner in `GITHUB_REPOSITORY`, else `template.organization` with a notice. A
+judging owner that differs from `template.organization` prints one notice and is still judged as
+itself.
 
 The first rule is the dependency rule above. The second rule (a semver break new against the last
 release) is not here: it needs `cargo-semver-checks` run against the crate twice, which
@@ -492,7 +493,7 @@ def selftest():
     ok = True
     settings = organization.read_settings()
     template = organization.template_from(settings)
-    owner = 'partsfoundry'
+    owner = 'example'
 
     def expect(label, got, want):
         nonlocal ok
@@ -601,7 +602,7 @@ trybuild = "1"
 
     # An existing git dependency moves to its pre-release tag, with a new rev and a new
     # requirement. The package was already in the graph, so nothing joins it.
-    url = 'https://github.com/partsfoundry/byte_glob'
+    url = 'https://github.com/example/byte_glob'
     expect('a moved git rev and requirement on a present package is not new', new(
         f'[dependencies]\nbyte_glob = {{ version = "0.1.0", git = "{url}", '
         'rev = "a095cd860ae8b6aa678913bdd7b2b32db24cc596" }\n',
@@ -665,7 +666,7 @@ trybuild = "1"
     # `unmarked` and `marked` are names of ours; only a marked one is approved from crates.io.
     unmarked, marked = 'page_tables', 'static_elf'
     for name in ('log', unmarked, marked):
-        ours = f'git = "https://github.com/partsfoundry/{name}", rev = "a"'
+        ours = f'git = "https://github.com/example/{name}", rev = "a"'
         entries = {'plain': '"0.4"', 'table': '{ version = "0.4" }', 'path': '{ path = "v" }',
                    'path, version': '{ path = "v", version = "0.4" }',
                    'git': '{ git = "https://example.org/g", rev = "a" }',
@@ -681,7 +682,7 @@ trybuild = "1"
                 expect(f'{name}: {before}, then {after}', bool(new_dependencies(
                     manifest_deps(f'[dependencies]\n{name} = {old}\n', 'Cargo.toml'),
                     manifest_deps(f'[dependencies]\n{name} = {text}\n', 'Cargo.toml', own=unit_own(),
-                                  judging='partsfoundry', template=template))), want)
+                                  judging='example', template=template))), want)
     # A git entry with a version on a package crates.io has from another repository, or with a
     # stranger owner, is held; a path entry outside the workspace is held, with or without a version.
     expect('a git entry with a version on a third-party package is held', manifest_deps(
@@ -711,7 +712,7 @@ trybuild = "1"
             ('a version that only the fuzz crate had', fuzz_head + both, both, 'Cargo.toml', True)):
         expect(label, bool(new_dependencies(manifest_deps(base_text, 'fuzz/Cargo.toml'),
                                             manifest_deps(head_text, path, own=unit_own(),
-                                                          judging='partsfoundry', template=template))), want)
+                                                          judging='example', template=template))), want)
     expect('a repository spelled with .git is the same source',
            new('[dependencies]\nlog = { git = "https://example.org/g", rev = "a" }\n',
                '[dependencies]\nlog = { git = "https://example.org/g.git/", rev = "b" }\n'), [])
@@ -744,9 +745,9 @@ trybuild = "1"
 
     for spec in ('"0.4"', '{ version = "0.4" }', '{ path = "a" }', '{ path = "a", version = "0.4" }',
                  '{ git = "u", rev = "a" }', '{ git = "u", rev = "a", version = "0.4" }',
-                 '{ git = "https://github.com/partsfoundry/byte_glob", tag = "v1.0.0" }',
-                 '{ git = "https://github.com/partsfoundry/byte_glob", tag = "log-v1.0.0" }',
-                 '{ git = "https://github.com/partsfoundry/byte_glob", tag = "v0.1.0-pre.4", version = "0.4" }',
+                 '{ git = "https://github.com/example/byte_glob", tag = "v1.0.0" }',
+                 '{ git = "https://github.com/example/byte_glob", tag = "log-v1.0.0" }',
+                 '{ git = "https://github.com/example/byte_glob", tag = "v0.1.0-pre.4", version = "0.4" }',
                  '{ package = "b", version = "0.4" }',
                  '{ version = "0.4", features = ["x"], default-features = false, optional = true }'):
         for table in ('dependencies', 'dev-dependencies', 'build-dependencies', 'workspace.dependencies',
@@ -763,10 +764,10 @@ trybuild = "1"
             ('{ git = "u", rev = "a", tag = "v1.0.0" }', 'the source keys are ["git", "rev", "tag"]'),
             ('{ git = "u", rev = "a", tag = "v1.0.0", version = "0.4" }',
              'the source keys are ["git", "rev", "tag", "version"]'),
-            ('{ git = "https://github.com/partsfoundry/byte_glob", tag = "main" }', 'the tag "main" is not a release tag'),
-            ('{ git = "https://github.com/partsfoundry/byte_glob", tag = "wip-v1.0.0" }',
+            ('{ git = "https://github.com/example/byte_glob", tag = "main" }', 'the tag "main" is not a release tag'),
+            ('{ git = "https://github.com/example/byte_glob", tag = "wip-v1.0.0" }',
              'the tag "wip-v1.0.0" is not a release tag'),
-            ('{ git = "https://github.com/example/log", tag = "v1.0.0" }',
+            ('{ git = "https://github.com/other/log", tag = "v1.0.0" }',
              'a tag on a repository outside our organizations'),
             ('{ git = "u", branch = "a" }', 'the source keys are ["branch", "git"]'),
             ('{ git = "u", rev = "a", path = "a" }', 'the source keys are ["git", "path", "rev"]'),
@@ -793,14 +794,14 @@ trybuild = "1"
            [])
     expect('a tag pin outside own organizations and the judging owner is a shape finding',
            unread_shapes(tomllib.loads(
-               '[dependencies]\nbyte_glob = { git = "https://github.com/partsfoundry/byte_glob", '
+               '[dependencies]\nbyte_glob = { git = "https://github.com/other/byte_glob", '
                'tag = "v0.1.0" }\n'), 'Cargo.toml', ('example',), 'example', template),
            ['shape: Cargo.toml: [dependencies], entry "byte_glob": a tag on a repository outside '
             'our organizations'])
     expect('a tag pin on a judging-organization repository is read through organization.owns',
            unread_shapes(tomllib.loads(
-               '[dependencies]\nbyte_glob = { git = "https://github.com/partsfoundry/byte_glob", '
-               'tag = "v0.1.0" }\n'), 'Cargo.toml', (), 'partsfoundry', template), [])
+               '[dependencies]\nbyte_glob = { git = "https://github.com/example/byte_glob", '
+               'tag = "v0.1.0" }\n'), 'Cargo.toml', (), 'example', template), [])
     for key in ('patch', 'replace', 'dev_dependencies', 'build_dependencies', 'project', 'badges', 'x'):
         expect(f'[{key}] is not read', unread(f'[{key}]\n'),
                [f'shape: Cargo.toml: the manifest: the key "{key}"'])
@@ -843,13 +844,13 @@ trybuild = "1"
 
     # The organizations' own crates (partsfoundry/subtree_scope#12 was held for moho_abi).
     own = unit_own()
-    git_own = 'https://github.com/partsfoundry/byte_glob'
+    git_own = 'https://github.com/example/byte_glob'
     for label, text in (
-            ('a git dependency on a partsfoundry repository', f'byte_glob = {{ git = "{git_own}", rev = "a" }}'),
+            ('a git dependency on an example repository', f'byte_glob = {{ git = "{git_own}", rev = "a" }}'),
             ('the same with a .git suffix and a tag', f'byte_glob = {{ git = "{git_own}.git", tag = "v1" }}'),
-            ('a tag pin on a partsfoundry repository',
+            ('a tag pin on an example repository',
              f'byte_glob = {{ git = "{git_own}", tag = "v0.1.0" }}'),
-            ('a tag pin with a version on a partsfoundry repository',
+            ('a tag pin with a version on an example repository',
              f'byte_glob = {{ git = "{git_own}", tag = "v0.1.0", version = "0.1" }}'),
             ('a git dependency under another key', f'b = {{ git = "{git_own}", branch = "main" }}'),
             ('a git dependency on nifeos/moho_abi',
@@ -887,15 +888,15 @@ trybuild = "1"
             ('a crates.io crate that only resembles an own name holds', 'moho_abi2 = "0.1"', {('moho_abi2', '0.1')}),
             ('a crate named like an own one with a hyphen holds', 'moho-abi = "0.1"', {('moho-abi', '0.1')}),
             ('a look-alike organization holds',
-             'byte_glob = { git = "https://github.com/partsfoundry-fork/byte_glob", version = "0.1" }', held),
+             'byte_glob = { git = "https://github.com/example-fork/byte_glob", version = "0.1" }', held),
             ('a look-alike organization prefix holds',
-             'byte_glob = { git = "https://github.com/partsfoundryx/byte_glob", version = "0.1" }', held),
+             'byte_glob = { git = "https://github.com/examplex/byte_glob", version = "0.1" }', held),
             ('another nifeos repository holds',
              'byte_glob = { git = "https://github.com/nifeos/nife", version = "0.1" }', held),
             ('a look-alike moho_abi repository holds',
-             'byte_glob = { git = "https://github.com/nifeos/moho_abi_fork", version = "0.1" }', held),
+             'byte_glob = { git = "https://github.com/nifeos/' 'moho_abi_fork", version = "0.1" }', held),
             ('a host that only ends like github holds',
-             'byte_glob = { git = "https://evil.example/https://github.com/partsfoundry/byte_glob", version = "0.1" }', held),
+             'byte_glob = { git = "https://evil.example/https://github.com/example/byte_glob", version = "0.1" }', held),
             ('an own name from another registry holds',
              'byte_glob = { version = "0.1", registry = "other" }', held),
             ('an own name by path holds', 'byte_glob = { version = "0.1", path = "../vendor/byte_glob" }', held),
@@ -918,7 +919,7 @@ trybuild = "1"
                          'version = "0.1" }\n', 'Cargo.toml', own=adopter, judging='example',
                          template=template), set())
     expect('the adopter treats the template organization as third-party',
-           manifest_deps('[dependencies]\nbyte_glob = { git = "https://github.com/partsfoundry/byte_glob", '
+           manifest_deps('[dependencies]\nbyte_glob = { git = "https://github.com/partsfoundry/crate-workflows-test", '
                          'version = "0.1" }\n', 'Cargo.toml', own=adopter, judging='example',
                          template=template), {('byte_glob', '0.1')})
     # A workspace member's path entry with a version asks crates.io; a failed lookup holds it.
@@ -1126,7 +1127,7 @@ urllib.request.urlopen = urlopen
         expect('--owner example approves its own repository', (r.returncode, r.stdout), (1, ''))
         expect('--owner example prints the mismatch notice once', r.stderr.count(notice), 1)
         r = cli(example_head, '--owner', 'example',
-                env_extra={'GITHUB_REPOSITORY': 'partsfoundry/other',
+                env_extra={'GITHUB_REPOSITORY': 'partsfoundry/crate-workflows-test',
                            'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'example'})
         expect('--owner wins over GITHUB_REPOSITORY', (r.returncode, r.stderr.count(notice)),
                (1, 1))
@@ -1137,13 +1138,13 @@ urllib.request.urlopen = urlopen
         expect('GITHUB_REPOSITORY example prints the mismatch notice once',
                r.stderr.count(notice), 1)
         parts_head = (base_manifest +
-                      'byte_glob = { git = "https://github.com/partsfoundry/byte_glob", rev = "a", version = "0.1" }\n')
+                      'byte_glob = { git = "https://github.com/partsfoundry/crate-workflows-test", rev = "a", version = "0.1" }\n')
         r = cli(parts_head, '--owner', 'example',
                 env_extra={'CRATE_WORKFLOWS_OWN_ORGANIZATIONS': 'example'})
         expect('--owner example fires on a template-organization repository',
                (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
         expect('the firing case still prints the mismatch notice once', r.stderr.count(notice), 1)
-        r = cli(example_head, env_extra={'GITHUB_REPOSITORY': 'partsfoundry/other'})
+        r = cli(example_head, env_extra={'GITHUB_REPOSITORY': 'partsfoundry/crate-workflows-test'})
         expect('GITHUB_REPOSITORY partsfoundry fires on an example repository',
                (r.returncode, 'dependency: Cargo.toml: byte_glob 0.1' in r.stdout), (0, True))
         expect('a matching owner prints no mismatch notice', r.stderr, '')
@@ -1217,7 +1218,7 @@ urllib.request.urlopen = urlopen
             json.dump(crash_settings, f)
         r = cli(base_manifest, '--owner', 'nifeos', '--settings', crash_settings_path)
         expect('a crash while resolving the variable exits 3', (r.returncode, r.stdout), (3, ''))
-        own_git = 'https://github.com/partsfoundry/byte_glob'
+        own_git = 'https://github.com/partsfoundry/crate-workflows-test'
         cli(base_manifest +
             f'byte_glob = {{ git = "{own_git}", rev = "a", version = "0.1" }}\n',
             '--owner', 'partsfoundry')
@@ -1227,7 +1228,7 @@ urllib.request.urlopen = urlopen
                     f'byte_glob = {{ git = "{own_git}", tag = "v0.1.0", version = "0.1" }}\n')
         with open(os.path.join(d, 'Cargo.lock'), 'w') as f:
             f.write('[package]\nname = "byte_glob"\nversion = "0.1.0"\n'
-                    'source = "git+https://github.com/partsfoundry/byte_glob?tag=v0.1.0#'
+                    'source = "git+https://github.com/partsfoundry/crate-workflows-test?tag=v0.1.0#'
                     '0123456789abcdef0123456789abcdef01234567"\n')
         git('add', 'Cargo.toml', 'Cargo.lock')
         git('commit', '-q', '-m', 'release-tag pin')
@@ -1315,7 +1316,7 @@ urllib.request.urlopen = urlopen
                 f.write(text)
         git('add', 'm', 'src')
         git('commit', '-qm', 'a member')
-        ours = 'git = "https://github.com/partsfoundry/static_elf", rev = "a"'
+        ours = 'git = "https://github.com/partsfoundry/crate-workflows-test", rev = "a"'
         for near in ('path = "m"', ours):
             tail = '\n[workspace]\nmembers = ["m"]\n'
             for version, want in (('', (1, '')), (', version = "0.4"', (1, ''))):

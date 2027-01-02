@@ -1,6 +1,6 @@
 {
   "why": "07:59 is outside the window too.",
-  "repository": "partsfoundry/example_thing",
+  "repository": "example/example_thing",
   "event": "schedule",
   "now": "2026-11-15T07:59:00Z",
   "fingerprint": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",

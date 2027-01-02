@@ -143,7 +143,7 @@ def selftest():
     os.environ['CARGO_NET_OFFLINE'] = 'true'
     team = 'github:partsfoundry:crate-maintainers'
     ours = ['calef', team]
-    git = 'git = "https://github.com/partsfoundry/byte_glob", rev = "' + '0' * 40 + '"'
+    git = 'git = "https://github.com/example/byte_glob", rev = "' + '0' * 40 + '"'
     template = organization.template_from(organization.read_settings())
 
     def check(case, cond, got):

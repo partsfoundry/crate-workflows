@@ -808,7 +808,7 @@ def selftest():
         if not condition:
             fail(case, message or 'condition failed')
 
-    REPO = 'partsfoundry/example'
+    REPO = 'example/repository'
     PR = 42
     HEAD = 'a' * 40
     OLD = 'b' * 40

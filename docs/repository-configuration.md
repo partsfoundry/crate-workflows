@@ -26,6 +26,12 @@ variables and changes nothing in this repository. The legacy values in
 the removal step. `helpers/organization.py` (provisional name) reads the template identity and the
 trusted release Apps at run time.
 
+`script/lint` refuses the five retired tables (`kinds`, `descriptions`, `extra_topics`,
+`own_sites` and `overrides`) in `settings/repository-settings.json`, and it refuses any tracked
+file outside the changelog and `docs/stranger-test-runs/` that names an `nifeos/<name>` or
+`partsfoundry/<name>` repository that `helpers/consumer_names.toml` does not allow with a reason.
+Test data and examples use invented organizations.
+
 A crate repository keeps three architect rules. The first is a dependency new to the crate's graph.
 A dependency is approved as one of our own crates at run time only when its repository belongs to
 one of our organizations and its `.github/repository-settings.toml` gives a crate profile. For a

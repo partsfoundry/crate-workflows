@@ -191,7 +191,7 @@ def main(argv):
     return 0
 
 
-URL = 'https://github.com/partsfoundry/no_such_repository'
+URL = 'https://github.com/example/no_such_repository'
 REV = '0123456789abcdef0123456789abcdef01234567'
 GIT = f'git = "{URL}", rev = "{REV}"'
 
