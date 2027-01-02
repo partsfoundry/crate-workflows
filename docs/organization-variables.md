@@ -38,6 +38,10 @@ The legacy fallback is allowed only for an organization that `settings/repositor
 names. At present those organizations are `partsfoundry` and `nifeos`. Any other organization has
 no legacy fallback, and a missing variable there is an error.
 
+`helpers/own_crates.py` reads `own_organizations` and `crates_io_owners` for the labeler and the
+release gate. The labeler receives both variables in `label.yml`, and the release gate receives
+both in `release.yml`. A missing or failed answer holds the dependency at label time.
+
 A missing, empty or malformed variable fails loudly. The message names the variable, the
 organization and this page. The message forms are:
 
