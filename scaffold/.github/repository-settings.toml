@@ -1,0 +1,4 @@
+# This repository's own settings: the profile, description, topics and site that the template's
+# scripts apply. Edit them for this repository before the first push; a first release moves the
+# profile to "published-crate" in the same change that creates the crates-io environment.
+profile = "unpublished-crate"

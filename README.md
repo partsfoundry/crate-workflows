@@ -307,11 +307,12 @@ first commit by [the empty-repository bootstrap order](docs/adopting-this-templa
 
 ```sh
 gh repo create partsfoundry/example_thing --public --clone
-# create example_thing/.github/repository-settings.toml with its profile, description, topics and site
-script/apply-settings partsfoundry/example_thing --cargo-toml /path/to/Cargo.toml \
-  --repository-settings example_thing/.github/repository-settings.toml   # before the first push
 cd example_thing
 cp -R ../crate-workflows/scaffold/. .
+# edit .github/repository-settings.toml for its profile, description, topics and site
+../crate-workflows/script/apply-settings partsfoundry/example_thing \
+  --cargo-toml /path/to/Cargo.toml \
+  --repository-settings .github/repository-settings.toml   # before the first push
 python3 ../crate-workflows/helpers/scaffold_fill.py --name example_thing --pins <release SHA> --tag <release tag> .
 # put the crate under src/, its proofs under src/ with #[kani::proof],
 # its falsification patches under falsifications/
