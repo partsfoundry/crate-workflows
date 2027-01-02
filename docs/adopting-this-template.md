@@ -123,13 +123,13 @@ The scaffold carries `.github/repository-settings.toml` starting at
 `crates-io` environment, so the first green reading includes it. Nothing else moves a profile: the
 census asks crates.io and reports a disagreement as a question, and a person settles it.
 
-The labeler approves a dependency as one of our own crates at run time, from three conditions: the
+The labeler approves a dependency as one of our own crates at run time, from three conditions. The
 dependency repository belongs to one of our organizations (`CRATE_WORKFLOWS_OWN_ORGANIZATIONS` or
-`organization.owns`), its own `.github/repository-settings.toml` on its default branch gives a
-crate profile, and, for a plain crates.io requirement, crates.io has the package from that
-repository with at least one owner and every owner in the organization's
-`CRATE_WORKFLOWS_CRATES_IO_OWNERS` value ([docs/organization-variables.md](organization-variables.md)).
-A failed or missing answer holds the dependency. No list in this template names crate repositories.
+`organization.owns`), and its own `.github/repository-settings.toml` on its default branch gives a
+crate profile. For a plain crates.io requirement, crates.io has the package from that repository
+with at least one owner and every owner in the organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS`
+value ([docs/organization-variables.md](organization-variables.md)). A failed or missing answer
+holds the dependency. No list in this template names crate repositories.
 
 `script/settings-census --org OWNER` lists each named organization's repositories that are not
 archived and fails for every public unarchived repository without `.github/repository-settings.toml`.

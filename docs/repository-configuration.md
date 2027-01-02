@@ -28,9 +28,9 @@ trusted release Apps at run time.
 
 A crate repository keeps three architect rules. The first is a dependency new to the crate's graph.
 A dependency is approved as one of our own crates at run time only when its repository belongs to
-one of our organizations, its `.github/repository-settings.toml` gives a crate profile, and, for a
+one of our organizations and its `.github/repository-settings.toml` gives a crate profile. For a
 plain crates.io requirement, crates.io has the package from that repository with only owners in
-`CRATE_WORKFLOWS_CRATES_IO_OWNERS` (`helpers/own_crates.py`); a failed or missing answer holds the
+`CRATE_WORKFLOWS_CRATES_IO_OWNERS` (`helpers/own_crates.py`). A failed or missing answer holds the
 dependency.
 The second is a breaking change cargo-semver-checks reports against the previous release tag. The
 third is a change to its `.github/repository-settings.toml` that deletes the file, adds a file for
