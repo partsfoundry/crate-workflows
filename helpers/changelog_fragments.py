@@ -18,11 +18,12 @@ the grammar with the file and the fix. The order is a function of the names alon
 name carries an issue comes before a `+` fragment, numbered fragments compare as integers in
 descending order, and a tie comes in ascending file name compared as bytes.
 
-`caps` is a provisional name: it prints `<dir>/<name>: longest sentence <n> words over the <limit>
-cap` on standard error for each fragment whose longest sentence is over
-`prose_caps.DEFAULTS['longest']` (40), exits 1 when it finds one and 0 otherwise. It counts with
-`prose_caps.prose`, the count the fold's prose cap judges by, and `check / standalone` and
-`script/lint` run it.
+`caps` is a provisional name: it reads the fragments with `read`, so a fragment outside the
+fragment grammar is refused with the grammar's message too. It prints
+`<dir>/<name>: longest sentence <n> words over the <limit> cap` on standard error for each
+fragment whose longest sentence is over `prose_caps.DEFAULTS['longest']` (40), exits 1 when it
+finds one or when `read` refuses a fragment and 0 otherwise. It counts with `prose_caps.prose`,
+the count the fold's prose cap judges by, and `check / standalone` and `script/lint` run it.
 
 `fold` is pure: it returns the new changelog text, with the shipped fragments and the released
 `## Unreleased` bullets under the tag's heading, and the shipped names. `apply` is its only writer:
