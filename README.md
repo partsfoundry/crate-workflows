@@ -293,8 +293,10 @@ The adopter owns its crate code, tests, proofs, falsification patches, README, C
 copied configuration and exemption lists. It owns its pin-bump pull requests and its responses to a
 lag or settings-drift failure. Its organization owns the App, the secrets, the team, the `crates-io`
 environment reviewer, the fork approval policy, the crates.io trusted publisher, the first-publish
-token and the crates.io owner list. An adopter requests an entry in this repository's shared data
-list (`helpers/own-crates.txt`) by pull request here. The
+token and the crates.io owner list. An adopter's own crate is approved at run time from its
+repository's `.github/repository-settings.toml` and its crates.io owners, as
+[the profile rule](docs/adopting-this-template.md#the-profile) describes; the template lists no
+crate names. The
 crates.io owners are the organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` variable (legacy
 fallback: `helpers/crates-io-owners.txt` until the removal step), documented in
 [docs/organization-variables.md](docs/organization-variables.md). This repository's releases, canary, settings and description remain
