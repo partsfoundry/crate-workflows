@@ -23,9 +23,14 @@ refuses on the record. `gate` refuses unless the check and proof runs at that ex
 green, and a green `mutation.yml` run there must have tested every mutant, or found the tree
 unchanged since a green full run. Before a real publish tags, `gate` refuses a dependency
 `cargo publish` cannot package (a git source, or a path without a version), naming it and its
-manifest; a rehearsal lists them (`helpers/publishable_dependencies.py`). It refuses, or lists, a
-dependency of ours in the same way when crates.io has no such package or names an owner that the
-organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` value does not (legacy fallback:
+manifest; a rehearsal lists them (`helpers/publishable_dependencies.py`). A dependency of ours is
+one that the run-time rule's first two conditions approve. The repository's `full_name`, read from
+GitHub, has an owner in one of our organizations, and its `.github/repository-settings.toml` on
+its default branch gives a crate profile (`helpers/own_crates.py`). A path dependency with a version is judged too, and a name of
+ours that a stranger holds on crates.io is judged when one of our organizations has a repository
+named as the package with a crate profile. It refuses, or lists, a dependency of ours in the same
+way when crates.io has no such package or names an owner that the organization's
+`CRATE_WORKFLOWS_CRATES_IO_OWNERS` value does not (legacy fallback:
 `helpers/crates-io-owners.txt` until the removal step;
 [docs/organization-variables.md](organization-variables.md)) (`helpers/own_dependency_owners.py`). `tag` creates
 `v<version>`, refusing a version the manifest does not state or a tag that exists. A failed

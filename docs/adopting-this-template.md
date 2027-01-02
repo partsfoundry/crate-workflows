@@ -117,16 +117,21 @@ A repository with no `.github/repository-settings.toml` is refused, not judged a
 The refusal names the file, because silence reading as "crate" is what put a `crates-io`
 environment on a repository whose packages all say `publish = false`.
 
-The first release that publishes a crate moves its `profile` in
+The scaffold carries `.github/repository-settings.toml` starting at
+`profile = "unpublished-crate"`. The first release that publishes a crate moves its `profile` in
 `.github/repository-settings.toml` to `published-crate` in the same change that creates the
-environment, so the first green reading includes it. Nothing else moves a profile: the census asks
-crates.io and reports a disagreement as a question, and a person settles it.
+`crates-io` environment, so the first green reading includes it. Nothing else moves a profile: the
+census asks crates.io and reports a disagreement as a question, and a person settles it.
 
-A crate for a partsfoundry repository adds the package name to `helpers/own-crates.txt` in the same
-change. The change that moves the profile to `published-crate` adds `published` after the name, so
-that a requirement on the new release is not held. Its author first reads the package's owners on
-crates.io (`https://crates.io/api/v1/crates/<package>/owners`) and marks it only when they are those
-in the organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` variable ([docs/organization-variables.md](organization-variables.md); legacy fallback: `helpers/crates-io-owners.txt` until the removal step). The list is kept by hand until #667.
+The labeler approves a dependency as one of our own crates at run time, from three conditions. The
+dependency repository's `full_name`, read from GitHub, has an owner in
+`CRATE_WORKFLOWS_OWN_ORGANIZATIONS` or counted by `organization.owns`, and its own
+`.github/repository-settings.toml` on its default branch gives a crate profile. For a plain
+crates.io requirement, crates.io has the package from that repository with at least one owner and
+every owner in the organization's `CRATE_WORKFLOWS_CRATES_IO_OWNERS` value
+([docs/organization-variables.md](organization-variables.md)). A failed or missing answer holds the
+dependency, and a repository moved to an outside owner is refused. No list in this template names
+crate repositories.
 
 `script/settings-census --org OWNER` lists each named organization's repositories that are not
 archived and fails for every public unarchived repository without `.github/repository-settings.toml`.
@@ -158,8 +163,8 @@ script/apply-settings example/example_thing --cargo-toml <path to Cargo.toml> \
 script/check-settings example/example_thing
 ```
 
-Create `.github/repository-settings.toml` before that run. It carries the profile, description,
-topics and site; a library before its first release starts with:
+A copied scaffold already carries `.github/repository-settings.toml`. Before that run, edit its
+`profile`, `description`, `topics` and `site`; a library before its first release starts with:
 
 ```toml
 profile = "unpublished-crate"
