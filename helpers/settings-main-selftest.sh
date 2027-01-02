@@ -113,6 +113,18 @@ repos/partsfoundry/crate-workflows-test/actions/variables)
 	fi ;;
 repos/partsfoundry/crate-workflows-test/rulesets)
 	if [ "$method" = POST ]; then echo '{}'; else echo '[]'; fi ;;
+repos/partsfoundry/crate-workflows-test/code-scanning/default-setup)
+	if [ -n "${STUB_CODE_SCANNING_OFF:-}" ]; then
+		echo '{"state": "not-configured"}'
+	else
+		echo '{"state": "configured"}'
+	fi ;;
+repos/partsfoundry/crate-workflows-test/code-scanning/analyses)
+	if [ -n "${STUB_CODE_SCANNING_OFF:-}" ]; then
+		printf 'gh: no analysis found (HTTP 404)\n' >&2
+		exit 1
+	fi
+	echo '[{"id": 1}]' ;;
 */rulesets | *labels*) echo '[]' ;;
 *) echo '{}' ;;
 esac
@@ -193,6 +205,29 @@ check "a changed description is reported" "[$shared,\"filesystem\"]" "Something 
 check "a matching empty homepage is no finding" "[$shared,\"filesystem\"]" "A stand-in description" '""' no no no
 check "a null homepage reads as empty" "[$shared,\"filesystem\"]" "A stand-in description" null no no no
 check "a docs.rs link to another owner's crate is reported" "[$shared,\"filesystem\"]" "A stand-in description" '"https://docs.rs/crate-workflows-test"' no no yes "example/crate-workflows-test"
+
+# Code scanning is on when default setup is configured and off when default setup is not configured
+# and the analyses read answers 404 with no analysis found.
+printf '{"topics": [%s, "filesystem"], "description": "A stand-in description", "homepage": ""}\n' \
+	"$shared" >"$work/live.json"
+rc=0
+out="$(STUB_DIR="$work" STUB_CODE_SCANNING_OFF=1 PYTHONPATH="$work/py" \
+	PATH="$work/bin:$PATH" python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if [ "$rc" != 1 ] || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	! printf '%s\n' "$out" | grep -qF 'security/code_scanning: file says True, repository has False'; then
+	echo "settings-main selftest: check-settings, code scanning off: exit $rc, wanted 1 and the difference:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
+rc=0
+out="$(STUB_DIR="$work" PYTHONPATH="$work/py" PATH="$work/bin:$PATH" \
+	python3 script/check-settings "$repo" 2>&1)" || rc=$?
+if { [ "$rc" != 0 ] && [ "$rc" != 1 ]; } || printf '%s\n' "$out" | grep -q 'Traceback' ||
+	printf '%s\n' "$out" | grep -q 'security/code_scanning'; then
+	echo "settings-main selftest: check-settings, code scanning on: exit $rc, wanted no code scanning line:" >&2
+	printf '%s\n' "$out" >&2
+	fail=1
+fi
 
 # apply <label> <topic list wanted in the output> [extra arguments]
 apply() {

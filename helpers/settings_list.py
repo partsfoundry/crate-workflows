@@ -321,6 +321,8 @@ def unrepairable(difference):
         return f'applying does not repair: {difference}'
     if difference.startswith('profile '):
         return f'applying does not repair: {difference}'
+    if difference.startswith('security/code_scanning:'):
+        return f'applying does not repair: {difference}'
     if any(part in difference for part in (
             'reading the rulesets needs', 'unreadable', 'could not read',
             'unverifiable by read')):
@@ -1036,7 +1038,8 @@ def selftest():
                 "required check 'check / fmt': no job in the most recent run of workflow 'check' "
                 'reports it',
                 'o/r: reading the rulesets needs repository Administration read-only, which the '
-                'GITHUB_TOKEN cannot be granted'):
+                'GITHUB_TOKEN cannot be granted',
+                'security/code_scanning: file says True, repository has False'):
             check(unrepairable(difference) is not None,
                   f'unrepairable: {difference[:40]}', repr(unrepairable(difference)))
         for difference in (

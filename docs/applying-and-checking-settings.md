@@ -18,7 +18,9 @@ topics and site, and a repository with no file is unclassified. `--repository-se
 every API refusal, and exits 1 with the list of what a person still owes. It never skips a setting.
 `script/check-settings <owner/name> [--member CRATE]... [--crate NAME] [--org-variable NAME=VALUE]...` reads the live settings
 back and fails on any difference. The weekly `settings-drift` job runs the same check with
-`SETTINGS_TOKEN`, which needs `Variables: read`.
+`SETTINGS_TOKEN`, which needs `Variables: read` and Code scanning alerts: read.
+`check-settings` reads `security/code_scanning` as on when default setup is configured or a code
+scanning analysis exists. A failed read is an unread finding, and `apply-settings` does not apply it.
 
 Organization facts come from [docs/organization-variables.md](organization-variables.md) in this
 order: explicit `--org-variable NAME=VALUE`, environment, repository variable, organization

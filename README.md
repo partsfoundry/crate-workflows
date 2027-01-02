@@ -132,7 +132,9 @@ write here) and fails naming the secret when one is missing.
 `settings/repository-settings.json` holds the configuration of a crate repository, and
 `script/apply-settings` applies it while `script/check-settings` reads it back and fails on any
 difference. Its scope, the homepage rule and the architect rules are in
-[docs/repository-configuration.md](docs/repository-configuration.md).
+[docs/repository-configuration.md](docs/repository-configuration.md). `script/check-settings` also
+reads `security/code_scanning`, which is on when default setup is configured or a code scanning
+analysis exists; `apply-settings` does not apply it.
 
 `script/settings-list` (provisional name) lists each repository's settings differences at the
 release it pins and puts apart what must not be applied yet. It changes nothing on GitHub. The
@@ -229,7 +231,7 @@ secret by name.
 |---|---|---|
 | `SMELTER_APP_ID` | organization | the App's numeric ID |
 | `SMELTER_PRIVATE_KEY` | organization | the App's whole Privacy-Enhanced Mail (PEM) private key |
-| `SETTINGS_TOKEN` | organization or repository | a fine-grained personal access token (PAT) with repository Administration read-only, Contents read and write, and `Variables: read`, for `settings-drift`, because `GITHUB_TOKEN` cannot carry Administration |
+| `SETTINGS_TOKEN` | organization or repository | a fine-grained personal access token (PAT) with repository Administration read-only, Contents read and write, `Variables: read` and Code scanning alerts: read, for `settings-drift`, because `GITHUB_TOKEN` cannot carry Administration |
 | `CRATES_IO_FIRST_PUBLISH_TOKEN` | the `crates-io` environment | a crate's first publish only, with the `publish-new` and `change-owners` scopes, for one day |
 
 A crate absent from crates.io takes the first-publish token. A crate already there uses OpenID
