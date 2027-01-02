@@ -38,9 +38,11 @@ message; findings from every manifest of a caller are one list. `caller_permissi
 naming this checkout's `.github/workflows` and `--callers` naming the clone's `.github/workflows`;
 each standard-error line is one finding.
 
-**Issues.** With `--file-issue`, the census opens or updates one open `needs-owner` checklist issue in
+**Issues.** With `--file-issue`, the census opens or updates one open checklist issue in
 the template repository (the repository named by `template.repository` in the settings), marked
-`<!-- check-census: <check> -->` on its first body line. One checklist line per refused caller
+`<!-- check-census: <check> -->` on its first body line. The issue carries a `Waits for:` line while
+a line is unticked, of the form `Waits for: every checklist line ticked; the repository owner looks
+again <date>.`, with `<date>` seven days after the run. One checklist line per refused caller
 names the file and change; for `caller_permissions` it asks for the missing permission in the
 named file and job. A caller named by `--own-issue OWNER/NAME` whose fix needs a design, a
 decision or more than the pin move gets its own `triaged` issue in its repository instead, marked
@@ -77,8 +79,9 @@ labels it did not create, or issues it did not open. The clone reads GitHub over
 code runs.
 
 Name: provisional, minted 2026-12-21 (UTC) by lane/405-release-check-census. `check_census`,
-`check-census:`, the issue marker, `--own-issue`, `CHECKLIST_LABEL`, `CHECKLIST_LABEL_COLOR` and
-`CHECKLIST_LABEL_DESCRIPTION` are provisional names.
+`check-census:`, the issue marker and `--own-issue` are provisional names.
+Name: provisional, minted 2027-01-02 (UTC) by lane/676-retired-labels. `CHECKLIST_WAIT` is a
+provisional name.
 """
 
 import argparse
@@ -110,9 +113,8 @@ AGENT = ('partsfoundry-crate-workflows check-census '
 LABEL = 'triaged'
 LABEL_COLOR = 'fbca04'
 LABEL_DESCRIPTION = ('Assessed, ordered and claimable unless a hold label says otherwise.')
-CHECKLIST_LABEL = 'needs-owner'
-CHECKLIST_LABEL_COLOR = '006b75'
-CHECKLIST_LABEL_DESCRIPTION = "Waits for the repository's owner to decide or review."
+CHECKLIST_WAIT = ('Waits for: every checklist line ticked; the repository owner looks again '
+                  '{look_again}.')
 MARKER = '<!-- check-census: {check} -->'
 FINDING = re.compile(r'^(?P<file>[^:\n]+):(?P<line>\d+): (?P<kind>[A-Za-z_]+) '
                      r'(?P<name>\S+): (?P<why>.+)$')
@@ -597,6 +599,8 @@ def checklist_body(check, repo, lines, judged, today):
              "the owner of the repository that holds this issue ticks the line once that pull "
              "request has merged.")
     scope_lines = '\n'.join(lines)
+    look_again = (datetime.date.fromisoformat(today) + datetime.timedelta(days=7)).isoformat()
+    wait = CHECKLIST_WAIT.format(look_again=look_again)
     return (
         f'{marker(check)}\n\n'
         f'### Customer\n\n'
@@ -612,7 +616,8 @@ def checklist_body(check, repo, lines, judged, today):
         f'### Dependencies\n\n'
         f'none\n\n'
         f'### Details\n\n'
-        f'{details}'
+        f'{details}\n\n'
+        f'{wait}'
     )
 
 
@@ -753,13 +758,11 @@ def file_checklist_issue(api, repo, check, version, results, own, today, replace
             {'state': 'closed', 'state_reason': 'completed'})
         print(f'check-census: {repo}: closed checklist issue #{number}', file=out)
         return None
-    labels = ensure_label(api, repo, CHECKLIST_LABEL, CHECKLIST_LABEL_COLOR,
-                          CHECKLIST_LABEL_DESCRIPTION, err)
     title = checklist_title(check, version)
     body = checklist_body(check, repo, lines, judged, today)
     if existing is None:
         got = api('POST', f'repos/{repo}/issues',
-                  {'title': title, 'body': body, 'labels': labels}) or {}
+                  {'title': title, 'body': body}) or {}
         number = got.get('number')
         native_priority.set_priority(api, repo, number, 'medium', 'filed by the caller census')
         api('POST', f'repos/{repo}/issues/{number}/comments',
@@ -779,10 +782,6 @@ def file_checklist_issue(api, repo, check, version, results, own, today, replace
     api('PATCH', f'repos/{repo}/issues/{number}', {'title': title, 'body': body})
     api('POST', f'repos/{repo}/issues/{number}/comments',
         {'body': 'The census changed the list above.'})
-    labels_now = [label.get('name') if isinstance(label, dict) else label
-                  for label in existing.get('labels') or []]
-    if CHECKLIST_LABEL not in labels_now:
-        api('POST', f'repos/{repo}/issues/{number}/labels', {'labels': [CHECKLIST_LABEL]})
     print(f'check-census: {repo}: updated checklist issue #{number}', file=out)
     return number
 
@@ -1484,6 +1483,8 @@ def selftest():
              'no issue must be opened in the refused caller')
         caller_line = ('- [ ] `example/caller`: in `src/lib.rs`, rename the fn `second_boot` '
                        '(line 1) by the standing naming rule')
+        wait_line = ('Waits for: every checklist line ticked; the repository owner looks again '
+                     '2026-12-28.')
         if opened:
             issue = opened[0]
             want(issue['title'] ==
@@ -1497,8 +1498,13 @@ def selftest():
                 want(heading in issue['body'], f'the checklist body must carry {heading}')
             want(issue.get('priority') == 'Medium',
                  f'the checklist issue must have Priority set to Medium, got {issue.get("priority")}')
-            want([label['name'] for label in issue['labels']] == ['needs-owner'],
-                 f'the checklist must carry the needs-owner label, got {issue["labels"]}')
+            want(issue['labels'] == [],
+                 f'the checklist must carry no label, got {issue["labels"]}')
+            want(wait_line in issue['body'],
+                 f'the checklist must carry the wait line, got {issue["body"]}')
+            want(not any(path.startswith('repos/example/template/labels')
+                         for _method, path, _body in api.calls),
+                 f'the checklist must touch no label, got {api.calls}')
             want(api.comments.get('example/template') ==
                  [record, 'Blocked: waits until every line is ticked.'],
                  f'the checklist must carry the record and blocked comments, got '
@@ -1553,7 +1559,6 @@ def selftest():
              f'{api.comments.get("example/template")}')
         write_fixture('example/caller', 'src/lib.rs',
                       'pub fn second_boot() {}\npub fn third_boot() {}\n')
-        issue['labels'] = [label for label in issue['labels'] if label['name'] != 'needs-owner']
         api.calls.clear()
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v35',
                                     '--file-issue', '--repo', 'example/caller'],
@@ -1568,11 +1573,13 @@ def selftest():
               'The census changed the list above.'],
              f'one comment must note the change, got '
              f'{api.comments.get("example/template")}')
-        want('needs-owner' in [label['name'] for label in issue['labels']],
-             f'the rewritten checklist must carry the needs-owner label again, got {issue["labels"]}')
-        want(any(method == 'POST' and path == 'repos/example/template/issues/1/labels'
-                 and body == {'labels': ['needs-owner']} for method, path, body in api.calls),
-             f'the refresh must restore needs-owner with an issue-labels POST, got {api.calls}')
+        want(issue['labels'] == [],
+             f'the rewritten checklist must carry no label, got {issue["labels"]}')
+        want(wait_line in issue['body'],
+             f'the rewritten checklist must carry the wait line, got {issue["body"]}')
+        want(not any(path.startswith('repos/example/template/labels')
+                     for _method, path, _body in api.calls),
+             f'the rewrite must touch no label, got {api.calls}')
         write_fixture('example/caller', 'src/lib.rs', 'pub fn start() {}\n')
         code, shown, errored = run(['census', '--check', 'ordinals', '--version', 'v34',
                                     '--file-issue', '--repo', 'example/caller'],
@@ -1735,8 +1742,10 @@ def selftest():
                  'per affected repository',
                  f'the permission checklist title must name the finding and release, got '
                  f'{issue["title"]}')
-            want([label['name'] for label in issue['labels']] == ['needs-owner'],
-                 f'the permission checklist must carry the needs-owner label, got {issue["labels"]}')
+            want(issue['labels'] == [],
+                 f'the permission checklist must carry no label, got {issue["labels"]}')
+            want(wait_line in issue['body'],
+                 f'the permission checklist must carry the wait line, got {issue["body"]}')
             for heading in ('### Customer', '### Driver', '### Scope', '### Acceptance',
                             '### Dependencies', '### Details'):
                 want(heading in issue['body'],
